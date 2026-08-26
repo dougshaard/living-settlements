@@ -26,6 +26,12 @@ namespace ui {
 // a selecao nao mudou ou nao e predio. Nunca lanca (guardado no chamador).
 void pollBuildingSelection(GameWorld* world);
 
+// Larga a janela e o estado de selecao na TROCA DE SESSAO (chamado do hook do
+// TitleScreen, junto com a recriacao do painel de controle): o teardown da UI
+// entre sessoes DESTROI os widgets, entao os ponteiros cacheados aqui ficam
+// pendurados. Depois disto a janela e recriada (lazy) na sessao nova.
+void resetBuildingPanel();
+
 } // namespace ui
 } // namespace ls
 

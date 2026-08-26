@@ -198,6 +198,24 @@ void showFor(Building* b) {
 
 } // namespace
 
+void resetBuildingPanel() {
+    // Mesma premissa do painel de controle (ControlPanel.cpp: "o teardown da UI
+    // entre sessoes destroi os widgets"): NAO tocar nos widgets antigos -- eles
+    // ja nao existem. So largar os ponteiros e a memoria de selecao; ensureBuilt
+    // recria a janela nesta sessao.
+    g_win = 0;
+    for (int i = 0; i < PB_ROWS; ++i) {
+        g_row[i] = 0;
+    }
+    g_postBtn = 0;
+    g_built = false;
+    g_lastKey.clear();
+    g_closedKey.clear();
+    g_curKey.clear();
+    g_curName.clear();
+    g_curX = 0; g_curY = 0; g_curZ = 0;
+}
+
 void pollBuildingSelection(GameWorld* world) {
     if (world == 0 || world->player == 0) {
         return;

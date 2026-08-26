@@ -46,6 +46,25 @@ bool IntentLedger::taskHasActive(const TaskKey& task) const {
     return false;
 }
 
+bool IntentLedger::workerHasActive(const WorkerId& worker) const {
+    for (std::size_t i = 0; i < intents_.size(); ++i) {
+        if (intents_[i].isActive() && intents_[i].workerId == worker) {
+            return true;
+        }
+    }
+    return false;
+}
+
+std::size_t IntentLedger::pendingCountForTask(const TaskKey& task) const {
+    std::size_t n = 0;
+    for (std::size_t i = 0; i < intents_.size(); ++i) {
+        if (intents_[i].state == INTENT_PENDING && intents_[i].taskKey == task) {
+            ++n;
+        }
+    }
+    return n;
+}
+
 void IntentLedger::record(const Intent& intent) {
     Intent copy = intent;
     copy.state = INTENT_PENDING;
@@ -60,9 +79,18 @@ void IntentLedger::reconcile(const WorldSnapshot& snap, Tick now, Tick graceHour
             continue;
         }
         const StationView* st = findStation(snap, in.targetStation);
+        // inv.21 (OBSERVACAO != AUSENCIA): numa rodada nao observada
+        // operatorsNow vem vazio -- nao prova que o worker nao chegou.
+        // Suspende as transicoes que dependem dele (mesma guarda de
+        // TaskBoard.cpp e StockPolicy.cpp). Estacao SUMIDA (st == 0) nao e
+        // caso de observacao: continua sendo tratada normalmente.
+        const bool opsObserved = (st == 0) || st->operatorsObserved;
 
         if (in.state == INTENT_PENDING) {
             if (in.verb == IV_ADD_ORDER) {
+                if (!opsObserved) {
+                    continue;      // sem veredito: nao confirma, graca parada
+                }
                 if (st != 0 && workerIsOperator(*st, in.workerId)) {
                     in.state = INTENT_CONFIRMED;             // efeito apareceu
                 } else if (now - in.emittedHours > graceHours) {
@@ -81,7 +109,7 @@ void IntentLedger::reconcile(const WorldSnapshot& snap, Tick now, Tick graceHour
             if (st == 0 || !st->needsOperating || st->dontNeedWork) {
                 in.state = INTENT_DONE;
                 freedOwners.push_back(in.reservationOwner);
-            } else if (!workerIsOperator(*st, in.workerId)) {
+            } else if (opsObserved && !workerIsOperator(*st, in.workerId)) {
                 // Worker saiu (morte/KO/realocacao): reabrir a lacuna.
                 in.state = INTENT_FAILED;
                 freedOwners.push_back(in.reservationOwner);

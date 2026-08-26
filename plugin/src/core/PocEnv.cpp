@@ -111,6 +111,14 @@ const PocEnvState& pocEnv() {
         if (!v.empty()) {
             g_state.turEnabled = (v == "1");
         }
+        v = readEnv("LS_GARRISON");
+        if (!v.empty()) {
+            g_state.garrison = (v == "1");
+        }
+        v = readEnv("LS_ORCHESTRATOR");
+        if (!v.empty()) {
+            g_state.orchestrator = (v == "1");
+        }
         v = readEnv("LS_HAUL");
         if (!v.empty()) {
             g_state.haul = (v == "1");

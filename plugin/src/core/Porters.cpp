@@ -237,19 +237,35 @@ void resolvePending(lektor<Character*>& chars, uint32_t n) {
     for (size_t i = g_pending.size(); i > 0; --i) {
         PendingPorter& pp = g_pending[i - 1];
         Character* found = 0;
-        for (uint32_t k = 0; k < n; ++k) {
-            Character* c = chars[k];
-            if (c == 0 || c->isAnimal() != 0) {
-                continue;
-            }
-            if (!pp.uid.empty()) {
+        bool byName = false;
+        // 1a passada: por UID (identidade forte, estavel entre sessoes).
+        if (!pp.uid.empty()) {
+            for (uint32_t k = 0; k < n; ++k) {
+                Character* c = chars[k];
+                if (c == 0 || c->isAnimal() != 0) {
+                    continue;
+                }
                 if (charUid(c) == pp.uid) {
                     found = c;
                     break;
                 }
-            } else if (c->getName() == pp.name) {
-                found = c;
-                break;
+            }
+        }
+        // 2a passada: por NOME, so quando o uid NAO casou (pendencia sem uid, ou
+        // uid que nao existe neste mundo). Sem isto a pendencia ficava PRESA e so
+        // inflava o contador da GUI (achado 25/08). Colisao de nome resolve o
+        // PRIMEIRO -- degradacao de identidade, logada abaixo.
+        if (found == 0 && !pp.name.empty()) {
+            for (uint32_t k = 0; k < n; ++k) {
+                Character* c = chars[k];
+                if (c == 0 || c->isAnimal() != 0) {
+                    continue;
+                }
+                if (c->getName() == pp.name) {
+                    found = c;
+                    byName = true;
+                    break;
+                }
             }
         }
         if (found == 0) {
@@ -261,6 +277,11 @@ void resolvePending(lektor<Character*>& chars, uint32_t n) {
         }
         if (!pp.postKey.empty() && findPostByKey(pp.postKey) >= 0) {
             g_porterPost[keyOf(h)] = pp.postKey;
+        }
+        if (byName && !pp.uid.empty()) {
+            diag::milestone("DECLARACOES: \"" + pp.name + "\" casado por NOME -- "
+                            "o uid " + pp.uid + " nao existe neste mundo "
+                            "(identidade degradada; colisao resolve o primeiro).");
         }
         diag::milestone("DECLARACOES: \"" + pp.name + "\" restaurado como "
                         "carregador (de sessao anterior).");

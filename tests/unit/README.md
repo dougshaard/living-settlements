@@ -33,9 +33,12 @@ Saída esperada: `N verificacoes, 0 falhas` + `OK` (exit code 0).
 - versão monotônica da reserva
 - descrição legível pro log
 
-O contrato de unicidade (um lease por par recurso/dono), a guarda de overflow e o
-rollback sob exceção no commit são os invariantes centrais do gerenciador, e estão
-cobertos pelos casos acima. Os demais arquivos (`test_workcore`, `test_taskboard`,
+O contrato de unicidade (um lease por par recurso/dono) e a guarda de overflow estão
+cobertos pelos casos acima. O rollback sob **exceção no commit** (fase 2) **NÃO está
+coberto** neste nível: `test_atomicidade_lote` só exercita a reprovação na validação
+(fase 1), em que nada chegou a ser mutado — o journal e o `catch` do commit não são
+alcançados por teste nenhum. Cobri-los exigiria injetar falha de alocação, o que o
+nível 1 não faz. Os demais arquivos (`test_workcore`, `test_taskboard`,
 `test_intent`, `test_assignment`, `test_stockpolicy`, `test_writefence`) cobrem o resto
 do núcleo — modelo de dados, quadro de tarefas, pool de trabalhadores, debounce, ledger
 de intenções, atribuição, política de estoque e a cerca de escrita.

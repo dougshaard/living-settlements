@@ -3,7 +3,9 @@
 // Calculo do ESTADO-DESEJADO (secoes 3.3, 5 passo 8, 7.3). Casa
 // workers ociosos <-> lacunas OPERATOR por skill (guloso, banda grossa),
 // com as travas do gate composto que sao PURAS:
-//   - sticky/dedup: nao propoe se ja ha intent ativo para a tarefa (inv. 13);
+//   - sticky/dedup por VAGA: nao propoe se os intents em transito ja cobrem
+//     as vagas livres da tarefa (Gap::vacancies; inv. 13);
+//   - dedup por WORKER: quem ja tem intent ativo nao recebe outro (inv. 13);
 //   - RESERVA ANTES de propor (gate 5): acquireAtomic tudo-ou-nada; falhou
 //     => pula a lacuna, propoe NADA;
 //   - rate-limit: no maximo maxPerRound propostas por rodada (histerese);
@@ -38,7 +40,7 @@ struct Proposal {
     TaskKey     taskKey;
     StationId   station;
     int         verb;             // WorkVerb
-    std::string reservationOwner; // "task:<TaskKey>"
+    std::string reservationOwner; // "task:<TaskKey>|w:<WorkerId>"
 };
 
 // Casa poolIdx (indices em snap.workers, CONSUMIDO -- workers usados saem)

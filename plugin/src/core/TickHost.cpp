@@ -1,6 +1,7 @@
 ﻿// Living Settlements — core/TickHost.cpp
 #include "core/TickHost.h"
 #include "core/Diagnostics.h"
+#include "core/LifecycleGate.h"
 #include "core/LsConfig.h"
 #include "pocs/Poc001_EnumerarPersonagens.h"
 #include "pocs/Poc002_EnumerarBase.h"
@@ -260,6 +261,17 @@ void mainLoopHook(GameWorld* thisptr, float time) {
         } catch (...) {
             diag::error("POC-021 (probe M2) lancou excecao C++ -- ignorada");
         }
+    }
+
+    // GATE DE CICLO DE VIDA, ANTES de QUALQUER leitura de mundo (sub-gate (i)
+    // de core/LifecycleGate.h): carregando um save ou resetando, nem ENUMERAR --
+    // objeto meio-construido e access violation NAO-capturavel (try/catch pega
+    // so excecao C++). Cobre o poll do painel-por-predio, o espelho do roster e
+    // a rodada de POCs. Fail-closed: mundo ausente => SKIP. writesEnabled=false:
+    // aqui so decidimos se e seguro LER; quem escreve reavalia com a cerca.
+    if (core::evaluateLifecycle(thisptr, false) == core::MODE_SKIP) {
+        g_mainLoopOrig(thisptr, time);
+        return;
     }
 
     // Painel por predio (teste): poll por FRAME, ANTES do gate de pausa, p/

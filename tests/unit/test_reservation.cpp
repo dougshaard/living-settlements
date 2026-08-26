@@ -91,8 +91,8 @@ static void test_atomicidade_lote() {
     check(m.leaseCount() == 2, "REQ-LOG-003: dois leases do mesmo dono");
 }
 
-// Dois pedidos do MESMO lote sobre o MESMO recurso competem pela mesma
-// quantidade (agregação na validação).
+// FUSÃO do MESMO dono: dois pedidos do MESMO lote, MESMO recurso e MESMO
+// dono somam quantity antes de validar (3+3 estoura o físico).
 static void test_agregacao_mesmo_recurso() {
     ReservationManager m;
     m.setPhysical("item:pele:curtume", 5);
@@ -102,6 +102,30 @@ static void test_agregacao_mesmo_recurso() {
     lote.push_back(req("item:pele:curtume", "task:T2", 3, 50.0)); // 3+3=6 > 5
     check(!m.acquireAtomic(lote, 0.0), "agregacao: 3+3 > 5 deve falhar como um todo");
     check(m.reserved("item:pele:curtume") == 0, "agregacao: nada reservado");
+}
+
+// Agregação POR RECURSO entre donos DISTINTOS: dois pedidos do mesmo lote
+// sobre o mesmo recurso competem pela MESMA quantidade disponível — a
+// validação soma entre donos, não valida cada dono isoladamente.
+static void test_agregacao_entre_donos() {
+    ReservationManager m;
+    m.setPhysical("item:sal:mina", 5);
+
+    std::vector<ReservationRequest> estoura;
+    estoura.push_back(req("item:sal:mina", "task:A", 3, 50.0));
+    estoura.push_back(req("item:sal:mina", "task:B", 3, 50.0)); // 3+3=6 > 5
+    check(!m.acquireAtomic(estoura, 0.0), "agregacao-donos: 3+3 > 5 falha como um todo");
+    check(m.reserved("item:sal:mina") == 0, "agregacao-donos: nada reservado");
+    check(m.leaseCount() == 0, "agregacao-donos: nenhum lease criado");
+
+    // Caso-limite exato: a soma que CABE justo entra por inteiro.
+    std::vector<ReservationRequest> limite;
+    limite.push_back(req("item:sal:mina", "task:A", 2, 50.0));
+    limite.push_back(req("item:sal:mina", "task:B", 3, 50.0)); // 2+3=5 == 5
+    check(m.acquireAtomic(limite, 0.0), "agregacao-donos: 2+3 == 5 entra");
+    check(m.leaseCount() == 2, "agregacao-donos: um lease por dono");
+    check(m.reserved("item:sal:mina") == 5, "agregacao-donos: soma = fisico");
+    check(m.available("item:sal:mina") == 0, "agregacao-donos: disponivel zerado");
 }
 
 // Contrato de unicidade: pedidos viáveis do mesmo dono no mesmo recurso
@@ -380,6 +404,7 @@ int main() {
     test_dois_carregadores();
     test_atomicidade_lote();
     test_agregacao_mesmo_recurso();
+    test_agregacao_entre_donos();
     test_fusao_mesmo_dono();
     test_dois_donos_mesmo_recurso();
     test_overflow();

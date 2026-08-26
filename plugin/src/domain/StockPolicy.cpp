@@ -190,6 +190,10 @@ void StockPolicy::evaluate(const WorldSnapshot& snap,
 
     // (3) Would-staff: p/ cada recurso HUNGRY (debounced), acha minas produtoras
     // staffaveis e o melhor worker APTO por peso. Rate-limited (log).
+    // O pool e CONSUMIDO (mesma semantica do proposeAssignments): um worker ja
+    // nomeado para uma mina nao pode ser nomeado para outra -- senao o plano de
+    // sombra descreve algo infeasivel (o mesmo boneco em duas minas).
+    std::set<std::size_t> committed;
     int made = 0;
     for (std::size_t r = 0;
          r < out.resources.size() && made < cfg.maxWouldStaffPerRound; ++r) {
@@ -224,6 +228,9 @@ void StockPolicy::evaluate(const WorldSnapshot& snap,
                 if (w.observedHeavy(cfg.staffMaxLoadRatio)) {
                     continue; // observado pesado -> nunca despachar (inv.17)
                 }
+                if (committed.find(p) != committed.end()) {
+                    continue; // ja nomeado para outra mina nesta rodada
+                }
                 int sk = effSkill(w, s.statUsed);
                 double d2 = distanceSquared(w.posX, w.posY, w.posZ,
                                             s.posX, s.posY, s.posZ);
@@ -252,6 +259,7 @@ void StockPolicy::evaluate(const WorldSnapshot& snap,
             if (best < pool.size()) {
                 si.workerId = snap.workers[pool[best]].id;
                 si.reason = "HUNGRY: staffaria (candidato apto)";
+                committed.insert(best);   // consome o candidato
             } else {
                 si.reason = "HUNGRY: staffavel, SEM candidato apto (pool vazio/pesado)";
             }

@@ -6,6 +6,8 @@
 // O callback de clique SO flipa toggles do mod (nenhuma escrita de jogo);
 // as POCs/feicoes agem no proximo tick, atras da cerca de sempre.
 #include "ui/ControlPanel.h"
+#include "ui/BuildingPanel.h"
+#include "adapters/SnapshotBuilder.h"
 #include "core/PocEnv.h"
 #include "core/Porters.h"
 #include "core/Demands.h"
@@ -293,6 +295,13 @@ TitleScreen* (*g_titleOrig)(TitleScreen*) = 0;
 
 TitleScreen* titleHook(TitleScreen* thisptr) {
     TitleScreen* ts = g_titleOrig(thisptr);
+    // O teardown entre sessoes destroi TODOS os widgets: o painel-do-predio
+    // (criado lazy fora daqui) tem que largar os ponteiros dele neste mesmo
+    // ponto -- senao o 1o clique num predio da sessao nova usa cache pendurado.
+    resetBuildingPanel();
+    // Mesma troca de sessao invalida a ancora de base cacheada no adapter: a
+    // base do save anterior nao e a deste save.
+    ls::adapters::resetBaseAnchor();
     MyGUI::Gui* gui = MyGUI::Gui::getInstancePtr();
     if (gui == 0) {
         return ts;

@@ -29,6 +29,7 @@
 #include <kenshi/CharBody.h>
 #include <kenshi/CharStats.h>
 #include <kenshi/MedicalSystem.h>
+#include <kenshi/Tasker.h>
 #include <kenshi/Town.h>
 #include <kenshi/InstanceID.h>
 #include <kenshi/Building/Building.h>
@@ -58,6 +59,36 @@ static const int      ORG_MAX_CLEAR_PER   = 128; // remocoes por personagem
 static const int      ORG_MAX_AVAIL       = 256; // ociosos coletados por rodada
 static const int      ORG_MAX_STATIONS    = 512; // estacoes candidatas por rodada
 static const int      ORG_MAX_ASSIGN      = 64;  // atribuicoes por rodada
+static const int      ORG_MAX_SLOTS       = 64;  // cargos varridos por personagem
+static const int      ORG_MAX_TOWNS       = 32;  // assentamentos distintos por rodada
+
+// TTL de pathing do ledger: rodadas que uma atribuicao nossa tem p/ virar
+// realidade (o worker sair andando e aparecer em currentOperators) antes de a
+// contabilidade poder ser reduzida. Generoso de proposito -- a rodada e de
+// LS_POC_INTERVAL_SECONDS (10s), entao ~5 minutos de jogo.
+static const unsigned long ORG_PATH_TTL_ROUNDS = 30;
+
+// Chave estavel do posto: uid quando ha; senao a POSICAO -- predios sem uid
+// existem in-game. REPLICA EXATA da regra de adapters/SnapshotBuilder.cpp
+// (stationKey), MESMO formato de string, p/ que as duas camadas concordem
+// sobre a identidade da estacao. Sem ela, todo predio sem uid ficava invisivel
+// para o ledger e para o mapa de committed -- a contabilidade anti-super-
+// atribuicao simplesmente nao se aplicava a essas estacoes.
+std::string stationKey(Building* b) {
+    std::string key;
+    InstanceID* iid = b->getInstanceID();
+    if (iid != 0) {
+        key = iid->uid;
+    }
+    if (key.empty()) {
+        Ogre::Vector3 p = b->getPosition();
+        std::ostringstream k;
+        k << "pos:" << static_cast<int>(p.x) << "," << static_cast<int>(p.y)
+          << "," << static_cast<int>(p.z);
+        key = k.str();
+    }
+    return key;
+}
 
 enum OrgPhase { ORG_CLEAR = 0, ORG_RUN };
 OrgPhase      g_phase = ORG_CLEAR;
@@ -70,7 +101,14 @@ unsigned long g_lastLog = 0;
 // numOperatorsMax - max(currentOperators, o que NOS ja atribuimos). O max cobre a
 // defasagem entre atribuir e o worker chegar fisicamente ao currentOperators (sem
 // isso, super-atribuiria enquanto o worker faz pathing). Reset natural ao recarregar a DLL.
-std::map<std::string, int> g_assignedTo;
+// lastRound = rodada da ULTIMA emissao nossa p/ esta estacao: e o relogio do TTL
+// de pathing (sem ele nao da p/ separar "ainda caminhando" de "perda real").
+struct OrgAssign {
+    int           count;
+    unsigned long lastRound;
+    OrgAssign() : count(0), lastRound(0) {}
+};
+std::map<std::string, OrgAssign> g_assignedTo;
 
 // Candidata a receber operadores nesta rodada (lida atras da cerca de thread).
 struct Cand {
@@ -132,18 +170,101 @@ bool isSelectedByPlayer(PlayerInterface* pl, Character* c) {
     return sel.isValid() && sel.getCharacter() == c;
 }
 
-Character* firstEligible(PlayerInterface* pl) {
+// A BASE do jogador (auditoria 25/08): ancorar no primeiro slot elegivel pegava
+// a town de quem estivesse de passagem por uma cidade qualquer -- e este e o
+// caminho que ESCREVE (organizaria os postos dos OUTROS). Exige isOutpost()
+// (FACT-012: base do jogador = TOWN_OUTPOST, padrao da Poc002) e, havendo mais
+// de um outpost, escolhe aquele onde esta a MAIORIA do roster elegivel. Empate
+// resolvido pela ordem do roster (deterministico).
+TownBase* anchorOutpost(PlayerInterface* pl) {
     lektor<Character*>& chars = pl->playerCharacters;
     uint32_t n = chars.size();
     if (n > ORG_MAX_CHARS) {
         n = ORG_MAX_CHARS;
     }
+    TownBase* towns[ORG_MAX_TOWNS];
+    int       counts[ORG_MAX_TOWNS];
+    int ntowns = 0;
     for (uint32_t i = 0; i < n; ++i) {
-        if (eligible(chars[i])) {
-            return chars[i];
+        Character* c = chars[i];
+        if (!eligible(c)) {
+            continue;
+        }
+        TownBase* t = c->getCurrentTownLocation();
+        if (t == 0 || !t->isOutpost()) {
+            continue; // fora de assentamento, ou cidade alheia: nao se organiza
+        }
+        int k = 0;
+        for (; k < ntowns; ++k) {
+            if (towns[k] == t) {
+                ++counts[k];
+                break;
+            }
+        }
+        if (k == ntowns && ntowns < ORG_MAX_TOWNS) {
+            towns[ntowns] = t;
+            counts[ntowns] = 1;
+            ++ntowns;
         }
     }
-    return 0;
+    int best = -1;
+    for (int k = 0; k < ntowns; ++k) {
+        if (best < 0 || counts[k] > counts[best]) {
+            best = k;
+        }
+    }
+    return (best >= 0) ? towns[best] : 0;
+}
+
+// Quantos chars VIVOS do roster tem cargo apontando p/ cada predio (uid). E a
+// VERDADE contra a qual o ledger se reconcilia -- padrao de varredura da
+// Poc028 (hasTurretCargoFor): cargo de char vivo, mesmo em KO ou a caminho, E
+// a atribuicao; so morte/remocao libera a vaga. UMA varredura por rodada (cap
+// duro), nunca uma por estacao (guardrail do hang).
+void buildCommitted(PlayerInterface* pl, std::map<std::string, int>& out) {
+    out.clear();
+    lektor<Character*>& chars = pl->playerCharacters;
+    uint32_t nc = chars.size();
+    if (nc > ORG_MAX_CHARS) {
+        nc = ORG_MAX_CHARS;
+    }
+    for (uint32_t i = 0; i < nc; ++i) {
+        Character* c = chars[i];
+        if (c == 0 || c->isDead()) {
+            continue;
+        }
+        int ns = c->getPermajobCount();
+        if (ns > ORG_MAX_SLOTS) {
+            ns = ORG_MAX_SLOTS;
+        }
+        // Um char pode ter mais de um cargo no MESMO predio (operar + encher):
+        // ele ocupa UMA vaga, nao duas. Conta cada char uma unica vez por uid.
+        std::vector<std::string> seen;
+        for (int s = 0; s < ns; ++s) {
+            const Tasker* tk = c->getPermajobData(s);
+            if (tk == 0) {
+                continue;
+            }
+            hand subj = tk->subject;
+            if (!subj.isValid()) {
+                continue;
+            }
+            Building* b = subj.getBuilding();
+            if (b == 0) {
+                continue;
+            }
+            std::string uid = stationKey(b);
+            bool dup = false;
+            for (size_t k = 0; k < seen.size() && !dup; ++k) {
+                dup = (seen[k] == uid);
+            }
+            if (dup) {
+                continue;
+            }
+            seen.push_back(uid);
+            out[uid] += 1;
+        }
+    }
 }
 
 // Skill do char no stat exigido pela estacao. Config do personagem (CharStats), NAO
@@ -214,13 +335,9 @@ void poc025OrganizadorTick(GameWorld* world) {
     if (pl == 0) {
         return;
     }
-    Character* anchor = firstEligible(pl);
-    if (anchor == 0) {
-        return;
-    }
-    TownBase* town = anchor->getCurrentTownLocation();
+    TownBase* town = anchorOutpost(pl);
     if (town == 0) {
-        return;
+        return; // ninguem na base do jogador: nada a organizar
     }
     core::WriteFence fence = core::evaluateWriteFence(world);
     ++g_round;
@@ -249,12 +366,23 @@ void poc025OrganizadorTick(GameWorld* world) {
     }
 
     // ---- FASE 2: ORGANIZAR (cerebro inteligente; idempotente) ----
-    // 1) coleta trabalhadores OCIOSOS (0 permajobs, elegiveis).
+    // PROXIMIDADE: mesmo criterio do buildPool do nucleo (domain/WorkerPool) --
+    // worker a mais de (raio-da-base * fator) do centro NAO entra no pool, para
+    // nao arrancar um esquadrao destacado do outro lado do mapa. Fallback fixo
+    // se o raio vier 0. Aqui pesa mais que na sombra: este caminho ESCREVE.
+    Ogre::Vector3 center = town->getPosition();
+    double baseRadius = static_cast<double>(town->getRadius());
+    double maxBaseDist = (baseRadius > 0.0)
+        ? baseRadius * LS_M0_BASE_DIST_FACTOR : LS_M0_MAX_BASE_DIST;
+    double maxBaseDistSq = maxBaseDist * maxBaseDist;
+
+    // 1) coleta trabalhadores OCIOSOS (0 permajobs, elegiveis, PERTO da base).
     Character* avail[ORG_MAX_AVAIL];
     bool       used[ORG_MAX_AVAIL];
     int navail = 0;
     int skippedSelected = 0;
     int skippedResting = 0;
+    int skippedFar = 0;
     {
         lektor<Character*>& chars = pl->playerCharacters;
         uint32_t nc = chars.size();
@@ -275,6 +403,15 @@ void poc025OrganizadorTick(GameWorld* world) {
                           // org emprega, dedicacao limpa, GOAP arranca o
                           // carregador da viagem (bug real 27/07).
             }
+            {
+                Ogre::Vector3 wp = c->getPosition();
+                double wdx = wp.x - center.x, wdy = wp.y - center.y,
+                       wdz = wp.z - center.z;
+                if (wdx * wdx + wdy * wdy + wdz * wdz > maxBaseDistSq) {
+                    ++skippedFar; // esquadrao destacado: nao despachar (buildPool)
+                    continue;
+                }
+            }
             if (isSelectedByPlayer(pl, c)) {
                 ++skippedSelected; // R1: nao mexer em quem o jogador esta comandando
                 continue;
@@ -292,7 +429,14 @@ void poc025OrganizadorTick(GameWorld* world) {
     }
     if (navail == 0) {
         if (g_round - g_lastLog >= 10) {
-            diag::log("ORG: nenhum trabalhador ocioso -- base organizada (no-op).");
+            std::ostringstream s;
+            s << "ORG: nenhum trabalhador ocioso na base -- organizada (no-op)";
+            if (skippedFar > 0) {
+                s << "; " << skippedFar << " ocioso(s) longe demais (>"
+                  << maxBaseDist << "m)";
+            }
+            s << ".";
+            diag::log(s.str());
             g_lastLog = g_round;
         }
         return;
@@ -313,7 +457,12 @@ void poc025OrganizadorTick(GameWorld* world) {
     }
 
     // 2) coleta as estacoes de PRODUCAO da base como candidatas, com sua NECESSIDADE.
-    Ogre::Vector3 center = town->getPosition();
+    // Varredura de cargos do roster (uma so): quantos chars vivos JA estao
+    // comprometidos com cada predio. Le getPermajobData -> exige filas limpas,
+    // ja garantido pelo gate acima.
+    std::map<std::string, int> committedByUid;
+    buildCommitted(pl, committedByUid);
+
     float radius = LS_M0_RADIUS;
     {
         float tr = town->getRadius();
@@ -347,26 +496,42 @@ void poc025OrganizadorTick(GameWorld* world) {
         if (dt == NULL_TASK) {
             continue;
         }
-        InstanceID* iid = b->getInstanceID();
-        std::string uid = (iid != 0) ? iid->uid : std::string();
+        std::string uid = stationKey(b);
 
         // Vaga efetiva (R2): capacidade - max(ocupantes atuais, o que nos ja atribuimos).
         int cur = static_cast<int>(us->currentOperators.size());
         int ours = 0;
         if (!uid.empty()) {
-            std::map<std::string, int>::iterator it = g_assignedTo.find(uid);
-            if (it != g_assignedTo.end()) {
-                ours = it->second;
-                // DECAIMENTO (auditoria 27/07): o ledger era monotono -- morte,
-                // remocao manual ou limpeza deixavam a estacao "cheia" p/ sempre
-                // (ours nunca descia; occupied=max travava freeSlots<=0). Quando
-                // a realidade mostra MENOS gente que o ledger, decai 1/rodada:
-                // cobre o pathing (defasagem legitima de poucas rodadas) e se
-                // auto-corrige apos qualquer perda em ~ours rodadas.
-                if (cur < ours) {
-                    --it->second;
-                    ours = it->second;
+            int committed = 0;
+            {
+                std::map<std::string, int>::const_iterator ct =
+                    committedByUid.find(uid);
+                if (ct != committedByUid.end()) {
+                    committed = ct->second;
                 }
+            }
+            std::map<std::string, OrgAssign>::iterator it = g_assignedTo.find(uid);
+            if (it != g_assignedTo.end()) {
+                // RECONCILIACAO (auditoria 25/08). O decaimento antigo era de
+                // 1 POR RODADA sempre que cur < ours -- nao distinguia "ainda
+                // caminhando" de "perda real": o ledger drenava em poucas
+                // rodadas e a estacao era SUPER-ATRIBUIDA (mina de 3 vagas
+                // recebendo 6 workers, os 3 excedentes perdidos p/ o pool).
+                // Agora o ledger so desce ate a VERDADE do roster (varredura
+                // de cargos, padrao Poc028) e so depois de um TTL generoso de
+                // pathing desde a nossa ultima emissao p/ esta estacao.
+                if (it->second.count > committed
+                        && g_round - it->second.lastRound >= ORG_PATH_TTL_ROUNDS) {
+                    it->second.count = committed;
+                }
+                if (it->second.count <= 0) {
+                    g_assignedTo.erase(it); // ninguem mais comprometido: some
+                } else {
+                    ours = it->second.count;
+                }
+            }
+            if (committed > ours) {
+                ours = committed; // cargo de char vivo ja ocupa a vaga
             }
         }
         int occupied = (cur > ours) ? cur : ours;
@@ -448,7 +613,9 @@ void poc025OrganizadorTick(GameWorld* world) {
                 --cd.freeSlots;
                 ++assigned;
                 if (!cd.uid.empty()) {
-                    g_assignedTo[cd.uid] += 1;
+                    OrgAssign& a = g_assignedTo[cd.uid];
+                    a.count += 1;
+                    a.lastRound = g_round; // reinicia o TTL de pathing
                 }
                 std::ostringstream s;
                 s << "  ORG staff: \"" << worker->getName() << "\" (skill=";
@@ -479,6 +646,9 @@ void poc025OrganizadorTick(GameWorld* world) {
         }
         if (skippedResting > 0) {
             s << "; " << skippedResting << " ferido(s) em DESCANSO [dir.12c]";
+        }
+        if (skippedFar > 0) {
+            s << "; " << skippedFar << " longe da base (>" << maxBaseDist << "m)";
         }
         s << ").";
         diag::milestone(s.str());

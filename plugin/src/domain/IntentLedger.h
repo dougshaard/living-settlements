@@ -35,6 +35,16 @@ public:
     bool hasActive(const WorkerId& worker, const TaskKey& task) const;
     bool taskHasActive(const TaskKey& task) const;
 
+    // Dedup por WORKER (invariante 13): este boneco ja tem ALGUM intent
+    // ativo (qualquer tarefa)? Sem isto o mesmo boneco acumula intents e
+    // reservas em rodadas consecutivas.
+    bool workerHasActive(const WorkerId& worker) const;
+
+    // Quantos intents PENDING (em transito) existem para esta tarefa. NAO
+    // conta os CONFIRMED: esses ja ocupam vaga fisica (aparecem em
+    // operatorsNow), entao ja foram descontados das vagas livres.
+    std::size_t pendingCountForTask(const TaskKey& task) const;
+
     // Registra um intent novo (estado inicial PENDING).
     void record(const Intent& intent);
 
@@ -45,6 +55,10 @@ public:
     //   CONFIRMED          -> DONE       se a estacao nao precisa mais de
     //                                    operador (trabalho concluido);
     //                      -> FAILED     se o worker deixou de operar.
+    // inv.21 (OBSERVACAO != AUSENCIA): numa rodada NAO observada
+    // (operatorsObserved falso) operatorsNow vem vazio -- nao prova nada.
+    // As transicoes que dependem dele ficam suspensas: nao confirma, nao
+    // falha por ausencia de operador e a graca nao corre nessa rodada.
     // Anexa a freedOwners o reservationOwner de cada intent que virou
     // terminal (o chamador libera no ReservationManager).
     void reconcile(const WorldSnapshot& snap, Tick now, Tick graceHours,

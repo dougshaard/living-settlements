@@ -130,9 +130,13 @@ bool selectedByPlayer(PlayerInterface* pl, Character* c) {
 
 // Reconstrucao da lista de cargos com MEDICO no topo (mapa sec.8.5: ordem =
 // prioridade; addJob apenda no fim -> re-emitir na ordem certa). Captura
-// (verbo, subject, pos) de ate MEDR_MAX_SLOTS cargos ANTES de remover.
-// Retorna false se qualquer emissao for bloqueada (proxima rodada re-tenta;
-// idempotente: o char ou ficou como estava ou ja e medico).
+// (verbo, subject, pos) de ate MEDR_MAX_SLOTS cargos ANTES de remover, e
+// ABORTA sem tocar em nada se algum cargo capturado nao tiver subject (o
+// emissor so aceita subject nulo p/ JOB_MEDIC).
+// Retorna false se a captura abortar ou se a remocao/o cargo de MEDICO forem
+// bloqueados -- nesses casos o char ou ficou como estava ou ja e medico
+// (proxima rodada re-tenta). Retorna true com o MEDICO no lugar mesmo se
+// algum cargo antigo nao voltar: a perda vai p/ o log (reconstrucao parcial).
 bool rebuildWithMedicFirst(core::CoordMode mode, const core::WriteFence& fence,
                            Character* c) {
     struct Captured {
@@ -160,9 +164,17 @@ bool rebuildWithMedicFirst(core::CoordMode mode, const core::WriteFence& fence,
                 subj = h.getBuilding();
             }
         }
+        if (subj == 0) {
+            // CONTRATO DO EMISSOR (OrderEmitter.h): subject NULO so e valido
+            // p/ verbo sem alvo (JOB_MEDIC) -- e nenhum verbo reconstruivel
+            // aceita nulo. Re-emitir com nulo perdia o cargo em SILENCIO
+            // (auditoria 25/08). Aborta ANTES de remover qualquer coisa: o
+            // char fica exatamente como estava e a proxima rodada re-tenta.
+            return false;
+        }
         caps[ncap].emitAs = emitAs;
         caps[ncap].subj = subj;
-        caps[ncap].pos = (subj != 0) ? subj->getPosition() : c->getPosition();
+        caps[ncap].pos = subj->getPosition();
         ++ncap;
     }
     // Remove tudo (slot 0 repetido; a lista encolhe).
@@ -180,8 +192,21 @@ bool rebuildWithMedicFirst(core::CoordMode mode, const core::WriteFence& fence,
         return false;
     }
     for (int i = 0; i < ncap; ++i) {
-        adapters::emitAddPermajob(mode, fence, c, caps[i].subj,
-                                  caps[i].emitAs, caps[i].pos);
+        adapters::EmitResult r =
+            adapters::emitAddPermajob(mode, fence, c, caps[i].subj,
+                                      caps[i].emitAs, caps[i].pos);
+        if (r != adapters::EMIT_OK) {
+            // RECONSTRUCAO PARCIAL (auditoria 25/08): o EmitResult era
+            // descartado -- bloqueio sumia sem log e o cargo de producao
+            // nunca mais voltava. Nao da p/ desfazer (o antigo ja foi
+            // removido); no minimo o jogador VE o que se perdeu.
+            std::ostringstream s;
+            s << "MEDICOS: reconstrucao PARCIAL de \"" << c->getName()
+              << "\": cargo " << static_cast<int>(caps[i].emitAs)
+              << " NAO voltou (" << adapters::emitResultName(r)
+              << ") -- posto vago ate a proxima re-organizacao.";
+            diag::milestone(s.str());
+        }
     }
     return true;
 }

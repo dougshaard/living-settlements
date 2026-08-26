@@ -100,7 +100,9 @@ static void test_gaps_classification() {
             CHECK_EQ(gaps[i].lane, static_cast<int>(LANE_OPERATOR));
             CHECK_EQ(gaps[i].requiredStat, 7);
             CHECK_EQ(gaps[i].verb, static_cast<int>(WV_OPERATE_MACHINERY));
-            CHECK_EQ(gaps[i].key, makeTaskKey("s1", WV_OPERATE_MACHINERY, "cap:s1"));
+            // A chave carrega o TIPO da lacuna ("g0" = GAP_UNMANNED): condicoes
+            // distintas da mesma estacao nunca colidem.
+            CHECK_EQ(gaps[i].key, makeTaskKey("s1", WV_OPERATE_MACHINERY, "g0:cap:s1"));
             CHECK(gaps[i].servedBy.empty());
         }
         if (gaps[i].targetPostId == "s6") {
@@ -237,7 +239,7 @@ static void test_default_verb_used() {
     CHECK_EQ(gaps.size(), static_cast<std::size_t>(1));
     if (!gaps.empty()) {
         CHECK_EQ(gaps[0].verb, static_cast<int>(WV_FILL_MACHINE));
-        CHECK_EQ(gaps[0].key, makeTaskKey("r1", WV_FILL_MACHINE, "cap:r1"));
+        CHECK_EQ(gaps[0].key, makeTaskKey("r1", WV_FILL_MACHINE, "g0:cap:r1"));
     }
 }
 
@@ -275,8 +277,113 @@ static void test_stock_gaps() {
     CHECK(sg2.empty());
 }
 
+// GAP_FULL (saida ENTUPIDA) e GAP_STARVED (falta INSUMO) sao condicoes opostas
+// da mesma estacao: verbo proprio para cada uma e TaskKeys que nunca colidem.
+static void test_full_vs_starved_no_collision() {
+    WorldSnapshot a; a.readGateOpen = true;
+    a.stations.push_back(makeStation("m1", true, 1, PROD_STARVED, true, false, false, 7));
+    std::vector<Gap> ga;
+    buildGaps(a, ga);
+    CHECK_EQ(ga.size(), static_cast<std::size_t>(1));
+
+    WorldSnapshot b; b.readGateOpen = true;
+    b.stations.push_back(makeStation("m1", true, 1, PROD_FULL, true, false, false, 7));
+    std::vector<Gap> gb;
+    buildGaps(b, gb);
+    CHECK_EQ(gb.size(), static_cast<std::size_t>(1));
+
+    if (!ga.empty() && !gb.empty()) {
+        CHECK_EQ(ga[0].verb, static_cast<int>(WV_DELIVER_RESOURCES)); // entregar
+        CHECK_EQ(gb[0].verb, static_cast<int>(WV_EMPTY_OUTPUTS));     // esvaziar
+        CHECK(ga[0].key != gb[0].key);   // mesma estacao, condicao oposta
+    }
+}
+
+// Acha a lacuna de um posto (no maximo uma por posto).
+static const Gap* gapOf(const std::vector<Gap>& gaps, const StationId& id) {
+    for (std::size_t i = 0; i < gaps.size(); ++i) {
+        if (gaps[i].targetPostId == id) return &gaps[i];
+    }
+    return 0;
+}
+
+// Precedencia declarada em TaskBoard.cpp: broken > sem energia > STARVED >
+// FULL > IMPOSSIBLE > OPERATOR. So se exercita com sinais SIMULTANEOS -- cada
+// posto abaixo casa com mais de uma regra e a primeira tem que vencer.
+static void test_precedencia_de_sinais() {
+    WorldSnapshot snap; snap.readGateOpen = true;
+    // e1: quebrado E sem energia E STARVED -> REPAIR vence tudo.
+    snap.stations.push_back(makeStation("e1", true, 1, PROD_STARVED, false, true, false, 7));
+    // e2: sem energia E STARVED -> energia vence (lane POWER).
+    snap.stations.push_back(makeStation("e2", true, 1, PROD_STARVED, false, false, false, 7));
+    // e3: IMPOSSIBLE com vaga de operador livre -> IMPOSSIBLE (lane LOGISTICS).
+    snap.stations.push_back(makeStation("e3", true, 1, PROD_IMPOSSIBLE, true, false, false, 7));
+    // e4: FULL com vaga de operador livre -> FULL vence a lane OPERATOR.
+    snap.stations.push_back(makeStation("e4", true, 1, PROD_FULL, true, false, false, 7));
+
+    std::vector<Gap> gaps;
+    buildGaps(snap, gaps);
+    CHECK_EQ(gaps.size(), static_cast<std::size_t>(4)); // uma por posto, nunca duas
+    CHECK_EQ(countType(gaps, GAP_UNMANNED), 0);         // nenhuma lacuna de operador
+
+    const Gap* e1 = gapOf(gaps, "e1");
+    CHECK(e1 != 0);
+    if (e1) {
+        CHECK_EQ(static_cast<int>(e1->type), static_cast<int>(GAP_REPAIR));
+        CHECK_EQ(e1->lane, static_cast<int>(LANE_BUILD));
+    }
+    const Gap* e2 = gapOf(gaps, "e2");
+    CHECK(e2 != 0);
+    if (e2) {
+        CHECK_EQ(static_cast<int>(e2->type), static_cast<int>(GAP_IMPOSSIBLE));
+        CHECK_EQ(e2->lane, static_cast<int>(LANE_POWER)); // energia, nao logistica
+    }
+    const Gap* e3 = gapOf(gaps, "e3");
+    CHECK(e3 != 0);
+    if (e3) {
+        CHECK_EQ(static_cast<int>(e3->type), static_cast<int>(GAP_IMPOSSIBLE));
+        CHECK_EQ(e3->lane, static_cast<int>(LANE_LOGISTICS));
+    }
+    const Gap* e4 = gapOf(gaps, "e4");
+    CHECK(e4 != 0);
+    if (e4) {
+        CHECK_EQ(static_cast<int>(e4->type), static_cast<int>(GAP_FULL));
+        CHECK_EQ(e4->lane, static_cast<int>(LANE_LOGISTICS));
+        CHECK_EQ(e4->verb, static_cast<int>(WV_EMPTY_OUTPUTS));
+    }
+
+    // Sem o sinal, o MESMO posto vira lacuna de operador: prova que e a
+    // precedencia (e nao outra condicao) quem suprime a lane OPERATOR.
+    snap.stations[3].productionState = PROD_NORMAL;
+    buildGaps(snap, gaps);
+    const Gap* e4b = gapOf(gaps, "e4");
+    CHECK(e4b != 0);
+    if (e4b) CHECK_EQ(static_cast<int>(e4b->type), static_cast<int>(GAP_UNMANNED));
+}
+
+// Posto multi-operador: a lacuna vale por TODAS as vagas livres (senao o mod
+// nunca passa de 1 operador por posto).
+static void test_operator_gap_vacancies() {
+    WorldSnapshot snap; snap.readGateOpen = true;
+    StationView tres = makeStation("m3", true, 3, PROD_NORMAL, true, false, false, 7);
+    tres.operatorsNow.push_back("nativo");        // 1 ocupada -> 2 livres
+    snap.stations.push_back(tres);
+    snap.stations.push_back(makeStation("m1", true, 1, PROD_NORMAL, true, false, false, 7));
+
+    std::vector<Gap> gaps;
+    buildGaps(snap, gaps);
+    CHECK_EQ(gaps.size(), static_cast<std::size_t>(2));
+    for (std::size_t i = 0; i < gaps.size(); ++i) {
+        if (gaps[i].targetPostId == "m3") CHECK_EQ(gaps[i].vacancies, 2);
+        if (gaps[i].targetPostId == "m1") CHECK_EQ(gaps[i].vacancies, 1);
+    }
+}
+
 int main() {
     test_gaps_classification();
+    test_full_vs_starved_no_collision();
+    test_precedencia_de_sinais();
+    test_operator_gap_vacancies();
     test_read_gate_closed();
     test_worker_pool();
     test_pool_proximity();

@@ -3,10 +3,24 @@
 #include "domain/TaskBoard.h"
 #include "domain/OperatorReconciler.h"  // operatorCapKey
 
+#include <sstream>
+
 namespace ls {
 namespace domain {
 
 namespace {
+
+// Componente de TIPO na chave. Sem ele, condicoes OPOSTAS da mesma estacao
+// colidem numa unica TaskKey (STARVED x FULL; PULL_CRITICAL x PULL_TOPUP do
+// mesmo item) e uma mascara a outra no dedup do ledger.
+std::string gapResource(GapType type, const std::string& resource) {
+    std::ostringstream os;
+    os << "g" << static_cast<int>(type);
+    if (!resource.empty()) {
+        os << ":" << resource;
+    }
+    return os.str();
+}
 
 // Quem (se alguem) ja serve esta maquina via permajob -> GOAP cuida.
 WorkerId servedByPermajob(const WorldSnapshot& snap, const StationId& station) {
@@ -27,7 +41,7 @@ void addGap(std::vector<Gap>& out, const StationView& s, GapType type, int lane,
     g.verb = verb;
     g.requiredStat = s.statUsed;
     g.servedBy = servedBy;
-    g.key = makeTaskKey(s.id, verb, resource);
+    g.key = makeTaskKey(s.id, verb, gapResource(type, resource));
     g.posX = s.posX; g.posY = s.posY; g.posZ = s.posZ;
     out.push_back(g);
 }
@@ -61,7 +75,9 @@ void buildGaps(const WorldSnapshot& snap, std::vector<Gap>& out) {
             continue;
         }
         if (s.productionState == PROD_FULL) {
-            addGap(out, s, GAP_FULL, LANE_LOGISTICS, WV_DELIVER_RESOURCES, "", WorkerId());
+            // Saida ENTUPIDA (jusante): o verbo e ESVAZIAR a saida, nunca
+            // entregar mais insumo (isso e o STARVED, a condicao oposta).
+            addGap(out, s, GAP_FULL, LANE_LOGISTICS, WV_EMPTY_OUTPUTS, "", WorkerId());
             continue;
         }
         if (s.productionState == PROD_IMPOSSIBLE) {
@@ -87,6 +103,11 @@ void buildGaps(const WorldSnapshot& snap, std::vector<Gap>& out) {
             WorkerId served = servedByPermajob(snap, s.id);
             addGap(out, s, GAP_UNMANNED, LANE_OPERATOR, verb,
                    operatorCapKey(s.id), served);
+            // Posto multi-operador: a lacuna vale por TODAS as vagas livres
+            // (a atribuicao preenche uma por rodada ate fechar), senao o mod
+            // nunca passaria de 1 operador por posto.
+            out.back().vacancies =
+                s.operatorsMax - static_cast<int>(s.operatorsNow.size());
         }
     }
 }

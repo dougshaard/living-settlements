@@ -299,10 +299,13 @@ struct Gap {
     TaskKey     key;
     int         requiredStat; // statUsed do posto; -1 se n/a
     int         verb;         // WorkVerb a emitir
+    int         vacancies;    // vagas LIVRES agora (operatorsMax - |operatorsNow|);
+                              // um posto multi-operador aceita ate isto de intents
+                              // em transito para a MESMA TaskKey. 1 = exclusiva.
     double      posX, posY, posZ; // posicao do posto (desempate por distancia)
 
     Gap() : type(GAP_UNMANNED), lane(LANE_OPERATOR), sinceHours(0.0),
-            requiredStat(-1), verb(WV_UNKNOWN),
+            requiredStat(-1), verb(WV_UNKNOWN), vacancies(1),
             posX(0.0), posY(0.0), posZ(0.0) {}
 };
 
@@ -317,7 +320,8 @@ struct Intent {
     int         verb;             // IntentVerb
     Tick        emittedHours;
     int         state;            // IntentState
-    std::string reservationOwner; // "task:<TaskKey>"
+    std::string reservationOwner; // "task:<TaskKey>|w:<WorkerId>" (um dono por
+                                  // intent: posto multi-operador tem varios)
 
     Intent() : verb(IV_ADD_ORDER), emittedHours(0.0), state(INTENT_PENDING) {}
     bool isActive() const { return state == INTENT_PENDING || state == INTENT_CONFIRMED; }

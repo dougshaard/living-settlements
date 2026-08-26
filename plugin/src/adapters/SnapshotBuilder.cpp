@@ -31,6 +31,7 @@
 #include <cstdlib>   // free()
 #include <vector>
 #include <string>
+#include <sstream>
 #include <map>
 
 namespace ls {
@@ -51,6 +52,66 @@ Character* firstValidPlayerCharacter(GameWorld* world) {
         }
     }
     return 0;
+}
+
+// A BASE do jogador e a town que ele POSSUI (isOutpost; FACT-012 -- a base do
+// jogador e TOWN_OUTPOST, como a POC-002 ja reconhece), NAO "a town onde o
+// personagem esta agora": o personagem e MOVEL -- fora de town o retrato
+// inteiro ficava vazio, e dentro de uma cidade NPC a varredura enumerava os
+// predios DELA como estacoes da base.
+TownBase* firstOwnedTown(GameWorld* world) {
+    if (world == 0 || world->player == 0) {
+        return 0;
+    }
+    lektor<Character*>& chars = world->player->playerCharacters;
+    for (uint32_t i = 0; i < chars.size(); ++i) {
+        Character* c = chars[i];
+        if (c == 0) {
+            continue;
+        }
+        TownBase* t = c->getCurrentTownLocation();
+        if (t != 0 && t->isOutpost()) {
+            return t;
+        }
+    }
+    return 0;
+}
+
+// Ancora da base conhecida, viva ENTRE rodadas. SO POD (posicao/raio) -- nenhum
+// ponteiro do jogo e cacheado (inv.11). Serve p/ distinguir os dois casos que
+// antes colapsavam em "return false": SEM BASE (nunca vista; nada a coordenar)
+// e NINGUEM DENTRO DA BASE neste tick (esquadrao todo fora) -- no segundo a
+// base nao se moveu, a ancora do tick anterior continua valendo. Main thread
+// only (ADR-014). ZERADA na TROCA DE SESSAO por resetBaseAnchor() (hook do
+// TitleScreen), como o resto do estado entre sessoes: SKIPar a leitura DURANTE
+// o load nao invalida a ancora DEPOIS que o load termina -- sem o reset, o
+// primeiro tick do save B com ninguem dentro do outpost reusaria a base do
+// save A e varreria os predios daquele ponto no mundo novo.
+bool  g_baseKnown = false;
+float g_baseX = 0.0f, g_baseY = 0.0f, g_baseZ = 0.0f, g_baseRadius = 0.0f;
+
+// A varredura espacial saturou o teto no tick anterior? (so p/ logar a
+// TRANSICAO, sem inundar o log por tick.)
+bool  g_scanSaturated = false;
+
+// Chave estavel do posto: uid quando ha; senao a POSICAO -- predios sem uid
+// existem in-game. MESMA regra de chave do resto do mod (ui/BuildingPanel
+// buildingKey; core/Porters PostEntry). Sem ela, toda estacao sem uid colapsa
+// na mesma identidade vazia (colisao de TaskKey, de cota e de findStation).
+std::string stationKey(Building* b) {
+    std::string key;
+    InstanceID* iid = b->getInstanceID();
+    if (iid != 0) {
+        key = iid->uid;
+    }
+    if (key.empty()) {
+        Ogre::Vector3 p = b->getPosition();
+        std::ostringstream k;
+        k << "pos:" << static_cast<int>(p.x) << "," << static_cast<int>(p.y)
+          << "," << static_cast<int>(p.z);
+        key = k.str();
+    }
+    return key;
 }
 
 // TaskType nativo -> WorkVerb neutro, SEMPRE por constante nomeada
@@ -132,9 +193,11 @@ int hungerBandOf(MedicalSystem* med) {
     return domain::HUNGER_OK;
 }
 
-// Resolve o std::set<hand> de operadores para ids estaveis (getName).
-// Template p/ nao precisar nomear o allocator do set (UB-safe: so lido
-// quando threadReadsSafe garantiu quiescencia).
+// Resolve o std::set<hand> de operadores para ids estaveis (hand::toString --
+// A MESMA identidade de WorkerView::id; nome NAO identifica, roster grande
+// duplica nomes -- ADR-015 / bug real de 17/07). Template p/ nao precisar
+// nomear o allocator do set (UB-safe: so lido quando threadReadsSafe garantiu
+// quiescencia).
 template <class SetT>
 void collectOperators(const SetT& ops, std::vector<WorkerId>& out) {
     for (typename SetT::const_iterator it = ops.begin(); it != ops.end(); ++it) {
@@ -144,7 +207,7 @@ void collectOperators(const SetT& ops, std::vector<WorkerId>& out) {
         }
         Character* oc = h.getCharacter();
         if (oc != 0) {
-            out.push_back(oc->getName());
+            out.push_back(h.toString());
         }
     }
 }
@@ -203,14 +266,22 @@ bool buildWorkSnapshot(GameWorld* world, bool threadSafe,
     out.baseStock.clear();          // o passo de estoque usa += (mapa zerado)
     out.baseStockObserved = false;
 
-    Character* anchor = firstValidPlayerCharacter(world);
-    if (anchor == 0) {
-        return false;
+    if (firstValidPlayerCharacter(world) == 0) {
+        return false; // sem roster do jogador: nada a coordenar
     }
-    TownBase* town = anchor->getCurrentTownLocation();
-    if (town == 0) {
-        return false; // single-base: sem base, nada a coordenar
+    // A base e escolhida por PROPRIEDADE (isOutpost), varrendo o roster -- o
+    // personagem so diz se HA roster, nunca ONDE fica a base.
+    TownBase* town = firstOwnedTown(world);
+    if (town != 0) {
+        Ogre::Vector3 tc = town->getPosition();
+        g_baseX = tc.x; g_baseY = tc.y; g_baseZ = tc.z;
+        g_baseRadius = town->getRadius();
+        g_baseKnown = true;
+    } else if (!g_baseKnown) {
+        return false; // single-base: sem base conhecida, nada a coordenar
     }
+    // town == 0 COM base conhecida: ninguem dentro do outpost neste tick (todo
+    // mundo em campo) -- a base nao se mexeu, segue a ancora ja conhecida.
 
     out.readGateOpen = true;
     out.nowHours = world->getTimeStamp_inGameHours().getTotalHours();
@@ -224,18 +295,36 @@ bool buildWorkSnapshot(GameWorld* world, bool threadSafe,
     std::vector<Inventory*> storageInvs;
     std::map<std::string, GameData*> resourceGDs;
     lektor<RootObject*> results;
-    Ogre::Vector3 center = town->getPosition();
+    Ogre::Vector3 center(g_baseX, g_baseY, g_baseZ);
     out.baseX = center.x; out.baseY = center.y; out.baseZ = center.z;
-    out.baseRadius = town->getRadius();
+    out.baseRadius = g_baseRadius;
     float radius = LS_M0_RADIUS;
-    {
-        float tr = town->getRadius();
-        if (tr > radius) {
-            radius = tr;
-        }
+    if (g_baseRadius > radius) {
+        radius = g_baseRadius;
     }
     world->getObjectsWithinSphere(results, center, radius, BUILDING,
                                   LS_M0_MAX_RESULTS, 0);
+    // SATURACAO do recorte: atingido o teto, uma estacao que ficou de fora e
+    // INDISTINGUIVEL de estacao-removida p/ o dominio (a lacuna some sem
+    // motivo). O WorldSnapshot ainda nao carrega esse flag (struct do dominio,
+    // fora desta camada) -- por ora AVISA, so na TRANSICAO, p/ nao inundar o
+    // log a cada tick.
+    {
+        bool saturated = (static_cast<int>(results.size()) >= LS_M0_MAX_RESULTS);
+        if (saturated != g_scanSaturated) {
+            g_scanSaturated = saturated;
+            if (saturated) {
+                std::ostringstream sl;
+                sl << "SNAP: varredura SATUROU o teto de " << LS_M0_MAX_RESULTS
+                   << " edificios (raio " << radius
+                   << "m) -- o retrato pode estar incompleto";
+                diag::error(sl.str());
+            } else {
+                diag::milestone("SNAP: varredura voltou a caber no teto "
+                                "(retrato completo de novo)");
+            }
+        }
+    }
 
     for (uint32_t i = 0; i < results.size(); ++i) {
         RootObject* obj = results[i];
@@ -249,10 +338,7 @@ bool buildWorkSnapshot(GameWorld* world, bool threadSafe,
         }
 
         domain::StationView sv;
-        InstanceID* iid = b->getInstanceID();
-        if (iid != 0) {
-            sv.id = iid->uid;
-        }
+        sv.id = stationKey(b);
         BuildingFunction fn = b->getSpecialFunction();
         sv.function = static_cast<int>(fn);
         sv.workClass = workClassOf(fn);
@@ -406,8 +492,11 @@ bool buildWorkSnapshot(GameWorld* world, bool threadSafe,
             continue;
         }
         domain::WorkerView w;
-        w.id = c->getName();
-        w.name = w.id;
+        // IDENTIDADE por hand (index+serial; ADR-015) -- getName NAO identifica
+        // (roster grande duplica nomes; bug real de 17/07). O nome fica so p/
+        // exibicao/log. MESMA chave que collectOperators poe em operatorsNow.
+        w.id = hand(c).toString();
+        w.name = c->getName();
         w.isAnimal = (c->isAnimal() != 0);
         Ogre::Vector3 wp = c->getPosition();
         w.posX = wp.x; w.posY = wp.y; w.posZ = wp.z;
@@ -450,10 +539,10 @@ bool buildWorkSnapshot(GameWorld* world, bool threadSafe,
                     if (subj.isValid()) {
                         Building* mb = subj.getBuilding();
                         if (mb != 0) {
-                            InstanceID* mid = mb->getInstanceID();
-                            if (mid != 0) {
-                                pv.roleMachineId = mid->uid;
-                            }
+                            // MESMA chave das estacoes (uid, senao posicao):
+                            // duas regras diferentes fariam servesMachine
+                            // errar em todo predio sem uid.
+                            pv.roleMachineId = stationKey(mb);
                         }
                     }
                 }
@@ -501,6 +590,12 @@ bool buildWorkSnapshot(GameWorld* world, bool threadSafe,
     }
 
     return true;
+}
+
+void resetBaseAnchor() {
+    g_baseKnown = false;
+    g_baseX = 0.0f; g_baseY = 0.0f; g_baseZ = 0.0f; g_baseRadius = 0.0f;
+    g_scanSaturated = false;
 }
 
 } // namespace adapters

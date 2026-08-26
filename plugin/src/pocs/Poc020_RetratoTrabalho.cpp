@@ -49,6 +49,20 @@ const char* prodName(int p) {
     }
 }
 
+// Nome legivel do worker a partir do WorkerId. Depois de ADR-015 o id e o
+// hand ("index:serial"), NAO o nome: logar o id cru transformaria o retrato de
+// sombra ("proporia: \"1234:7\"") em ruido. O nome vive em WorkerView::name --
+// as demais linhas de log ja o usam; estas passam por aqui. Fallback: se o
+// worker sumiu do retrato, ainda ha o handle (melhor que nada).
+std::string workerLabel(const WorldSnapshot& snap, const WorkerId& id) {
+    for (std::size_t i = 0; i < snap.workers.size(); ++i) {
+        if (snap.workers[i].id == id) {
+            return snap.workers[i].name;
+        }
+    }
+    return id;
+}
+
 } // namespace
 
 void poc020Run(GameWorld* world) {
@@ -281,7 +295,9 @@ void poc020Run(GameWorld* world) {
             const StaffIntentShadow& si = rep.wouldStaff[i];
             std::ostringstream d;
             d << "    would-staff: recurso " << si.itemKey << " mina " << si.mineId
-              << " worker \"" << (si.workerId.empty() ? std::string("--") : si.workerId)
+              << " worker \""
+              << (si.workerId.empty() ? std::string("--")
+                                      : workerLabel(snap, si.workerId))
               << "\" verbo=" << si.verb << " (" << si.reason << ")";
             diag::log(d.str());
         }
@@ -290,8 +306,8 @@ void poc020Run(GameWorld* world) {
     int budget = LS_M0_DETAIL_BUDGET;
     for (std::size_t i = 0; i < props.size() && budget > 0; ++i, --budget) {
         std::ostringstream s;
-        s << "    proporia: \"" << props[i].worker << "\" -> operar posto "
-          << props[i].station;
+        s << "    proporia: \"" << workerLabel(snap, props[i].worker)
+          << "\" -> operar posto " << props[i].station;
         diag::log(s.str());
     }
     // Pool despachavel (nomes) -- pra ver quem entra/sai (perto da base,

@@ -97,9 +97,11 @@ static void test_aggregation_and_tiers() {
     if (rep.resources.size() >= 2) CHECK_EQ(rep.resources[0].itemKey, std::string("iron"));
 }
 
-static void test_sated_when_no_topup() {
+// Sem need-list E sem capacidade agregada (aggCap 0) nao ha sinal nenhum:
+// o veredito e UNKNOWN -- nunca um SATED falso.
+static void test_unknown_when_no_signal() {
     WorldSnapshot snap; snap.readGateOpen = true;
-    // Sink sem necessidades declaradas, mas ha produtor -> SATED (topup==0).
+    // Produtor observado de "iron"; nenhum sink declara necessidade nem input.
     snap.stations.push_back(mineOf("m1", "iron"));
     StockPolicy sp; StockConfig cfg; cfg.demandConsistentTicks = 1;
     std::vector<std::size_t> pool; StockReport rep;
@@ -108,6 +110,26 @@ static void test_sated_when_no_topup() {
     // Sem need-list e sem inputs (aggCap 0) -> UNKNOWN (nem HUNGRY nem SATED falso).
     CHECK(iron != 0);
     if (iron) CHECK_EQ(iron->tier, static_cast<int>(STK_UNKNOWN));
+}
+
+// SATED de verdade: sem need-list, quem decide e o fallback de fill -- buffer
+// cheio (0.90 >= fillTarget 0.85) -> SATISFIED.
+static void test_sated_by_fill_fallback() {
+    WorldSnapshot snap; snap.readGateOpen = true;
+    StationView f = sinkOf("f1");
+    f.inputs.push_back(StockSlotView("water", 90.0, 100.0)); // fill 0.90 >= 0.85
+    snap.stations.push_back(f);
+    StockPolicy sp; StockConfig cfg; cfg.demandConsistentTicks = 1;
+    std::vector<std::size_t> pool; StockReport rep;
+    sp.evaluate(snap, pool, cfg, rep);
+    const ResourceVerdict* w = find(rep, "water");
+    CHECK(w != 0);
+    if (w) {
+        CHECK_EQ(w->tier, static_cast<int>(STK_SATED));
+        CHECK(w->fillRatio > 0.85);
+    }
+    CHECK_EQ(rep.hungryResources, 0);   // SATED nunca conta como HUNGRY
+    CHECK(rep.wouldStaff.empty());      // e nunca gera would-staff
 }
 
 static void test_fill_fallback_clamp() {
@@ -271,6 +293,40 @@ static void test_carry_not_observed_never_excludes() {
     }
 }
 
+// O pool e CONSUMIDO entre as minas: com 1 candidato e 2 minas HUNGRY, o mesmo
+// boneco nao pode aparecer nas duas (o plano de sombra tem que ser viavel).
+static void test_would_staff_consumes_pool() {
+    WorldSnapshot snap; snap.readGateOpen = true;
+    StationView f = sinkOf("f1");
+    f.needsCritical.push_back(ItemNeed("iron", 1));
+    snap.stations.push_back(f);
+    snap.stations.push_back(mineOf("m1", "iron"));
+    snap.stations.push_back(mineOf("m2", "iron"));
+    snap.workers.push_back(workerOf("w1", 0.0, 100.0));
+    std::vector<std::size_t> pool; pool.push_back(0);   // 1 candidato, 2 minas
+
+    StockPolicy sp; StockConfig cfg; cfg.demandConsistentTicks = 1;
+    StockReport rep;
+    sp.evaluate(snap, pool, cfg, rep);
+    CHECK_EQ(rep.wouldStaff.size(), static_cast<std::size_t>(2)); // 2 minas staffaveis
+    if (rep.wouldStaff.size() == 2) {
+        CHECK_EQ(rep.wouldStaff[0].workerId, std::string("w1"));
+        CHECK(rep.wouldStaff[1].workerId.empty());     // ja comprometido na m1
+    }
+
+    // Com 2 candidatos, cada mina fica com um boneco DIFERENTE.
+    snap.workers.push_back(workerOf("w2", 0.0, 100.0));
+    pool.push_back(1);
+    StockPolicy sp2; StockReport rep2;
+    sp2.evaluate(snap, pool, cfg, rep2);
+    CHECK_EQ(rep2.wouldStaff.size(), static_cast<std::size_t>(2));
+    if (rep2.wouldStaff.size() == 2) {
+        CHECK(!rep2.wouldStaff[0].workerId.empty());
+        CHECK(!rep2.wouldStaff[1].workerId.empty());
+        CHECK(rep2.wouldStaff[0].workerId != rep2.wouldStaff[1].workerId);
+    }
+}
+
 static void test_read_gate_closed() {
     WorldSnapshot snap;   // readGateOpen = false
     StationView f = sinkOf("f1");
@@ -284,12 +340,14 @@ static void test_read_gate_closed() {
 
 int main() {
     test_aggregation_and_tiers();
-    test_sated_when_no_topup();
+    test_unknown_when_no_signal();
+    test_sated_by_fill_fallback();
     test_fill_fallback_clamp();
     test_debounce();
     test_observed_rise();
     test_would_staff_gates();
     test_carry_not_observed_never_excludes();
+    test_would_staff_consumes_pool();
     test_read_gate_closed();
 
     std::cout << g_checks << " verificacoes, " << g_fails << " falhas\n";

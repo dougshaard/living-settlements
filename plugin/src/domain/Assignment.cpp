@@ -23,12 +23,19 @@ int effectiveSkill(const WorkerView& w, int requiredStat) {
 // do posto; (3) menor id (determinismo). Retorna poolIdx.size() se vazio.
 std::size_t pickBest(const WorldSnapshot& snap,
                      const std::vector<std::size_t>& poolIdx,
+                     const IntentLedger& ledger,
                      const Gap& g) {
     std::size_t best = poolIdx.size();
     int bestSkill = -1;
     double bestDist = 0.0;
     for (std::size_t p = 0; p < poolIdx.size(); ++p) {
         const WorkerView& w = snap.workers[poolIdx[p]];
+        // Dedup por WORKER (inv.13): quem ja tem intent ativo nao ganha um
+        // segundo -- sem isto o mesmo boneco acumula intents e reservas em
+        // rodadas consecutivas.
+        if (ledger.workerHasActive(w.id)) {
+            continue;
+        }
         int sk = effectiveSkill(w, g.requiredStat);
         double d2 = distanceSquared(w.posX, w.posY, w.posZ,
                                     g.posX, g.posY, g.posZ);
@@ -70,23 +77,30 @@ void proposeAssignments(const WorldSnapshot& snap,
         }
         const Gap& g = opGaps[gi];
 
-        // Sticky/dedup: ja existe intent ativo para esta tarefa -> nao mexe.
-        if (ledger.taskHasActive(g.key)) {
+        // Sticky/dedup por VAGA (inv.13): a tarefa aceita tantos intents em
+        // TRANSITO quantas vagas livres o posto tem. Os CONFIRMED nao contam
+        // -- ja estao em operatorsNow, logo ja foram descontados de vacancies.
+        // Posto de 1 operador (vacancies = 1) segue exclusivo, como antes.
+        int vacancies = (g.vacancies > 0) ? g.vacancies : 1;
+        if (static_cast<int>(ledger.pendingCountForTask(g.key)) >= vacancies) {
             continue;
         }
         if (poolIdx.empty()) {
             break;                                   // ninguem para despachar
         }
 
-        std::size_t pick = pickBest(snap, poolIdx, g);
+        std::size_t pick = pickBest(snap, poolIdx, ledger, g);
         if (pick >= poolIdx.size()) {
             continue;
         }
         const WorkerId workerId = snap.workers[poolIdx[pick]].id;
 
         // RESERVA ANTES de propor (gate 5). Tudo-ou-nada; falhou => pula.
+        // O dono inclui o WORKER: num posto multi-operador ha um lease por
+        // vaga, e o contrato de unicidade do ReservationManager fundiria os
+        // pedidos (um release terminal soltaria as vagas dos outros).
         const ResourceKey cap = operatorCapKey(g.targetPostId);
-        const OwnerKey owner = std::string("task:") + g.key;
+        const OwnerKey owner = std::string("task:") + g.key + "|w:" + workerId;
         std::vector<ReservationRequest> reqs;
         reqs.push_back(ReservationRequest(cap, owner, 1, now + cfg.leaseTTLHours));
         if (!rm.acquireAtomic(reqs, now)) {
