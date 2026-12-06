@@ -58,6 +58,12 @@ static const unsigned long LS_MIN_TICKS_BETWEEN_ROUNDS = 60;
 // jogo, nao mutada em worker thread). Cap duro de linhas.
 bool g_modCensusDone = false;
 
+// Territory gate (step 0.2). The decision is taken once per round from the
+// territory probe; these two only remember the last state so the log line
+// is written on a change, not every round.
+bool g_gateLogged = false;
+bool g_gateOpen = false;
+
 void logModCensus(GameWorld* world) {
     lektor<ModInfo*>& mods = world->activeMods;
     uint32_t n = mods.size();
@@ -136,10 +142,33 @@ void runPocRound(GameWorld* world, float accumulated) {
     }
     // Step 0.1: territory probe (read only). Runs every round, before
     // anything that writes, so step 0.2 can gate on its answer.
+    pocs::TerritoryStatus territory;
+    territory.known = false;
+    territory.playerBaseCount = 0;
+    territory.referenceInPlayerBase = false;
     try {
-        pocs::poc032TerritoryProbe(world);
+        territory = pocs::poc032TerritoryProbe(world);
     } catch (...) {
+        territory.known = false;
         diag::error("TERRITORIO (sonda) lancou excecao C++ -- abortada");
+    }
+    // Step 0.2: TERRITORY GATE (ADR-033). Everything below that writes to
+    // the game runs only while the reference character stands in a player
+    // base. Unknown territory counts as closed. Not gated: the read-only
+    // POCs and the manual "clear all jobs" button.
+    const bool gateOpen = territory.known && territory.referenceInPlayerBase;
+    if (!g_gateLogged || gateOpen != g_gateOpen) {
+        if (gateOpen) {
+            diag::milestone("PORTAO: personagem de referencia em base do "
+                            "jogador: mod acordado");
+        } else if (territory.known && territory.playerBaseCount > 0) {
+            diag::milestone("PORTAO: personagem de referencia fora das bases "
+                            "do jogador: mod dormindo");
+        } else {
+            diag::milestone("PORTAO: sem base do jogador: mod dormindo");
+        }
+        g_gateLogged = true;
+        g_gateOpen = gateOpen;
     }
     if (LS_ENABLE_POC020) {
         try {
@@ -148,7 +177,7 @@ void runPocRound(GameWorld* world, float accumulated) {
             diag::error("POC-020 (Marco 0) lancou excecao C++ -- abortada");
         }
     }
-    if (LS_ENABLE_H11) {
+    if (LS_ENABLE_H11 && gateOpen) {
         try {
             pocs::poc022H11Tick(world);
         } catch (...) {
@@ -180,7 +209,7 @@ void runPocRound(GameWorld* world, float accumulated) {
     // Os flush() apos cada bloco sao MIGALHAS DE PAO: um crash silencioso no
     // meio da rodada (27/07: CTD sem dump) perde o buffer -- com flush por
     // bloco, o ultimo bloco presente no log aponta o culpado.
-    if (pocEnv().medicRole && !pocEnv().clearJobs) {
+    if (gateOpen && pocEnv().medicRole && !pocEnv().clearJobs) {
         try {
             pocs::poc031MedicosTick(world);
         } catch (...) {
@@ -188,7 +217,8 @@ void runPocRound(GameWorld* world, float accumulated) {
         }
         diag::flush();
     }
-    if ((LS_ENABLE_ORGANIZER || pocEnv().orchestrator) && !pocEnv().clearJobs) {
+    if (gateOpen && (LS_ENABLE_ORGANIZER || pocEnv().orchestrator)
+        && !pocEnv().clearJobs) {
         try {
             pocs::poc025OrganizadorTick(world);
         } catch (...) {
@@ -196,7 +226,7 @@ void runPocRound(GameWorld* world, float accumulated) {
         }
         diag::flush();
     }
-    if (pocEnv().garrison && !pocEnv().clearJobs) {
+    if (gateOpen && pocEnv().garrison && !pocEnv().clearJobs) {
         try {
             pocs::poc028GuarnicaoTick(world);
         } catch (...) {
@@ -206,10 +236,13 @@ void runPocRound(GameWorld* world, float accumulated) {
     }
     // Carregador: chamada INCONDICIONAL -- a POC decide (um haul ativo precisa
     // terminar/abortar mesmo com o toggle desligado no meio; ociosa sai barato).
-    try {
-        pocs::poc029CarregadorTick(world);
-    } catch (...) {
-        diag::error("CARREGADOR lancou excecao C++ -- abortado");
+    // Territory gate: the call is unconditional only INSIDE a player base.
+    if (gateOpen) {
+        try {
+            pocs::poc029CarregadorTick(world);
+        } catch (...) {
+            diag::error("CARREGADOR lancou excecao C++ -- abortado");
+        }
     }
     diag::flush();
     // Fase A: POCs por toggles (default OFF; ver core/PocEnv.h). A checagem
@@ -227,21 +260,21 @@ void runPocRound(GameWorld* world, float accumulated) {
     // A 026 emitia um JOB_MEDIC que o censo da 031 CONTAVA (deficit falso-zero
     // sob baixas); a 027 guarnecia por fora do ledger da 028 (torre em dobro).
     // Com o papel ativo, a POC legada correspondente NAO roda.
-    if (pocEnv().medEnabled && !pocEnv().medicRole) {
+    if (gateOpen && pocEnv().medEnabled && !pocEnv().medicRole) {
         try {
             pocs::poc026MedicoTick(world);
         } catch (...) {
             diag::error("POC-MED-1 lancou excecao C++ -- abortada");
         }
     }
-    if (pocEnv().turEnabled && !pocEnv().garrison) {
+    if (gateOpen && pocEnv().turEnabled && !pocEnv().garrison) {
         try {
             pocs::poc027TorreTick(world);
         } catch (...) {
             diag::error("POC-TUR-1 lancou excecao C++ -- abortada");
         }
     }
-    if (LS_ENABLE_POC011) {
+    if (LS_ENABLE_POC011 && gateOpen) {
         try {
             pocs::poc011Tick(world);
         } catch (...) {
