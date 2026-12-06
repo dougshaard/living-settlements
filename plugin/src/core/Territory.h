@@ -15,6 +15,9 @@
 #ifndef LS_CORE_TERRITORY_H
 #define LS_CORE_TERRITORY_H
 
+#include <string>
+#include <vector>
+
 class GameWorld;
 
 namespace ls {
@@ -28,6 +31,13 @@ struct TerritoryStatus {
     int  playerBaseCount;
     // True only when the reference character's current town is one of them.
     bool referenceInPlayerBase;
+    // For the menu (step 0.5): name of each base, capped, and the reference
+    // character with the town the game says it is in ("" = none).
+    std::vector<std::string> baseNames;
+    std::string referenceName;
+    std::string referenceTown;
+    TerritoryStatus() : known(false), playerBaseCount(0),
+                        referenceInPlayerBase(false) {}
 };
 
 // Call once per POC round, main thread only (ADR-014).

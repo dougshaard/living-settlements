@@ -52,7 +52,22 @@ __declspec(dllexport) void startPlugin() {
     // Step 0.4: mod state inside the save. A failure here does not stop
     // the plugin; the mod just does not persist anything.
     if (ls::LS_ENABLE_SAVE_STATE) {
+        // Step 0.5: in a world without a record of the mod, an area starts
+        // in Agindo if poc.txt turns it on and in Observando otherwise
+        // (ADR-028 is still a proposal; "Observando" is the plan's assumption).
+        const ls::core::PocEnvState& env = ls::core::pocEnv();
+        ls::core::AreaState defaults[ls::core::AREA_COUNT];
+        defaults[ls::core::AREA_WORK] = env.orchestrator
+            ? ls::core::AREA_ACTING : ls::core::AREA_OBSERVING;
+        defaults[ls::core::AREA_LOGISTICS] = env.haul
+            ? ls::core::AREA_ACTING : ls::core::AREA_OBSERVING;
+        defaults[ls::core::AREA_DEFENSE] = env.garrison
+            ? ls::core::AREA_ACTING : ls::core::AREA_OBSERVING;
+        defaults[ls::core::AREA_HEALTH] = env.medicRole
+            ? ls::core::AREA_ACTING : ls::core::AREA_OBSERVING;
+        ls::core::setAreaDefaults(defaults);
         ls::core::installSaveStateHooks();
+        ls::core::applyAreaStates();
     }
 
     // GUI v1 (diretriz 14): painel de controle com toggles ao vivo. Falha

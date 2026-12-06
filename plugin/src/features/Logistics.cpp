@@ -31,6 +31,7 @@
 #include "core/LifecycleGate.h"
 #include "core/LsConfig.h"
 #include "adapters/OrderEmitter.h"
+#include "core/SaveState.h"   // isResident (ADR-034)
 #include "domain/ReservationManager.h"
 
 #include <kenshi/GameWorld.h>
@@ -237,6 +238,9 @@ bool porterAvailable(PlayerInterface* pl, Character* c) {
     if (!eligible(c) || !core::isPorter(c)) {
         return false;
     }
+    if (!core::isResident(c)) {
+        return false; // ADR-034: the mod only gives jobs to residents
+    }
     if (c->getPermajobCount() != 0) {
         return false; // ainda com cargos legados: o GOAP disputaria a viagem
                       // inteira (auditoria 27/07) -- espera a dedicacao limpar
@@ -328,6 +332,9 @@ void dedicatePorters(GameWorld* world, PlayerInterface* pl,
         if (c == 0 || !core::isPorter(c) || !eligible(c)) {
             continue;
         }
+        if (!core::isResident(c)) {
+            continue; // ADR-034: the mod only gives jobs to residents
+        }
         if (porterOnTrip(c)) {
             continue; // nao mexer em quem esta em viagem
         }
@@ -371,6 +378,9 @@ void returnIdlePortersToPosts(GameWorld* world, PlayerInterface* pl,
         Character* c = chars[i];
         if (c == 0 || !core::isPorter(c) || !eligible(c)) {
             continue;
+        }
+        if (!core::isResident(c)) {
+            continue; // ADR-034: the mod only gives jobs to residents
         }
         // Nunca um carregador em viagem ativa.
         if (porterOnTrip(c)) {

@@ -68,9 +68,6 @@ Character* referenceCharacter(PlayerInterface* pl) {
 
 TerritoryStatus readTerritory(GameWorld* world) {
     TerritoryStatus st;
-    st.known = false;
-    st.playerBaseCount = 0;
-    st.referenceInPlayerBase = false;
 
     if (world == 0 || world->player == 0) {
         diag::log("TERRITORIO: mundo sem jogador -- nao lido");
@@ -123,6 +120,7 @@ TerritoryStatus readTerritory(GameWorld* world) {
                  << "\"" << t->getKnownName() << "\""
                  << " [" << townTypeName(static_cast<int>(t->townType)) << "]";
             ++shown;
+            st.baseNames.push_back(t->getKnownName());
         }
         if (count > shown) {
             line << " (+" << (count - shown) << " nao listadas)";
@@ -145,6 +143,10 @@ TerritoryStatus readTerritory(GameWorld* world) {
             }
         }
         st.referenceInPlayerBase = inList;
+        st.referenceName = ref->getName();
+        if (refTown != 0) {
+            st.referenceTown = refTown->getKnownName();
+        }
 
         std::ostringstream line;
         line << "TERRITORIO: referencia \"" << ref->getName() << "\"";

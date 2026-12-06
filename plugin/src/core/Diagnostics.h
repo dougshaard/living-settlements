@@ -9,6 +9,7 @@
 #define LS_CORE_DIAGNOSTICS_H
 
 #include <string>
+#include <vector>
 
 namespace ls {
 namespace diag {
@@ -30,6 +31,10 @@ void milestone(const std::string& line);
 
 // Descarrega o buffer para o disco (chamado ao fim de cada rodada de POCs).
 void flush();
+
+// Step 0.5: the last milestones and errors of this session, oldest first,
+// each with its [HH:MM:SS]. The menu shows them in "Diario".
+const std::vector<std::string>& recentLines();
 
 } // namespace diag
 } // namespace ls

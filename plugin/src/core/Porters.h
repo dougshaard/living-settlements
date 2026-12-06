@@ -94,6 +94,10 @@ void refreshRoster(GameWorld* world);
 // Espelho corrente (ordenado como o roster do jogo).
 const std::vector<RosterEntry>& roster();
 
+// Empties the mirror (title screen, another save loaded): the hands in it
+// belong to the previous world. The next round fills it again.
+void clearRoster();
+
 } // namespace core
 } // namespace ls
 

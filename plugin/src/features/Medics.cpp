@@ -13,6 +13,7 @@
 #include "core/Diagnostics.h"
 #include "core/LifecycleGate.h"
 #include "adapters/OrderEmitter.h"
+#include "core/SaveState.h"   // isResident (ADR-034)
 
 #include <kenshi/GameWorld.h>
 #include <kenshi/PlayerInterface.h>
@@ -248,6 +249,9 @@ void medicsTick(GameWorld* world) {
         if (selectedByPlayer(pl, c) || underDirectOrder(c)) {
             continue; // autoridade do jogador e sagrada (inv.7.1.3)
         }
+        if (!core::isResident(c)) {
+            continue; // ADR-034: the mod only gives jobs to residents
+        }
         if (core::isPorter(c)) {
             continue; // carregador declarado: pensamento isolado (17/07)
         }
@@ -319,8 +323,15 @@ void medicsTick(GameWorld* world) {
         if (candFree[best]) {
             // Livre: cargo direto (lista vazia -> MEDICO vira o topo natural).
             Ogre::Vector3 cp = c->getPosition();
-            ok = (adapters::emitAddPermajob(mode, fence, c, 0, JOB_MEDIC, cp)
-                  == adapters::EMIT_OK);
+            const adapters::EmitResult r =
+                adapters::emitAddPermajob(mode, fence, c, 0, JOB_MEDIC, cp);
+            ok = (r == adapters::EMIT_OK);
+            if (r == adapters::EMIT_PROPOSED) {
+                // Observando (ADR-035): became a proposal. The vacancy
+                // counts as planned for this round; nothing was written.
+                --deficit;
+                continue;
+            }
         } else {
             if (rebuilds >= MEDR_MAX_REBUILDS) {
                 continue; // proxima rodada reconstroi outro (suave)

@@ -19,6 +19,9 @@
 #include "features/Medics.h"
 #include "core/Territory.h"
 #include "core/SaveState.h"
+#include "core/Proposals.h"
+#include "core/LifecycleGate.h"
+#include "adapters/OrderEmitter.h"
 #include "ui/BuildingPanel.h"
 #include "ui/ControlPanel.h"
 #include "core/PocEnv.h"
@@ -29,6 +32,8 @@
 #include <kenshi/ModInfo.h>   // censo de mods ativos (compat por origem)
 
 #include <sstream>
+#include <string>
+#include <vector>
 
 namespace ls {
 namespace core {
@@ -65,6 +70,121 @@ bool g_modCensusDone = false;
 bool g_gateLogged = false;
 bool g_gateOpen = false;
 int  g_gateBaseCount = 0;
+// Step 0.5: why the mod is or is not acting, logged on a change. -1 = not
+// decided yet in this world.
+int  g_gateReason = -1;
+std::vector<std::string> g_gateBaseNames;
+std::string g_gateRefName;
+std::string g_gateRefTown;
+bool g_territoryRefreshRequested = false;
+
+// "Observando" (ADR-035) around one feature call: while the area is in that
+// state the single writer records proposals instead of writing. The
+// destructor closes the capture even if the feature throws.
+struct ObserveScope {
+    Area area;
+    bool observing;
+    explicit ObserveScope(Area a)
+        : area(a), observing(LS_ENABLE_SAVE_STATE
+                             && areaState(a) != AREA_ACTING) {
+        // Fail-closed: only "Agindo" lets the feature write. (The feature
+        // is not even called while "Desligado"; if the state changed in the
+        // middle of a round, it still cannot write.)
+        if (observing) {
+            proposalsBeginRound(area);
+            adapters::beginObserving(static_cast<int>(area));
+        } else {
+            proposalsClearArea(area);
+        }
+    }
+    ~ObserveScope() {
+        if (observing) {
+            adapters::endObserving();
+            proposalsEndRound(area);
+        }
+    }
+};
+
+// Safe to read the world now? Fail-closed during a load or a reset (reading
+// then is an access violation no try/catch stops; core/LifecycleGate.h).
+bool worldReadable(GameWorld* world) {
+    return evaluateLifecycle(world, false) != MODE_SKIP;
+}
+
+// Forgets what was learned about the current world: title screen, or another
+// world just became current. Proposals, refusals and the roster mirror hold
+// hands of the previous world.
+void forgetWorld() {
+    g_gateLogged = false;
+    g_gateOpen = false;
+    g_gateBaseCount = 0;
+    g_gateReason = -1;
+    g_gateBaseNames.clear();
+    g_gateRefName.clear();
+    g_gateRefTown.clear();
+    g_territoryRefreshRequested = false;
+    core::clearRoster();
+    core::proposalsClearAll();
+}
+
+static const int GATE_NO_BASE = 0;
+static const int GATE_AWAY = 1;
+static const int GATE_NOT_CONFIRMED = 2;
+static const int GATE_OPERATING = 3;
+
+// Reads the territory, stores it for the menu and logs the gate on a change.
+// Returns true when the features may act: the reference character stands in
+// a player base (ADR-033) AND the player confirmed the base in the menu.
+bool updateTerritoryGate(GameWorld* world) {
+    core::TerritoryStatus territory;
+    try {
+        territory = core::readTerritory(world);
+    } catch (...) {
+        territory = core::TerritoryStatus();
+        diag::error("TERRITORIO (sonda) lancou excecao C++ -- abortada");
+    }
+    // Unknown territory counts as closed.
+    const bool inBase = territory.known && territory.referenceInPlayerBase;
+    const bool hasBase = territory.known && territory.playerBaseCount > 0;
+    const bool confirmed = LS_ENABLE_SAVE_STATE ? core::baseConfirmed() : true;
+    int reason = GATE_NO_BASE;
+    if (!hasBase) {
+        reason = GATE_NO_BASE;
+    } else if (!confirmed) {
+        reason = GATE_NOT_CONFIRMED;
+    } else if (!inBase) {
+        reason = GATE_AWAY;
+    } else {
+        reason = GATE_OPERATING;
+    }
+    if (reason != g_gateReason) {
+        switch (reason) {
+            case GATE_OPERATING:
+                diag::milestone("PORTAO: personagem de referencia em base do "
+                                "jogador confirmada: mod acordado");
+                break;
+            case GATE_NOT_CONFIRMED:
+                diag::milestone("PORTAO: base encontrada, ainda nao confirmada "
+                                "no menu: mod esperando");
+                break;
+            case GATE_AWAY:
+                diag::milestone("PORTAO: personagem de referencia fora das "
+                                "bases do jogador: mod dormindo");
+                break;
+            default:
+                diag::milestone("PORTAO: sem base do jogador: mod dormindo");
+                break;
+        }
+        g_gateReason = reason;
+    }
+    g_gateLogged = true;
+    g_gateOpen = inBase;
+    g_gateBaseCount = territory.known ? territory.playerBaseCount : 0;
+    g_gateBaseNames = territory.baseNames;
+    g_gateRefName = territory.referenceName;
+    g_gateRefTown = territory.referenceTown;
+    return reason == GATE_OPERATING;
+}
 
 void logModCensus(GameWorld* world) {
     lektor<ModInfo*>& mods = world->activeMods;
@@ -107,14 +227,6 @@ void runPocRound(GameWorld* world, float accumulated) {
     } catch (...) {
         diag::error("espelho do roster lancou excecao C++ -- ignorado");
     }
-    // Rotulos do painel sempre frescos (dir.20: GUI nao mente; o clique
-    // deixou de ser a unica atualizacao -- "Carregadores: 0" com 10
-    // persistidos foi bug real de 27/07).
-    try {
-        ui::refreshControlPanelCaptions();
-    } catch (...) {
-        diag::error("refresh do painel lancou excecao C++ -- ignorado");
-    }
 
     // try/catch cobre exceções C++ do nosso próprio código (std::bad_alloc
     // etc). NÃO captura access violation do jogo (isso exigiria /EHa);
@@ -142,37 +254,23 @@ void runPocRound(GameWorld* world, float accumulated) {
             diag::error("POC-003 lancou excecao C++ -- POC-003 abortada");
         }
     }
-    // Step 0.1: territory probe (read only). Runs every round, before
-    // anything that writes, so step 0.2 can gate on its answer.
-    core::TerritoryStatus territory;
-    territory.known = false;
-    territory.playerBaseCount = 0;
-    territory.referenceInPlayerBase = false;
-    try {
-        territory = core::readTerritory(world);
-    } catch (...) {
-        territory.known = false;
-        diag::error("TERRITORIO (sonda) lancou excecao C++ -- abortada");
-    }
-    // Step 0.2: TERRITORY GATE (ADR-033). Everything below that writes to
-    // the game runs only while the reference character stands in a player
-    // base. Unknown territory counts as closed. Not gated: the read-only
-    // POCs and the manual "clear all jobs" button.
-    const bool gateOpen = territory.known && territory.referenceInPlayerBase;
-    if (!g_gateLogged || gateOpen != g_gateOpen) {
-        if (gateOpen) {
-            diag::milestone("PORTAO: personagem de referencia em base do "
-                            "jogador: mod acordado");
-        } else if (territory.known && territory.playerBaseCount > 0) {
-            diag::milestone("PORTAO: personagem de referencia fora das bases "
-                            "do jogador: mod dormindo");
-        } else {
-            diag::milestone("PORTAO: sem base do jogador: mod dormindo");
+    // Steps 0.1, 0.2 and 0.5: territory reading and TERRITORY GATE. Runs
+    // every round, before anything that writes. Everything below that
+    // writes to the game runs only while the reference character stands in
+    // a player base (ADR-033) that the player confirmed in the menu. Not
+    // gated: the read-only probes and the manual "clear all jobs" button.
+    const bool gateOpen = worldReadable(world) && updateTerritoryGate(world);
+    // Step 0.5: the area states decide which features are on (ADR-035).
+    // This also drops the proposals of the areas that are not Observando.
+    if (LS_ENABLE_SAVE_STATE) {
+        core::applyAreaStates();
+        if (!gateOpen) {
+            // Not operating: what the areas proposed is no longer current.
+            for (int a = 0; a < AREA_COUNT; ++a) {
+                core::proposalsClearArea(static_cast<Area>(a));
+            }
         }
-        g_gateLogged = true;
-        g_gateOpen = gateOpen;
     }
-    g_gateBaseCount = territory.known ? territory.playerBaseCount : 0;
 
     // Step 0.4: after a load, resolve the saved residents back to characters.
     if (LS_ENABLE_SAVE_STATE) {
@@ -223,6 +321,7 @@ void runPocRound(GameWorld* world, float accumulated) {
     // bloco, o ultimo bloco presente no log aponta o culpado.
     if (gateOpen && pocEnv().medicRole && !pocEnv().clearJobs) {
         try {
+            ObserveScope observe(AREA_HEALTH);
             features::medicsTick(world);
         } catch (...) {
             diag::error("MEDICOS lancou excecao C++ -- abortado");
@@ -232,6 +331,7 @@ void runPocRound(GameWorld* world, float accumulated) {
     if (gateOpen && (LS_ENABLE_ORGANIZER || pocEnv().orchestrator)
         && !pocEnv().clearJobs) {
         try {
+            ObserveScope observe(AREA_WORK);
             features::staffingTick(world);
         } catch (...) {
             diag::error("ORGANIZADOR lancou excecao C++ -- abortado");
@@ -240,6 +340,7 @@ void runPocRound(GameWorld* world, float accumulated) {
     }
     if (gateOpen && pocEnv().garrison && !pocEnv().clearJobs) {
         try {
+            ObserveScope observe(AREA_DEFENSE);
             features::garrisonTick(world);
         } catch (...) {
             diag::error("GUARNICAO lancou excecao C++ -- abortada");
@@ -272,14 +373,19 @@ void runPocRound(GameWorld* world, float accumulated) {
     // A 026 emitia um JOB_MEDIC que o censo da 031 CONTAVA (deficit falso-zero
     // sob baixas); a 027 guarnecia por fora do ledger da 028 (torre em dobro).
     // Com o papel ativo, a POC legada correspondente NAO roda.
-    if (gateOpen && pocEnv().medEnabled && !pocEnv().medicRole) {
+    // Step 0.5: with the state module on they do not run at all. They give
+    // jobs outside the area states (ADR-035) and to people who are not
+    // marked residents (ADR-034).
+    if (!LS_ENABLE_SAVE_STATE && gateOpen && pocEnv().medEnabled
+        && !pocEnv().medicRole) {
         try {
             pocs::poc026MedicoTick(world);
         } catch (...) {
             diag::error("POC-MED-1 lancou excecao C++ -- abortada");
         }
     }
-    if (gateOpen && pocEnv().turEnabled && !pocEnv().garrison) {
+    if (!LS_ENABLE_SAVE_STATE && gateOpen && pocEnv().turEnabled
+        && !pocEnv().garrison) {
         try {
             pocs::poc027TorreTick(world);
         } catch (...) {
@@ -292,6 +398,15 @@ void runPocRound(GameWorld* world, float accumulated) {
         } catch (...) {
             diag::error("POC-011 lancou excecao C++ -- POC-011 abortada");
         }
+    }
+
+    // Menu and dev panel repainted at the END of the round (dir.20: the GUI
+    // does not lie): they show the territory, the gate and the proposals
+    // this round just produced, not the ones of ten seconds ago.
+    try {
+        ui::refreshControlPanelCaptions();
+    } catch (...) {
+        diag::error("refresh do painel lancou excecao C++ -- ignorado");
     }
 
     diag::flush();
@@ -320,7 +435,12 @@ void mainLoopHook(GameWorld* thisptr, float time) {
     // before the pause guard: saving and loading happen while paused.
     if (LS_ENABLE_SAVE_STATE && thisptr != 0) {
         try {
-            core::saveStateFrame(thisptr);
+            if (core::saveStateFrame(thisptr)) {
+                // Another world: forget the previous one and read this one
+                // as soon as it can be read (below), even while paused.
+                forgetWorld();
+                g_territoryRefreshRequested = true;
+            }
         } catch (...) {
             diag::error("ESTADO (frame) lancou excecao C++ -- ignorado");
         }
@@ -329,6 +449,22 @@ void mainLoopHook(GameWorld* thisptr, float time) {
     // Painel por predio (teste): poll por FRAME, ANTES do gate de pausa, p/
     // abrir a janela mesmo com o jogo pausado (Kenshi deixa clicar pausado).
     // Barato: so age quando a selecao muda p/ um predio novo. Nunca derruba.
+    // Step 0.5: a fresh reading of territory and roster was asked for (the
+    // menu's "look again" button, or another world just became current).
+    // Read only, so it may run while paused -- but never during a load or a
+    // reset: the request stays pending until the world can be read.
+    if (g_territoryRefreshRequested && thisptr != 0 && worldReadable(thisptr)) {
+        g_territoryRefreshRequested = false;
+        try {
+            core::refreshRoster(thisptr);
+            updateTerritoryGate(thisptr);
+            ui::refreshControlPanelCaptions();
+        } catch (...) {
+            diag::error("TERRITORIO (releitura) lancou excecao C++ -- ignorada");
+        }
+        diag::flush();
+    }
+
     if (thisptr != 0) {
         try {
             ui::pollBuildingSelection(thisptr);
@@ -359,7 +495,57 @@ GateView gateView() {
     v.roundSeen = g_gateLogged;
     v.open = g_gateOpen;
     v.playerBaseCount = g_gateBaseCount;
+    v.baseNames = g_gateBaseNames;
+    v.referenceName = g_gateRefName;
+    v.referenceTown = g_gateRefTown;
+    v.round = g_pocRound;
+    const bool confirmed = LS_ENABLE_SAVE_STATE ? core::baseConfirmed() : true;
+    if (!g_gateLogged) {
+        v.phase = PHASE_NO_WORLD;
+    } else if (g_gateBaseCount <= 0) {
+        v.phase = PHASE_NO_BASE;
+    } else if (!confirmed) {
+        v.phase = PHASE_BASE_FOUND;
+    } else if (!g_gateOpen) {
+        v.phase = PHASE_AWAY;
+    } else {
+        v.phase = PHASE_OPERATING;
+    }
     return v;
+}
+
+void requestTerritoryRefresh() {
+    g_territoryRefreshRequested = true;
+}
+
+void onTitleScreen() {
+    forgetWorld();
+    if (LS_ENABLE_SAVE_STATE) {
+        core::resetStateForTitle();
+        applyAreaStates();
+    }
+}
+
+void applyAreaStates() {
+    if (!LS_ENABLE_SAVE_STATE) {
+        return; // without the state module the toggles are poc.txt's
+    }
+    // Proposals belong to "Observando" only: an area that is Desligado or
+    // Agindo has none on the board (approved ones included).
+    for (int a = 0; a < AREA_COUNT; ++a) {
+        if (areaState(static_cast<Area>(a)) != AREA_OBSERVING) {
+            core::proposalsClearArea(static_cast<Area>(a));
+        }
+    }
+    PocEnvState& e = pocEnvMutable();
+    // Work, defense and health also run while Observando: the feature
+    // decides and the single writer turns each job into a proposal instead
+    // of writing (see ObserveScope). Logistics moves items by other means
+    // than the single writer, so it only runs when Agindo.
+    e.orchestrator = (areaState(AREA_WORK) != AREA_OFF);
+    e.haul         = (areaState(AREA_LOGISTICS) == AREA_ACTING);
+    e.garrison     = (areaState(AREA_DEFENSE) != AREA_OFF);
+    e.medicRole    = (areaState(AREA_HEALTH) != AREA_OFF);
 }
 
 bool installTickHook() {

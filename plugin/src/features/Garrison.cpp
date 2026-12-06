@@ -17,6 +17,8 @@
 #include "core/LifecycleGate.h"
 #include "core/LsConfig.h"
 #include "adapters/OrderEmitter.h"
+#include "core/SaveState.h"   // isResident (ADR-034)
+#include "core/Proposals.h"   // isProposalRefused (ADR-035)
 
 #include <kenshi/GameWorld.h>
 #include <kenshi/PlayerInterface.h>
@@ -304,6 +306,9 @@ void garrisonTick(GameWorld* world) {
             if (!eligible(c)) {
                 continue;
             }
+            if (!core::isResident(c)) {
+                continue; // ADR-034: the mod only gives jobs to residents
+            }
             if (core::isPorter(c)) {
                 continue; // carregador declarado: pensamento isolado (17/07)
             }
@@ -363,6 +368,11 @@ void garrisonTick(GameWorld* world) {
             if (candTurrets[w] > 0) {
                 continue; // v1: 1 torre por guarda
             }
+            // Observando (ADR-035): the player refused this guard for this
+            // turret; propose the next best one instead.
+            if (core::isProposalRefused(cand[w], ts.b, USE_TURRET)) {
+                continue;
+            }
             int sk = skillOf(cand[w], stat);
             if (sk > bestSkill) {
                 bestSkill = sk;
@@ -398,6 +408,11 @@ void garrisonTick(GameWorld* world) {
             s << "GUARNICAO: torre " << ts.uid << " <- \"" << g->getName()
               << "\" (skill=" << bestSkill << ")";
             diag::milestone(s.str());
+        } else if (r == adapters::EMIT_PROPOSED) {
+            // Observando (ADR-035): became a proposal. The guard counts as
+            // planned for this round; nothing was written.
+            candTurrets[best] = 1;
+            ++uncovered;
         } else {
             ++uncovered;
         }

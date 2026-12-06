@@ -1,6 +1,7 @@
 // Living Settlements -- adapters/OrderEmitter.cpp
 // UNICO escritor, GATED OFF. ASCII-only. So assinaturas verificadas.
 #include "adapters/OrderEmitter.h"
+#include "core/Proposals.h"
 
 #include <kenshi/Character.h>
 #include <kenshi/PlayerInterface.h>
@@ -13,6 +14,10 @@ namespace ls {
 namespace adapters {
 
 namespace {
+
+// "Observando" capture (ADR-035). Main thread only, like every caller.
+bool g_observing = false;
+int  g_observingArea = 0;
 
 // Gate de autoridade PARCIAL (o completo entra no Marco 3): nenhum sinal
 // sozinho basta (invariante 7.1.3). canTakePlayerOrdersAtThisTime retorna
@@ -32,8 +37,24 @@ bool authorityOk(Character* w) {
 
 } // namespace
 
+void beginObserving(int area) {
+    g_observing = true;
+    g_observingArea = area;
+}
+
+void endObserving() {
+    g_observing = false;
+}
+
+bool isObserving() {
+    return g_observing;
+}
+
 EmitResult emitPreposition(core::CoordMode mode, const core::WriteFence& fence,
                            Character* worker, const Ogre::Vector3& pos) {
+    if (g_observing) {
+        return EMIT_OBSERVING;         // ADR-035: observing areas do not write
+    }
     if (mode != core::MODE_OBSERVE_AND_ACT) {
         return EMIT_BLOCKED_MODE;      // fail-closed
     }
@@ -53,6 +74,9 @@ EmitResult emitPreposition(core::CoordMode mode, const core::WriteFence& fence,
 EmitResult emitOperate(core::CoordMode mode, const core::WriteFence& fence,
                        Character* worker, Building* station,
                        const Ogre::Vector3& stationPos) {
+    if (g_observing) {
+        return EMIT_OBSERVING;
+    }
     if (mode != core::MODE_OBSERVE_AND_ACT) {
         return EMIT_BLOCKED_MODE;
     }
@@ -87,6 +111,18 @@ EmitResult emitAddPermajob(core::CoordMode mode, const core::WriteFence& fence,
     if (!authorityOk(worker)) {
         return EMIT_BLOCKED_AUTHORITY;
     }
+    if (g_observing) {
+        // ADR-035: every check above passed, so this is what the area WOULD
+        // do now. It becomes a proposal instead of a write.
+        const core::ProposeResult pr = core::proposeAddPermajob(
+            static_cast<core::Area>(g_observingArea), worker, subject,
+            task, taskPos);
+        if (pr != core::PROPOSE_APPROVED) {
+            return pr == core::PROPOSE_RECORDED ? EMIT_PROPOSED : EMIT_OBSERVING;
+        }
+        // The player approved exactly this job: it is written below, like
+        // in "Agindo", and the feature gets EMIT_OK and keeps its books.
+    }
     // addJob = permajob DURAVEL, chamada PER-CHAR (mapa-jobs.md verificado no 1.0.65):
     // o router OrdersReceiver::addJob (0x507C40) so cria permajob@0x88 se
     // **shift=TRUE** (Porta 1) E TaskData.permaJob!=0 (Porta 2; 87 e capaz). O run #1
@@ -102,6 +138,9 @@ EmitResult emitAddPermajob(core::CoordMode mode, const core::WriteFence& fence,
 
 EmitResult emitRemovePermajob(core::CoordMode mode, const core::WriteFence& fence,
                               Character* worker, int slot) {
+    if (g_observing) {
+        return EMIT_OBSERVING;
+    }
     if (mode != core::MODE_OBSERVE_AND_ACT) {
         return EMIT_BLOCKED_MODE;
     }
@@ -120,6 +159,9 @@ EmitResult emitRemovePermajob(core::CoordMode mode, const core::WriteFence& fenc
 EmitResult emitAddJobSelected(core::CoordMode mode, const core::WriteFence& fence,
                               PlayerInterface* pl, TaskType task, Building* station,
                               const Ogre::Vector3& pos) {
+    if (g_observing) {
+        return EMIT_OBSERVING;
+    }
     if (mode != core::MODE_OBSERVE_AND_ACT) {
         return EMIT_BLOCKED_MODE;
     }
@@ -138,6 +180,9 @@ EmitResult emitAddJobSelected(core::CoordMode mode, const core::WriteFence& fenc
 EmitResult emitNewPlayerTaskSelected(core::CoordMode mode, const core::WriteFence& fence,
                                      PlayerInterface* pl, TaskType task, Building* station,
                                      const Ogre::Vector3& pos) {
+    if (g_observing) {
+        return EMIT_OBSERVING;
+    }
     if (mode != core::MODE_OBSERVE_AND_ACT) {
         return EMIT_BLOCKED_MODE;
     }
@@ -162,6 +207,8 @@ const char* emitResultName(EmitResult r) {
         case EMIT_BLOCKED_FENCE:      return "BLOQUEADO_CERCA";
         case EMIT_BLOCKED_NULL:       return "BLOQUEADO_NULO";
         case EMIT_BLOCKED_AUTHORITY:  return "BLOQUEADO_AUTORIDADE";
+        case EMIT_PROPOSED:           return "PROPOSTA";
+        case EMIT_OBSERVING:          return "OBSERVANDO";
         default:                      return "?";
     }
 }

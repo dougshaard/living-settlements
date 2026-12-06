@@ -23,6 +23,8 @@
 #include "core/Diagnostics.h"
 #include "core/LifecycleGate.h"
 #include "adapters/OrderEmitter.h"
+#include "core/SaveState.h"   // isResident (ADR-034)
+#include "core/Proposals.h"   // isProposalRefused (ADR-035)
 
 #include <kenshi/GameWorld.h>
 #include <kenshi/PlayerInterface.h>
@@ -270,6 +272,9 @@ void staffingTick(GameWorld* world) {
             if (c->getPermajobCount() != 0) {
                 continue; // ja tem cargo (nosso desta sessao / pathing)
             }
+            if (!core::isResident(c)) {
+                continue; // ADR-034: the mod only gives jobs to residents
+            }
             if (core::isPorter(c)) {
                 continue; // CARREGADOR declarado: pensamento isolado da
                           // logistica (dir.17). Sem isto: cabo de guerra --
@@ -423,6 +428,12 @@ void staffingTick(GameWorld* world) {
                 if (used[w]) {
                     continue;
                 }
+                // Observando (ADR-035): the player refused this person for
+                // this station; propose the next best one instead.
+                if (core::isProposalRefused(avail[w], cd.b,
+                                            static_cast<TaskType>(cd.dt))) {
+                    continue;
+                }
                 int sk = skillOf(avail[w], cd.statUsed);
                 if (sk > bestSkill) {
                     bestSkill = sk;
@@ -462,6 +473,11 @@ void staffingTick(GameWorld* world) {
                   << " tier=" << cd.tier << " vaga_restante=" << cd.freeSlots
                   << " task=" << cd.dt;
                 diag::log(s.str());
+            } else if (r == adapters::EMIT_PROPOSED) {
+                // Observando (ADR-035): became a proposal. Person and slot
+                // count as planned for this round; nothing was written.
+                used[best] = true;
+                --cd.freeSlots;
             } else {
                 // worker problematico (nao-autoridade): consome-o (nao trava a estacao).
                 used[best] = true;

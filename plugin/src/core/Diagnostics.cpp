@@ -18,6 +18,12 @@ namespace {
 std::ofstream g_file;
 bool g_fileOk = false;
 
+// Last milestones and errors, for the "Diario" page of the menu.
+static const size_t RECENT_MAX = 14;
+std::vector<std::string> g_recent;
+
+void remember(const std::string& line);
+
 std::string timestamp() {
     // Hora local curta [HH:MM:SS]. time/localtime bastam para a Etapa 0;
     // o relógio de jogo entra quando o snapshot existir (ADR-013).
@@ -40,6 +46,13 @@ void writeFile(const std::string& line) {
         // Etapa 0 (rodadas a cada ~10s).
         g_file << timestamp() << line << std::endl;
     }
+}
+
+void remember(const std::string& line) {
+    if (g_recent.size() >= RECENT_MAX) {
+        g_recent.erase(g_recent.begin());
+    }
+    g_recent.push_back(timestamp() + line);
 }
 
 } // namespace
@@ -71,17 +84,23 @@ void log(const std::string& line) {
 
 void error(const std::string& line) {
     writeFile(std::string("ERRO: ") + line);
+    remember(std::string("ERRO: ") + line);
     ErrorLog(std::string(LS_NAME) + ": " + line);
 }
 
 void milestone(const std::string& line) {
     writeFile(line);
+    remember(line);
     DebugLog(std::string(LS_NAME) + ": " + line);
 }
 
 void flush() {
     if (g_fileOk)
         g_file.flush();
+}
+
+const std::vector<std::string>& recentLines() {
+    return g_recent;
 }
 
 } // namespace diag

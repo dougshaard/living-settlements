@@ -498,5 +498,9 @@ const std::vector<RosterEntry>& roster() {
     return g_roster;
 }
 
+void clearRoster() {
+    g_roster.clear();
+}
+
 } // namespace core
 } // namespace ls

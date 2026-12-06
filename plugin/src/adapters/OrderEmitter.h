@@ -33,8 +33,23 @@ enum EmitResult {
     EMIT_BLOCKED_MODE,       // fail-closed: modo != OBSERVE_AND_ACT
     EMIT_BLOCKED_FENCE,      // fail-closed: cerca de escrita fechada (save/load/filas)
     EMIT_BLOCKED_NULL,       // ponteiro do tick invalido
-    EMIT_BLOCKED_AUTHORITY   // gate de autoridade composto reprovou
+    EMIT_BLOCKED_AUTHORITY,  // gate de autoridade composto reprovou
+    // Step 0.5 (ADR-035), only while an area is observing (beginObserving):
+    EMIT_PROPOSED,           // nothing written; the job became a proposal
+    EMIT_OBSERVING           // nothing written; this cannot be proposed
 };
+
+// "Observando" (ADR-035). Between beginObserving and endObserving this file
+// writes ONE thing only: a job the player approved in the menu, at the
+// moment the feature asks for that same job again (then emitAddPermajob
+// returns EMIT_OK). Any other emitAddPermajob records a proposal in
+// core/Proposals and returns EMIT_PROPOSED (or EMIT_OBSERVING when the
+// player refused it or the board is full); every other verb returns
+// EMIT_OBSERVING. `area` is a core::Area. The tick host opens and closes it
+// around each feature.
+void beginObserving(int area);
+void endObserving();
+bool isObserving();
 
 // Toda escrita passa por AQUI e so ocorre com writeGateOpen(mode, fence):
 // modo OBSERVE_AND_ACT E cerca de save/load ABERTA (P5-2, provada in-game).
