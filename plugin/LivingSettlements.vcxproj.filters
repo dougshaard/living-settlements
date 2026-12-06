@@ -15,17 +15,11 @@
     <Filter Include="Source Files\domain">
       <UniqueIdentifier>{a1e2c3d4-0002-4a02-9c02-000000000002}</UniqueIdentifier>
     </Filter>
-    <Filter Include="Source Files\pocs">
-      <UniqueIdentifier>{a1e2c3d4-0003-4a03-9c03-000000000003}</UniqueIdentifier>
-    </Filter>
     <Filter Include="Header Files\core">
       <UniqueIdentifier>{a1e2c3d4-0004-4a04-9c04-000000000004}</UniqueIdentifier>
     </Filter>
     <Filter Include="Header Files\domain">
       <UniqueIdentifier>{a1e2c3d4-0005-4a05-9c05-000000000005}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="Header Files\pocs">
-      <UniqueIdentifier>{a1e2c3d4-0006-4a06-9c06-000000000006}</UniqueIdentifier>
     </Filter>
   </ItemGroup>
   <ItemGroup>
@@ -50,9 +44,6 @@
     <ClCompile Include="src\probes\SettlementProbe.cpp">
       <Filter>Source Files\pocs</Filter>
     </ClCompile>
-    <ClCompile Include="src\pocs\Poc011_EmitirOrdem.cpp">
-      <Filter>Source Files\pocs</Filter>
-    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="src\core\Diagnostics.h">
@@ -74,9 +65,6 @@
       <Filter>Header Files\pocs</Filter>
     </ClInclude>
     <ClInclude Include="src\probes\SettlementProbe.h">
-      <Filter>Header Files\pocs</Filter>
-    </ClInclude>
-    <ClInclude Include="src\pocs\Poc011_EmitirOrdem.h">
       <Filter>Header Files\pocs</Filter>
     </ClInclude>
   </ItemGroup>

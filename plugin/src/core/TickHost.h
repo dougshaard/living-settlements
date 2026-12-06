@@ -58,7 +58,7 @@ void requestTerritoryRefresh();
 void onTitleScreen();
 
 // Copies the area states (core/SaveState) into the feature toggles
-// (core/PocEnv). Called every round and right after a click in the menu.
+// (core/RunSwitches). Called every round and right after a click in the menu.
 void applyAreaStates();
 
 } // namespace core

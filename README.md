@@ -90,7 +90,6 @@ plugin/src/domain/    o núcleo puro e testável (sem nenhuma dependência do Ke
 plugin/src/adapters/  a ponte entre o jogo e o núcleo (leitura e escrita)
 plugin/src/features/  o produto: logística, trabalho, guarnição, médicos, limpeza de cargos
 plugin/src/probes/    sondas de observação (só leem e escrevem no log; desligadas por padrão)
-plugin/src/pocs/      experimentos antigos de escrita, desligados (011, 022, 026, 027)
 plugin/src/ui/        o menu dentro do jogo (MainMenu), a tabela de textos em português e
                       inglês (texts.tsv) e as ferramentas de desenvolvimento (ControlPanel)
 plugin/tools/         gen_texts.py: gera ui/TextTable.gen.h a partir de ui/texts.tsv

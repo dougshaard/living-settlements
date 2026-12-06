@@ -5,14 +5,10 @@
 #include "probes/PlayerCharactersProbe.h"
 #include "probes/SettlementProbe.h"
 #include "probes/ThreatProbe.h"
-#include "pocs/Poc011_EmitirOrdem.h"
 #include "probes/WorkSnapshotProbe.h"
 #include "probes/LifecycleProbe.h"
-#include "pocs/Poc022_H11.h"
 #include "probes/AiTaskProbe.h"
 #include "features/Staffing.h"
-#include "pocs/Poc026_Medico.h"
-#include "pocs/Poc027_Torre.h"
 #include "features/Garrison.h"
 #include "features/Logistics.h"
 #include "features/ClearJobs.h"
@@ -24,7 +20,7 @@
 #include "adapters/OrderEmitter.h"
 #include "ui/BuildingPanel.h"
 #include "ui/ControlPanel.h"
-#include "core/PocEnv.h"
+#include "core/RunSwitches.h"
 #include "core/Porters.h"
 
 #include <core/Functions.h>   // KenshiLib::AddHook / GetRealAddress
@@ -287,13 +283,6 @@ void runPocRound(GameWorld* world, float accumulated) {
             diag::error("POC-020 (Marco 0) lancou excecao C++ -- abortada");
         }
     }
-    if (LS_ENABLE_H11 && gateOpen) {
-        try {
-            pocs::poc022H11Tick(world);
-        } catch (...) {
-            diag::error("POC-H11 (1a escrita) lancou excecao C++ -- abortada");
-        }
-    }
     if (LS_ENABLE_AIPROBE) {
         try {
             probes::aiTaskProbe(world);
@@ -303,7 +292,7 @@ void runPocRound(GameWorld* world, float accumulated) {
     }
     // Limpeza de cargos ANTES do organizador/guarnicao: a rodada que zera o
     // roster ja e a rodada que comeca a recompor a cidade (1 clique).
-    if (pocEnv().clearJobs) {
+    if (runSwitches().clearJobs) {
         try {
             features::clearJobsTick(world);
         } catch (...) {
@@ -319,7 +308,7 @@ void runPocRound(GameWorld* world, float accumulated) {
     // Os flush() apos cada bloco sao MIGALHAS DE PAO: um crash silencioso no
     // meio da rodada (27/07: CTD sem dump) perde o buffer -- com flush por
     // bloco, o ultimo bloco presente no log aponta o culpado.
-    if (gateOpen && pocEnv().medicRole && !pocEnv().clearJobs) {
+    if (gateOpen && runSwitches().medicRole && !runSwitches().clearJobs) {
         try {
             ObserveScope observe(AREA_HEALTH);
             features::medicsTick(world);
@@ -328,8 +317,8 @@ void runPocRound(GameWorld* world, float accumulated) {
         }
         diag::flush();
     }
-    if (gateOpen && (LS_ENABLE_ORGANIZER || pocEnv().orchestrator)
-        && !pocEnv().clearJobs) {
+    if (gateOpen && (LS_ENABLE_ORGANIZER || runSwitches().orchestrator)
+        && !runSwitches().clearJobs) {
         try {
             ObserveScope observe(AREA_WORK);
             features::staffingTick(world);
@@ -338,7 +327,7 @@ void runPocRound(GameWorld* world, float accumulated) {
         }
         diag::flush();
     }
-    if (gateOpen && pocEnv().garrison && !pocEnv().clearJobs) {
+    if (gateOpen && runSwitches().garrison && !runSwitches().clearJobs) {
         try {
             ObserveScope observe(AREA_DEFENSE);
             features::garrisonTick(world);
@@ -358,10 +347,8 @@ void runPocRound(GameWorld* world, float accumulated) {
         }
     }
     diag::flush();
-    // Fase A: POCs por toggles (default OFF; ver core/PocEnv.h). A checagem
-    // fina (flag + worker + cerca) vive dentro de cada POC.
-    if (!g_modCensusDone && (pocEnv().medEnabled || pocEnv().turEnabled
-                             || pocEnv().garrison || pocEnv().orchestrator)) {
+    // Mod census, once per session, as soon as an area is on.
+    if (!g_modCensusDone && (runSwitches().garrison || runSwitches().orchestrator)) {
         try {
             logModCensus(world);
         } catch (...) {
@@ -369,37 +356,6 @@ void runPocRound(GameWorld* world, float accumulated) {
         }
         g_modCensusDone = true;
     }
-    // POCs LEGADAS de observacao: GATE MUTUO com os papeis (auditoria 27/07).
-    // A 026 emitia um JOB_MEDIC que o censo da 031 CONTAVA (deficit falso-zero
-    // sob baixas); a 027 guarnecia por fora do ledger da 028 (torre em dobro).
-    // Com o papel ativo, a POC legada correspondente NAO roda.
-    // Step 0.5: with the state module on they do not run at all. They give
-    // jobs outside the area states (ADR-035) and to people who are not
-    // marked residents (ADR-034).
-    if (!LS_ENABLE_SAVE_STATE && gateOpen && pocEnv().medEnabled
-        && !pocEnv().medicRole) {
-        try {
-            pocs::poc026MedicoTick(world);
-        } catch (...) {
-            diag::error("POC-MED-1 lancou excecao C++ -- abortada");
-        }
-    }
-    if (!LS_ENABLE_SAVE_STATE && gateOpen && pocEnv().turEnabled
-        && !pocEnv().garrison) {
-        try {
-            pocs::poc027TorreTick(world);
-        } catch (...) {
-            diag::error("POC-TUR-1 lancou excecao C++ -- abortada");
-        }
-    }
-    if (LS_ENABLE_POC011 && gateOpen) {
-        try {
-            pocs::poc011Tick(world);
-        } catch (...) {
-            diag::error("POC-011 lancou excecao C++ -- POC-011 abortada");
-        }
-    }
-
     // Menu and dev panel repainted at the END of the round (dir.20: the GUI
     // does not lie): they show the territory, the gate and the proposals
     // this round just produced, not the ones of ten seconds ago.
@@ -537,7 +493,7 @@ void applyAreaStates() {
             core::proposalsClearArea(static_cast<Area>(a));
         }
     }
-    PocEnvState& e = pocEnvMutable();
+    RunSwitches& e = runSwitchesMutable();
     // Work, defense and health also run while Observando: the feature
     // decides and the single writer turns each job into a proposal instead
     // of writing (see ObserveScope). Logistics moves items by other means

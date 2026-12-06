@@ -7,7 +7,7 @@
 // as POCs/feicoes agem no proximo tick, atras da cerca de sempre.
 #include "ui/ControlPanel.h"
 #include "ui/MainMenu.h"
-#include "core/PocEnv.h"
+#include "core/RunSwitches.h"
 #include "core/Porters.h"
 #include "core/Demands.h"
 #include "core/Diagnostics.h"
@@ -41,7 +41,6 @@ MyGUI::Button* g_btnGarrison = 0;
 MyGUI::Button* g_btnHaul = 0;
 MyGUI::Button* g_btnHaulOnce = 0;
 MyGUI::Button* g_btnMed = 0;
-MyGUI::Button* g_btnTur = 0;
 MyGUI::Button* g_btnWipe = 0;
 MyGUI::Button* g_btnPorters = 0;
 MyGUI::Button* g_btnDemands = 0;
@@ -241,7 +240,7 @@ std::string label(const char* name, bool on) {
 // Without the state module (LS_ENABLE_SAVE_STATE off) there are no area
 // states: the four buttons go back to flipping the poc.txt toggles.
 bool& legacyToggle(core::Area a) {
-    core::PocEnvState& e = core::pocEnvMutable();
+    core::RunSwitches& e = core::runSwitchesMutable();
     switch (a) {
         case core::AREA_WORK:      return e.orchestrator;
         case core::AREA_LOGISTICS: return e.haul;
@@ -277,7 +276,7 @@ void cycleArea(core::Area a) {
 void refreshCaptions();
 
 void refreshCaptions() {
-    const core::PocEnvState& e = core::pocEnv();
+    const core::RunSwitches& e = core::runSwitches();
     // The four product toggles now mirror the area states (ADR-035); a
     // click cycles Desligado -> Observando -> Agindo.
     if (g_btnOrch != 0) {
@@ -297,9 +296,6 @@ void refreshCaptions() {
     if (g_btnMed != 0) {
         g_btnMed->setCaption(areaLabel(core::AREA_HEALTH));
     }
-    if (g_btnTur != 0) {
-        g_btnTur->setCaption(label("Torre (obs)", e.turEnabled));
-    }
     if (g_btnWipe != 0) {
         g_btnWipe->setCaption(e.clearJobs ? "Limpar cargos: LIMPANDO..."
                                           : "Limpar todos os cargos");
@@ -315,7 +311,7 @@ void refreshCaptions() {
 }
 
 void onToggle(MyGUI::WidgetPtr sender) {
-    core::PocEnvState& e = core::pocEnvMutable();
+    core::RunSwitches& e = core::runSwitchesMutable();
     const char* what = "?";
     bool now = false;
     if (sender == g_btnOrch || sender == g_btnGarrison || sender == g_btnHaul
@@ -333,10 +329,6 @@ void onToggle(MyGUI::WidgetPtr sender) {
         e.haulOnce = true; // a POC consome no proximo tick (dir.14)
         what = "Forcar 1 transporte agora";
         now = true;
-    } else if (sender == g_btnTur) {
-        e.turEnabled = !e.turEnabled;
-        what = "Torre (obs)";
-        now = e.turEnabled;
     } else if (sender == g_btnWipe) {
         e.clearJobs = true; // a limpeza roda no proximo tick, atras da cerca,
                             // e desarma sozinha ao concluir
@@ -400,15 +392,9 @@ TitleScreen* titleHook(TitleScreen* thisptr) {
     g_btnHaul     = makeToggle(c, 0.224f, "LSBtnHaul");
     g_btnHaulOnce = makeToggle(c, 0.332f, "LSBtnHaulOnce");
     g_btnMed      = makeToggle(c, 0.440f, "LSBtnMed");
-    g_btnTur      = makeToggle(c, 0.548f, "LSBtnTur");
     g_btnWipe     = makeToggle(c, 0.656f, "LSBtnWipe");
     g_btnPorters  = makeToggle(c, 0.764f, "LSBtnPorters");
     g_btnDemands  = makeToggle(c, 0.872f, "LSBtnDemands");
-    // The legacy turret POC does not run with the state module on (it gives
-    // jobs outside the area states and the residents list): no button then.
-    if (LS_ENABLE_SAVE_STATE && g_btnTur != 0) {
-        g_btnTur->setVisible(false);
-    }
 
     // Janela "Carregadores" (aba de declaracao; comeca oculta). Duas colunas
     // por linha: nome (alterna declarar) + posto (cicla atribuicao).

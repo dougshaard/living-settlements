@@ -18,7 +18,7 @@
 // e uma melhora clara sobre o v1, nao o otimo teorico. Ver docs/design/cerebro-declarativo.md sec.7.
 #include "features/Staffing.h"
 #include "core/LsConfig.h"
-#include "core/PocEnv.h"
+#include "core/RunSwitches.h"
 #include "core/Porters.h"
 #include "core/Diagnostics.h"
 #include "core/LifecycleGate.h"
@@ -205,7 +205,7 @@ void staffingTick(GameWorld* world) {
     // limpa cargos existentes -- so cobre vaga com ocioso-livre (0 cargos),
     // por necessidade e skill. O modo experimento antigo (LS_ENABLE_ORGANIZER,
     // compile-time) mantem a fase de limpeza one-shot.
-    bool continuous = core::pocEnv().orchestrator;
+    bool continuous = core::runSwitches().orchestrator;
     if ((!LS_ENABLE_ORGANIZER && !continuous) || world == 0) {
         return;
     }

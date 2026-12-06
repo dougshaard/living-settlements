@@ -3,7 +3,7 @@
 // principio de tudo"). Janela MyGUI com o skin NATIVO do Kenshi, criada no
 // hook do TitleScreen (padrao do exemplo oficial KillButton). Toggles AO
 // VIVO de orquestrador/guarnicao/POCs: a GUI so escreve no estado de
-// toggles (pocEnvMutable); as POCs ja o releem a cada rodada -- nenhuma
+// toggles (runSwitchesMutable); as POCs ja o releem a cada rodada -- nenhuma
 // escrita de jogo acontece no callback de clique (mais estrito que o
 // proprio exemplo oficial). poc.txt vira apenas o default de boot.
 #ifndef LS_UI_CONTROLPANEL_H

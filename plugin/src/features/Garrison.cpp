@@ -11,7 +11,7 @@
 // torre desguarnecida (morte/KO/remocao) sozinho -- o REBALANCEAR que o jogo
 // nao tem.
 #include "features/Garrison.h"
-#include "core/PocEnv.h"
+#include "core/RunSwitches.h"
 #include "core/Porters.h"
 #include "core/Diagnostics.h"
 #include "core/LifecycleGate.h"
@@ -109,15 +109,11 @@ bool csvHas(const std::string& csv, const std::string& uid) {
     return false;
 }
 
-// DECLARACAO DO JOGADOR (diretriz 11): torre e posto de guarnicao?
-// ONLY presente = whitelist (so as declaradas); senao todas MENOS EXCLUDE.
-// (Ponte por arquivo ate o painel in-game da Fase B.)
-bool isDeclaredPost(const std::string& uid) {
-    const core::PocEnvState& e = core::pocEnv();
-    if (!e.garrisonOnly.empty()) {
-        return csvHas(e.garrisonOnly, uid);
-    }
-    return !csvHas(e.garrisonExclude, uid);
+// Every complete turret of the base is a garrison post. (The whitelist
+// that came from poc.txt is gone with ADR-029; excluding a turret, if
+// it is ever wanted, belongs in the menu.)
+bool isDeclaredPost(const std::string& /*uid*/) {
+    return true;
 }
 
 // O char ja tem cargo de torre apontando p/ ESTA torre? (chave 234 + subject)
@@ -189,7 +185,7 @@ struct SpotOrder {
 } // namespace
 
 void garrisonTick(GameWorld* world) {
-    if (!core::pocEnv().garrison || world == 0) {
+    if (!core::runSwitches().garrison || world == 0) {
         return;
     }
     core::CoordMode mode = core::evaluateLifecycle(world, true);

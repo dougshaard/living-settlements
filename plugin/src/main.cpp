@@ -18,7 +18,7 @@
 #include "core/Diagnostics.h"
 #include "core/VersionGate.h"
 #include "core/TickHost.h"
-#include "core/PocEnv.h"
+#include "core/RunSwitches.h"
 #include "core/SaveState.h"
 #include "ui/ControlPanel.h"
 #include "probes/JobHookProbe.h"
@@ -29,10 +29,6 @@ __declspec(dllexport) void startPlugin() {
     std::string banner = std::string(ls::LS_NAME) + " " + ls::LS_VERSION
         + " (Etapa 0 -- prova tecnica, POC-001/002/010)";
     ls::diag::init(banner);
-
-    // Fase A: registra o que as env-vars de POC dizem (1a coisa a conferir
-    // quando "a flag nao pegou" -- env e lida do processo do jogo).
-    ls::core::logPocEnv();
 
     if (!ls::core::versionGateAllowsHooks()) {
         // Fail-closed: sem hooks; o log registra o motivo (REQ-CORE-008).
@@ -52,26 +48,18 @@ __declspec(dllexport) void startPlugin() {
     // Step 0.4: mod state inside the save. A failure here does not stop
     // the plugin; the mod just does not persist anything.
     if (ls::LS_ENABLE_SAVE_STATE) {
-        // Step 0.5: in a world without a record of the mod, an area starts
-        // in Agindo if poc.txt turns it on and in Observando otherwise
-        // (ADR-028 is still a proposal; "Observando" is the plan's assumption).
-        const ls::core::PocEnvState& env = ls::core::pocEnv();
+        // ADR-028: in a world without a record of the mod, every area
+        // starts in Observando. ADR-029: nothing is read from poc.txt.
         ls::core::AreaState defaults[ls::core::AREA_COUNT];
-        defaults[ls::core::AREA_WORK] = env.orchestrator
-            ? ls::core::AREA_ACTING : ls::core::AREA_OBSERVING;
-        defaults[ls::core::AREA_LOGISTICS] = env.haul
-            ? ls::core::AREA_ACTING : ls::core::AREA_OBSERVING;
-        defaults[ls::core::AREA_DEFENSE] = env.garrison
-            ? ls::core::AREA_ACTING : ls::core::AREA_OBSERVING;
-        defaults[ls::core::AREA_HEALTH] = env.medicRole
-            ? ls::core::AREA_ACTING : ls::core::AREA_OBSERVING;
+        for (int a = 0; a < ls::core::AREA_COUNT; ++a) {
+            defaults[a] = ls::core::AREA_OBSERVING;
+        }
         ls::core::setAreaDefaults(defaults);
         ls::core::installSaveStateHooks();
         ls::core::applyAreaStates();
     }
 
-    // GUI v1 (diretriz 14): painel de controle com toggles ao vivo. Falha
-    // nao derruba o plugin (poc.txt segue valendo como default de boot).
+    // Menu and dev tools. A failure here does not stop the plugin.
     ls::ui::installControlPanel();
 
     ls::diag::milestone("plugin inicializado; rodadas de POC a cada "

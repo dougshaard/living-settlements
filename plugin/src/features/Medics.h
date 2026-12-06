@@ -35,7 +35,7 @@ namespace features {
 
 // Chamar toda rodada (main thread), ANTES do Orquestrador: o papel de
 // medico reivindica os melhores candidatos antes da producao consumir
-// os livres. Age quando pocEnv().medicRole esta ligado.
+// os livres. Age quando runSwitches().medicRole esta ligado.
 void medicsTick(GameWorld* world);
 
 } // namespace features

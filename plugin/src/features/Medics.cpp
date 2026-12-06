@@ -8,7 +8,7 @@
 //   Tasker::subject (hand) -> getBuilding              Tasker.h/hand.h (padrao F8)
 // Escrita APENAS via OrderEmitter atras de writeGateOpen. Caps duros.
 #include "features/Medics.h"
-#include "core/PocEnv.h"
+#include "core/RunSwitches.h"
 #include "core/Porters.h"
 #include "core/Diagnostics.h"
 #include "core/LifecycleGate.h"
@@ -191,7 +191,7 @@ bool rebuildWithMedicFirst(core::CoordMode mode, const core::WriteFence& fence,
 } // namespace
 
 void medicsTick(GameWorld* world) {
-    if (!core::pocEnv().medicRole || world == 0) {
+    if (!core::runSwitches().medicRole || world == 0) {
         return;
     }
     core::CoordMode mode = core::evaluateLifecycle(world, true);

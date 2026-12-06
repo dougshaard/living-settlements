@@ -23,7 +23,7 @@
 //     ("e preciso PRODUZIR X") e nenhuma escrita; falha de perna -> aborta,
 //     libera reservas, cooldown (task_lifecycle FAILED).
 #include "features/Logistics.h"
-#include "core/PocEnv.h"
+#include "core/RunSwitches.h"
 #include "core/Porters.h"
 #include "core/Demands.h"
 #include "domain/Debouncer.h"
@@ -605,7 +605,7 @@ void coldReset(const char* why) {
     // Gatilho one-shot NAO sobrevive a troca de mundo (auditoria 27/07): o
     // clique aconteceu no mundo anterior; forcar viagem no save carregado
     // seria agir sem consentimento. (g_regenSources fica: e fato do mundo.)
-    core::pocEnvMutable().haulOnce = false;
+    core::runSwitchesMutable().haulOnce = false;
     // Quadro tambem re-derivado na raiz: coords de foco do mundo anterior nao
     // podem sobreviver ao load (senao o clique focaria terreno de outro save;
     // achado de revisao 28/07). Republica um quadro ocioso SEM foco.
@@ -1674,7 +1674,7 @@ void logisticsTick(GameWorld* world) {
     if (world == 0 || g_disabled) {
         return;
     }
-    const core::PocEnvState& env = core::pocEnv();
+    const core::RunSwitches& env = core::runSwitches();
     // Viagem ATIVA sempre e processada (nunca deixar reserva/carga pendurada);
     // ocioso, so age com o laco ligado ou 1 ciclo pedido no painel.
     if (activePlanCount() == 0 && !env.haul && !env.haulOnce) {
@@ -1831,7 +1831,7 @@ void logisticsTick(GameWorld* world) {
                 }
             }
             if (env.haulOnce) {
-                core::pocEnvMutable().haulOnce = false; // pedido do painel atendido
+                core::runSwitchesMutable().haulOnce = false; // pedido do painel atendido
                 if (!planned) {
                     diag::milestone("HAUL (1 ciclo): nenhuma viagem planejada nesta "
                                     "rodada -- ver linhas HAUL acima pelo motivo.");

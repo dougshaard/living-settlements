@@ -6,7 +6,7 @@
 // Caps duros: orcamento de remocoes por rodada + guarda por personagem.
 #include "features/ClearJobs.h"
 #include "features/Staffing.h" // reset do ledger do organizador
-#include "core/PocEnv.h"
+#include "core/RunSwitches.h"
 #include "core/Diagnostics.h"
 #include "core/LifecycleGate.h"
 #include "adapters/OrderEmitter.h"
@@ -35,7 +35,7 @@ int g_rounds = 0;
 } // namespace
 
 void clearJobsTick(GameWorld* world) {
-    const core::PocEnvState& env = core::pocEnv();
+    const core::RunSwitches& env = core::runSwitches();
     if (!env.clearJobs || world == 0) {
         return;
     }
@@ -46,7 +46,7 @@ void clearJobsTick(GameWorld* world) {
         // limpeza no save que carregar seria agir sem autorizacao (o wipe
         // destruiria cargos artesanais que nenhum reconciliador repoe). O
         // jogador clica de novo no mundo novo se quiser.
-        core::pocEnvMutable().clearJobs = false;
+        core::runSwitchesMutable().clearJobs = false;
         diag::milestone("LIMPEZA: cancelada (o mundo mudou antes de executar) "
                         "-- clique de novo no painel se ainda quiser limpar.");
         return;
@@ -124,7 +124,7 @@ void clearJobsTick(GameWorld* world) {
     diag::milestone(s.str());
     g_totalRemoved = 0;
     g_rounds = 0;
-    core::pocEnvMutable().clearJobs = false; // desarma: acao unica por clique
+    core::runSwitchesMutable().clearJobs = false; // desarma: acao unica por clique
 }
 
 } // namespace features

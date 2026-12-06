@@ -39,12 +39,7 @@ static const float LS_POC003_RADIUS = 200.0f;
 static const int   LS_POC003_MAX_CHARS = 256;
 static const int   LS_POC003_DETAIL_BUDGET = 20;
 
-// POC-011 (write-path): DESLIGADA por padrão — ligar somente depois de
-// POC-001/002 passarem no primeiro run em jogo (leitura antes de escrita).
-static const bool LS_ENABLE_POC011 = false;
-static const int   LS_POC011_GRACE_ROUNDS = 2;   // rodadas de leitura antes de emitir
-static const int   LS_POC011_OBSERVE_ROUNDS = 6; // janela de observação pós-emissão
-static const float LS_POC011_OFFSET_METERS = 4.0f; // deslocamento pedido
+
 
 // -----------------------------------------------------------------
 // Marco 0 -- POC do nucleo de coordenacao de trabalho (leitura + sombra).
@@ -118,24 +113,6 @@ static const bool   LS_F8_RESOLVE = true;        // permajob subject -> getBuild
 static const bool   LS_RES_READ_BASE_STOCK = true;
 static const int    LS_RES_MAX_STORAGE_SCAN = 256; // teto de storages varridas
 
-// -----------------------------------------------------------------
-// POC-H11 (P5-3) -- PRIMEIRA ESCRITA controlada do projeto. Prova a hipotese H11:
-// addJob(getDefaultTask(), mina) cria um permajob DURAVEL (cargo que persiste,
-// como o "Operando maquina: Recurso de Ferro" do Douglas)? Escopo MINUSCULO e
-// reversivel: escolhe UM worker ocioso-LIVRE (0 permajobs) + UMA mina operavel,
-// emite addJob UMA vez atras da cerca provada (writeGateOpen = modo + save-fence +
-// filas limpas), observa N rodadas, e REVERTE com removePermajob so de MAOS VAZIAS
-// (inv.17/18). Single-shot: apos o veredito nao age mais (ate recarregar a DLL).
-//
-// Switch PROPRIO: LS_M0_WRITES_ENABLED continua FALSE (o coordenador geral/Poc020
-// segue 100% SOMBRA). So este experimento escreve, e so quando LS_ENABLE_H11=true.
-// !!! DESLIGAR (false) ANTES DE COMMITAR -- e experimento, nao comportamento. !!!
-// REFUTADO in-game (2026-07-11): addJob(OPERATE_MACHINERY, mina) NAO cria cargo
-// duravel -- OPERATE_MACHINERY e uma ACAO transiente -> cai na lista `jobs`, nao
-// `permajobs`, e o GOAP passa por cima. A API (addJob) estava certa; o TaskType,
-// errado. Desligado. Antes de tentar de novo, o AIPROBE (read-only) revela o
-// TaskType REAL que o painel de jobs do Kenshi usa p/ minerar.
-static const bool  LS_ENABLE_H11 = false; // primitiva provada; desligado. reverter ja esta false p/ commit
 // EXPERIMENTO "cerebro organiza a base" (Poc025): limpa TODOS os cargos de TODOS +
 // staffa os ociosos na producao com alocacao inteligente (multi-slot + ranking por
 // necessidade/concentracao + skill-aware). Provado in-game (achados sec.26). OFF por
@@ -145,9 +122,8 @@ static const bool  LS_ENABLE_ORGANIZER = false;
 // exata que o jogador faz. READ-ONLY (loga e chama o original). DESLIGAR antes
 // de commit (Etapa 0 nao instala hooks alem do tick).
 static const bool  LS_ENABLE_JOBHOOK = false; // captura ja feita; nem hooka Character::addJob
-static const char* const LS_H11_WORKER = ""; // nome EXATO p/ mirar PER-CHAR; "" = selecionado (AIPROBE tb usa). SEM commitar um nome.
-static const int   LS_H11_OBSERVE_ROUNDS = 4;  // rodadas observando antes de reverter
-static const int   LS_H11_GIVEUP_ROUNDS = 30;  // desiste de reverter (maos cheias) apos isto
+// AIPROBE target: exact character name; "" = the selected character.
+static const char* const LS_H11_WORKER = "";
 
 // AIPROBE (read-only): despeja o sistema de tarefas da IA (getAI()->getTaskSystem())
 // do personagem SELECIONADO (ou LS_H11_WORKER): as listas `jobs` e `permajobs` com

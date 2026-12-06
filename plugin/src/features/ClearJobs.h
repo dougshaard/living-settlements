@@ -24,7 +24,7 @@ namespace features {
 
 // Chamar toda rodada (main thread), ANTES do Orquestrador/Guarnicao:
 // assim a mesma rodada que termina a limpeza ja recompoe a cidade.
-// So age quando pocEnv().clearJobs esta armado (botao do painel);
+// So age quando runSwitches().clearJobs esta armado (botao do painel);
 // desarma sozinho ao concluir.
 void clearJobsTick(GameWorld* world);
 
