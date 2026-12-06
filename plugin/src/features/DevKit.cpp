@@ -59,7 +59,8 @@ namespace {
 
 static const uint32_t KIT_MAX_CHARS = 512;
 static const uint32_t KIT_MAX_ITEM_SCAN = 512;   // stacks read per inventory
-static const size_t   KIT_MAX_ITEMS = 200;       // entries in the list
+static const size_t   KIT_MAX_ITEMS = 600;       // entries in the list
+static const uint32_t KIT_MAX_DATA_SCAN = 20000; // buildings / researches read
 static const int      KIT_REFRESH_FRAMES = 30;   // list and target refresh
 static const int      KIT_CHUNK = 5;             // units per addItem (as the transport)
 static const int      KIT_MAX_QUANTITY = 200;
@@ -71,8 +72,19 @@ struct Entry {
     int         units;
     GameData*   gd;
     Item*       sample;     // a stack somebody holds (0 = none)
-    Entry() : units(0), gd(0), sample(0) {}
+    int         groups;     // DevKitGroup bits
+    Entry() : units(0), gd(0), sample(0), groups(0) {}
 };
+
+// What the GAME DATA says is used to build and to research, read once per
+// world. These are definitions (GameData), not objects of the world: they
+// live as long as the loaded world does.
+struct CatalogueItem {
+    GameData* gd;
+    int       groups;
+};
+std::vector<CatalogueItem> g_catalogue;
+bool g_catalogueRead = false;
 
 struct Selection {
     Character* character;
@@ -99,7 +111,7 @@ bool entryByName(const Entry& a, const Entry& b) {
 }
 
 void note(std::map<std::string, size_t>& at, std::vector<Entry>& out,
-          GameData* gd, int units, Item* sample) {
+          GameData* gd, int units, Item* sample, int group) {
     if (gd == 0 || gd->stringID.empty()) {
         return;
     }
@@ -117,9 +129,96 @@ void note(std::map<std::string, size_t>& at, std::vector<Entry>& out,
     }
     Entry& e = out[it->second];
     e.units += units;
+    e.groups |= group;
     if (e.sample == 0 && sample != 0) {
         e.sample = sample;
     }
+}
+
+void freeList(lektor<GameData*>& list) {
+    if (list.stuff != 0) {
+        free(list.stuff);
+        list.stuff = 0;
+        list.count = 0;
+        list.maxSize = 0;
+    }
+}
+
+// Every item named in the list `listName` of every record of type `type`.
+// Returns how many records were read.
+int collectReferences(GameWorld* world, itemType type, const char* listName,
+                      int group, std::map<GameData*, int>& found) {
+    lektor<GameData*> list;
+    world->gamedata.getDataOfType(list, type);
+    uint32_t n = list.size();
+    if (n > KIT_MAX_DATA_SCAN) {
+        n = KIT_MAX_DATA_SCAN;
+    }
+    const std::string name(listName);
+    for (uint32_t i = 0; i < n; ++i) {
+        GameData* owner = list[i];
+        if (owner == 0) {
+            continue;
+        }
+        const Ogre::vector<GameDataReference>::type* refs =
+            owner->getReferenceListIfExists(name);
+        if (refs == 0) {
+            continue;
+        }
+        for (size_t r = 0; r < refs->size(); ++r) {
+            const GameDataReference& ref = (*refs)[r];
+            GameData* gd = ref.ptr != 0 ? ref.ptr
+                                        : ref.getPtr(&world->gamedata);
+            if (gd != 0 && !gd->stringID.empty()) {
+                found[gd] |= group;
+            }
+        }
+    }
+    freeList(list);
+    return static_cast<int>(n);
+}
+
+void logGroup(const char* title, int group) {
+    std::vector<std::string> names;
+    for (size_t i = 0; i < g_catalogue.size(); ++i) {
+        if ((g_catalogue[i].groups & group) != 0) {
+            names.push_back(g_catalogue[i].gd->name);
+        }
+    }
+    std::sort(names.begin(), names.end());
+    std::ostringstream s;
+    s << "KIT DE TESTE: " << title << " (" << names.size() << "): ";
+    for (size_t i = 0; i < names.size(); ++i) {
+        s << (i > 0 ? ", " : "") << names[i];
+    }
+    diag::log(s.str());
+}
+
+// The lists are named by the game's own schema (fcs.def in the game folder):
+//   [BUILDING] construction: ITEM  "the materials needed to build this building"
+//   [RESEARCH] cost: ITEM          "the cost in resources"
+void readCatalogue(GameWorld* world) {
+    g_catalogue.clear();
+    g_catalogueRead = true;
+    std::map<GameData*, int> found;
+    const int buildings = collectReferences(world, BUILDING, "construction",
+                                            KIT_GROUP_BUILD, found);
+    const int researches = collectReferences(world, RESEARCH, "cost",
+                                             KIT_GROUP_RESEARCH, found);
+    for (std::map<GameData*, int>::const_iterator it = found.begin();
+         it != found.end(); ++it) {
+        CatalogueItem c;
+        c.gd = it->first;
+        c.groups = it->second;
+        g_catalogue.push_back(c);
+    }
+    std::ostringstream s;
+    s << "KIT DE TESTE: catalogo do jogo lido -- " << buildings
+      << " tipo(s) de predio e " << researches << " pesquisa(s)";
+    diag::milestone(s.str());
+    logGroup("itens usados para construir", KIT_GROUP_BUILD);
+    logGroup("itens que as pesquisas custam", KIT_GROUP_RESEARCH);
+    diag::flush();
 }
 
 void noteInventory(std::map<std::string, size_t>& at, std::vector<Entry>& out,
@@ -135,7 +234,7 @@ void noteInventory(std::map<std::string, size_t>& at, std::vector<Entry>& out,
     for (uint32_t i = 0; i < n; ++i) {
         Item* it = all[i];
         if (it != 0 && it->data != 0 && it->quantity > 0) {
-            note(at, out, it->data, it->quantity, it);
+            note(at, out, it->data, it->quantity, it, KIT_GROUP_BASE);
         }
     }
 }
@@ -246,10 +345,10 @@ void scan(GameWorld* world, PlayerInterface* pl, const Selection& sel,
             for (int ci = 0; ci < nci; ++ci) {
                 StorageBuilding::ConsumptionItem* cit = pb->getConsumtionItems(ci);
                 if (cit != 0) {
-                    note(at, out, cit->item, 0, 0);
+                    note(at, out, cit->item, 0, 0, KIT_GROUP_BASE);
                 }
             }
-            note(at, out, pb->getProductionItemData(), 0, 0);
+            note(at, out, pb->getProductionItemData(), 0, 0, KIT_GROUP_BASE);
         }
         if (results.stuff != 0) {
             free(results.stuff);
@@ -264,6 +363,13 @@ void scan(GameWorld* world, PlayerInterface* pl, const Selection& sel,
             noteInventory(at, out, c->getInventory());
         }
     }
+    // After the base, so that an item somebody holds already has its sample.
+    if (!g_catalogueRead) {
+        readCatalogue(world);
+    }
+    for (size_t i = 0; i < g_catalogue.size(); ++i) {
+        note(at, out, g_catalogue[i].gd, 0, 0, g_catalogue[i].groups);
+    }
     std::sort(out.begin(), out.end(), entryByName);
 }
 
@@ -277,8 +383,10 @@ void publish(const std::vector<Entry>& entries, const Selection& sel) {
         d.name = entries[i].name;
         d.units = entries[i].units;
         d.hasSample = entries[i].sample != 0;
+        d.groups = entries[i].groups;
         if (!changed && (g_view.items[i].sid != d.sid
                          || g_view.items[i].units != d.units
+                         || g_view.items[i].groups != d.groups
                          || g_view.items[i].hasSample != d.hasSample)) {
             changed = true;
         }
@@ -393,7 +501,10 @@ void doGive(GameWorld* world, const std::vector<Entry>& entries,
                 break;
             }
         }
-        piece->quantity = chunk;
+        // ONE unit in the object, the count in the call. With the count in
+        // both places the game gave 9 for 5 (play session of 2026-12-06,
+        // 19:30:50 and 19:30:52: "tinha 0, tem 9", "tinha 9, tem 18").
+        piece->quantity = 1;
         // dropOnFail = true: what does not fit ends on the ground next to
         // the target instead of in no place at all.
         if (!inv->addItem(piece, chunk, true, false)) {
@@ -478,6 +589,8 @@ const DevKitView& devKitView() {
 void devKitForgetWorld() {
     g_giveWanted = false;
     g_cloneWanted = false;
+    g_catalogue.clear();        // definitions of the world that is going away
+    g_catalogueRead = false;
     g_view = DevKitView();
     g_view.revision = 1;
     g_frames = 0;

@@ -28,6 +28,7 @@
 #include <core/Functions.h>   // KenshiLib::AddHook / GetRealAddress
 
 #include <sstream>
+#include <vector>
 #include <string>
 
 namespace ls {
@@ -44,6 +45,7 @@ MyGUI::Button* g_btnWipe = 0;
 bool g_devOpen = false;
 
 // ---- Test kit (features/DevKit) ----
+MyGUI::Button* g_kitGroup = 0;     // which items: construction, research...
 MyGUI::Button* g_kitItem = 0;      // shows the item; click = next
 MyGUI::Button* g_kitPrev = 0;
 MyGUI::Button* g_kitNext = 0;
@@ -58,9 +60,33 @@ unsigned int g_kitSeen = 0;        // DevKitView::revision painted last
 static const int KIT_QTY[] = { 1, 5, 20, 100 };
 static const int KIT_QTY_COUNT = 4;
 
-int kitIndex(const features::DevKitView& v) {
+// The groups of the list. 0 bits = everything.
+static const int KIT_GROUP_BITS[] = {
+    features::KIT_GROUP_BUILD, features::KIT_GROUP_RESEARCH,
+    features::KIT_GROUP_BASE, 0
+};
+static const char* const KIT_GROUP_NAME[] = {
+    "Construcao (materiais de obra)", "Pesquisa (livros, nucleos...)",
+    "O que a base tem, usa ou faz", "Todos"
+};
+static const int KIT_GROUP_COUNT = 4;
+int g_kitGroupIndex = 0;
+
+// The items of the chosen group, as positions in v.items.
+void kitFiltered(const features::DevKitView& v, std::vector<int>& out) {
+    out.clear();
+    const int bits = KIT_GROUP_BITS[g_kitGroupIndex];
     for (size_t i = 0; i < v.items.size(); ++i) {
-        if (v.items[i].sid == g_kitSid) {
+        if (bits == 0 || (v.items[i].groups & bits) != 0) {
+            out.push_back(static_cast<int>(i));
+        }
+    }
+}
+
+// Position of the chosen item inside `list`, or -1.
+int kitIndex(const features::DevKitView& v, const std::vector<int>& list) {
+    for (size_t i = 0; i < list.size(); ++i) {
+        if (v.items[static_cast<size_t>(list[i])].sid == g_kitSid) {
             return static_cast<int>(i);
         }
     }
@@ -69,14 +95,16 @@ int kitIndex(const features::DevKitView& v) {
 
 void kitStep(int by) {
     const features::DevKitView& v = features::devKitView();
-    const int n = static_cast<int>(v.items.size());
+    std::vector<int> list;
+    kitFiltered(v, list);
+    const int n = static_cast<int>(list.size());
     if (n == 0) {
         g_kitSid.clear();
         return;
     }
-    int at = kitIndex(v);
+    int at = kitIndex(v, list);
     at = at < 0 ? 0 : (at + by + n) % n;
-    g_kitSid = v.items[static_cast<size_t>(at)].sid;
+    g_kitSid = v.items[static_cast<size_t>(list[static_cast<size_t>(at)])].sid;
 }
 
 void refreshKit() {
@@ -85,18 +113,28 @@ void refreshKit() {
     }
     const features::DevKitView& v = features::devKitView();
     g_kitSeen = v.revision;
-    const int n = static_cast<int>(v.items.size());
-    int at = kitIndex(v);
+    std::vector<int> list;
+    kitFiltered(v, list);
+    const int n = static_cast<int>(list.size());
+    int at = kitIndex(v, list);
     if (at < 0 && n > 0) {
         at = 0;
-        g_kitSid = v.items[0].sid;
+        g_kitSid = v.items[static_cast<size_t>(list[0])].sid;
+    }
+    if (g_kitGroup != 0) {
+        std::ostringstream s;
+        s << "Grupo: " << KIT_GROUP_NAME[g_kitGroupIndex] << " -- " << n
+          << " item(ns)";
+        g_kitGroup->setCaption(s.str());
     }
     {
         std::ostringstream s;
         if (n == 0) {
-            s << "Item: (lista vazia: carregue um mundo)";
+            s << (v.items.empty() ? "Item: (lista vazia: carregue um mundo)"
+                                  : "Item: (nenhum neste grupo)");
         } else {
-            const features::DevKitItem& it = v.items[static_cast<size_t>(at)];
+            const features::DevKitItem& it =
+                v.items[static_cast<size_t>(list[static_cast<size_t>(at)])];
             s << "Item " << (at + 1) << "/" << n << ": " << it.name << " ("
               << it.units << " na base)";
             if (!it.hasSample) {
@@ -132,14 +170,19 @@ void refreshKit() {
 
 void onKit(MyGUI::WidgetPtr sender) {
     const features::DevKitView& v = features::devKitView();
-    if (sender == g_kitItem || sender == g_kitNext) {
+    if (sender == g_kitGroup) {
+        g_kitGroupIndex = (g_kitGroupIndex + 1) % KIT_GROUP_COUNT;
+        g_kitSid.clear();           // the first item of the new group
+    } else if (sender == g_kitItem || sender == g_kitNext) {
         kitStep(+1);
     } else if (sender == g_kitPrev) {
         kitStep(-1);
     } else if (sender == g_kitQty) {
         g_kitQtyIndex = (g_kitQtyIndex + 1) % KIT_QTY_COUNT;
     } else if (sender == g_kitGiveChar || sender == g_kitGiveBuilding) {
-        if (kitIndex(v) >= 0) {
+        std::vector<int> list;
+        kitFiltered(v, list);
+        if (kitIndex(v, list) >= 0) {
             features::devKitRequestGive(g_kitSid, KIT_QTY[g_kitQtyIndex],
                                         sender == g_kitGiveBuilding);
         }
@@ -261,14 +304,15 @@ TitleScreen* titleHook(TitleScreen* thisptr) {
     g_btnHaulOnce                   = makeButton(c, 0.310f, "LSBtnHaulOnce");
     g_btnWipe                       = makeButton(c, 0.382f, "LSBtnWipe");
     // ---- Test kit: materials for a test without mining and farming ----
-    g_kitItem         = makeKitButton(c, 0.03f, 0.480f, 0.94f);
-    g_kitPrev         = makeKitButton(c, 0.03f, 0.552f, 0.30f);
-    g_kitNext         = makeKitButton(c, 0.35f, 0.552f, 0.30f);
-    g_kitQty          = makeKitButton(c, 0.67f, 0.552f, 0.30f);
-    g_kitGiveChar     = makeKitButton(c, 0.03f, 0.624f, 0.94f);
-    g_kitGiveBuilding = makeKitButton(c, 0.03f, 0.696f, 0.94f);
-    g_kitResult       = makeKitButton(c, 0.03f, 0.768f, 0.94f);
-    g_kitClone        = makeKitButton(c, 0.03f, 0.864f, 0.94f);
+    g_kitGroup        = makeKitButton(c, 0.03f, 0.462f, 0.94f);
+    g_kitItem         = makeKitButton(c, 0.03f, 0.532f, 0.94f);
+    g_kitPrev         = makeKitButton(c, 0.03f, 0.602f, 0.30f);
+    g_kitNext         = makeKitButton(c, 0.35f, 0.602f, 0.30f);
+    g_kitQty          = makeKitButton(c, 0.67f, 0.602f, 0.30f);
+    g_kitGiveChar     = makeKitButton(c, 0.03f, 0.672f, 0.94f);
+    g_kitGiveBuilding = makeKitButton(c, 0.03f, 0.742f, 0.94f);
+    g_kitResult       = makeKitButton(c, 0.03f, 0.812f, 0.94f);
+    g_kitClone        = makeKitButton(c, 0.03f, 0.900f, 0.94f);
     g_kitPrev->setCaption("< item");
     g_kitNext->setCaption("item >");
     g_kitSeen = 0;

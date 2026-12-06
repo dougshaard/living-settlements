@@ -23,12 +23,20 @@ class GameWorld;
 namespace ls {
 namespace features {
 
+// Why an item is in the list (a bit each; an item may be in several).
+enum DevKitGroup {
+    KIT_GROUP_BASE = 1,      // the base or the squad holds, uses or makes it
+    KIT_GROUP_BUILD = 2,     // some building of the game is built with it
+    KIT_GROUP_RESEARCH = 4   // some research of the game costs it
+};
+
 struct DevKitItem {
     std::string sid;        // GameData::stringID
     std::string name;
     int         units;      // units seen in the base and the squad now
     bool        hasSample;  // false = nobody holds one (give uses createItem)
-    DevKitItem() : units(0), hasSample(false) {}
+    int         groups;     // DevKitGroup bits
+    DevKitItem() : units(0), hasSample(false), groups(0) {}
 };
 
 struct DevKitView {
