@@ -4,9 +4,10 @@
 // from poc.txt or declaracoes.txt any more.
 //
 // What one world remembers (schema 3):
-//   - residents: who the player marked (ADR-034), the role of each one and
-//     the hauler post of each one;
+//   - residents: who the player marked (ADR-034), the role of each one,
+//     the hauler post of each one and the house each one lives in;
 //   - the hauler posts (buildings the player declared);
+//   - the houses the player gave a function to (glossary: Funcao do predio);
 //   - the state of each area: Desligado / Observando / Agindo (ADR-035);
 //   - whether the player confirmed the base;
 //   - the jobs the mod gave (so they can be given back, and so a job removed
@@ -148,6 +149,8 @@ bool isResidentHand(const hand& h);
 int  residentCount();
 
 Role roleOfHand(const hand& h);          // ROLE_OUTSIDE when not a resident
+// A role given by hand takes the person out of a house whose function asks
+// for another role.
 void setRoleHand(const hand& h, Role r, const char* nameForLog);
 int  roleCount(Role r);
 // True when the area may give work to this character: a resident whose role
@@ -163,6 +166,37 @@ void undeclarePostRecord(const std::string& key);
 // The post of a hauler ("" = none).
 std::string postOfHand(const hand& h);
 void setPostOfHand(const hand& h, const std::string& postKey);
+
+// ---------------- houses and their functions ----------------
+// Glossary, section 24 of the vision document: Casa, Funcao do predio,
+// Morador da casa. The rules are in domain/HousePolicy; this is the storage.
+// A house the player gave a function to. key = uid of the building, or
+// "pos:x,y,z" when it has none (adapters/BuildingKey.h).
+struct HouseRecord {
+    std::string key;
+    std::string name;
+    int         fn;         // domain::HouseFunction
+    float       x, y, z;
+    HouseRecord() : fn(0), x(0), y(0), z(0) {}
+};
+// In the order the player gave the functions: "Fazenda 1" is the first one.
+std::vector<HouseRecord> houseRecords();
+// domain::HOUSE_NONE when the house has no function.
+int  houseFunction(const std::string& key);
+// Gives a function to a house; HOUSE_NONE takes it away. The people of the
+// house follow: their role becomes the one of the new function, and they
+// lose the house when the function is taken away. An Armazem is a hauler
+// post too, declared and removed here.
+void setHouseFunction(const HouseRecord& h);
+// The house a resident lives in ("" = none).
+std::string homeOfHand(const hand& h);
+// Puts a person in a house that has a function: the person becomes a
+// resident with the role of that function. False when the house has none.
+bool moveToHouse(const hand& h, const std::string& houseKey,
+                 const char* nameForLog);
+// Takes a person out of the house the person lives in; the role stays.
+void leaveHouseHand(const hand& h, const char* nameForLog);
+int  houseResidentCount(const std::string& houseKey);
 
 // ---------------- areas (ADR-035) ----------------
 AreaState   areaState(Area a);

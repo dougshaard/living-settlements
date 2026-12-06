@@ -1,6 +1,7 @@
 // Living Settlements -- core/SaveState.cpp
 #include "core/SaveState.h"
 #include "core/Diagnostics.h"
+#include "domain/HousePolicy.h"     // HouseFunction, roleOfHouse
 
 #include <kenshi/GameWorld.h>       // savedata (:99), isLoadingFromASaveGame (:136),
                                     // loadAllPlatoons (:231)
@@ -39,6 +40,7 @@ static const char* SAVE_NAME      = "LivingSettlements state";
 static const int   SAVE_SCHEMA    = 3;
 static const int   MAX_RESIDENTS  = 256;
 static const int   MAX_POSTS      = 32;
+static const int   MAX_HOUSES     = 64;
 static const int   MAX_JOBS       = 512;
 static const int   MAX_VETOES     = 256;
 
@@ -49,13 +51,26 @@ struct ResidentRec {
     std::string hand;   // hand::toString()
     int         role;   // Role
     std::string post;   // post key of a hauler; "" = none
+    std::string home;   // key of the house the person lives in; "" = none
     ResidentRec() : role(ROLE_FREE) {}
 };
+
+// domain::HouseRole is written with the numbers of Role.
+static_assert(static_cast<int>(ls::domain::HOUSE_ROLE_WORKER)
+                  == static_cast<int>(ROLE_WORKER)
+              && static_cast<int>(ls::domain::HOUSE_ROLE_CARRIER)
+                  == static_cast<int>(ROLE_CARRIER)
+              && static_cast<int>(ls::domain::HOUSE_ROLE_GUARD)
+                  == static_cast<int>(ROLE_GUARD)
+              && static_cast<int>(ls::domain::HOUSE_ROLE_MEDIC)
+                  == static_cast<int>(ROLE_MEDIC),
+              "domain::HouseRole must use the numbers of core::Role");
 
 // Everything the mod remembers about one world.
 struct ModState {
     std::vector<ResidentRec> residents;
     std::vector<PostRecord>  posts;
+    std::vector<HouseRecord> houses;
     std::vector<JobRecord>   jobs;
     std::vector<VetoRecord>  vetoes;
     int  area[AREA_COUNT];              // AreaState
@@ -90,6 +105,7 @@ int  g_evLoadDeclared = 0;
 int  g_evLoadNumber = 0;
 int  g_evLoadSchema = 0;
 int  g_evLoadPosts = 0;
+int  g_evLoadHouses = 0;
 int  g_evLoadJobs = 0;
 int  g_evLoadVetoes = 0;
 bool g_loadHookFired = false;         // since loading last ended
@@ -101,6 +117,7 @@ bool g_wasLoading = false;            // main thread only
 void resetState(ModState& st) {
     st.residents.clear();
     st.posts.clear();
+    st.houses.clear();
     st.jobs.clear();
     st.vetoes.clear();
     for (int i = 0; i < AREA_COUNT; ++i) {
@@ -123,6 +140,7 @@ void resetWorldStateLocked() {
 // Call with the lock held.
 bool worldStateIsDefaultLocked() {
     if (!g_state.residents.empty() || !g_state.posts.empty()
+        || !g_state.houses.empty()
         || !g_state.jobs.empty() || !g_state.vetoes.empty()
         || g_state.confirmed || g_state.saveCount != 0) {
         return false;
@@ -143,6 +161,25 @@ int findResidentLocked(const std::string& key) {
         }
     }
     return -1;
+}
+
+// Call with the lock held. -1 = the house has no function.
+int findHouseLocked(const std::string& key) {
+    for (size_t i = 0; i < g_state.houses.size(); ++i) {
+        if (g_state.houses[i].key == key) {
+            return static_cast<int>(i);
+        }
+    }
+    return -1;
+}
+
+// Call with the lock held. Function of the house a resident lives in.
+int homeFunctionLocked(const ResidentRec& r) {
+    if (r.home.empty()) {
+        return ls::domain::HOUSE_NONE;
+    }
+    const int i = findHouseLocked(r.home);
+    return i >= 0 ? g_state.houses[i].fn : ls::domain::HOUSE_NONE;
 }
 
 std::string keyOf(const char* prefix, int i, const char* suffix) {
@@ -191,6 +228,19 @@ void writeRecord(GameData* d, const ModState& st, int language) {
         if (!st.residents[i].post.empty()) {
             putStr(d, keyOf("resident_", i, "_post"), st.residents[i].post);
         }
+        if (!st.residents[i].home.empty()) {
+            putStr(d, keyOf("resident_", i, "_home"), st.residents[i].home);
+        }
+    }
+    const int nh = static_cast<int>(st.houses.size());
+    putInt(d, "house_count", nh);
+    for (int i = 0; i < nh; ++i) {
+        std::ostringstream pos;
+        pos << st.houses[i].x << " " << st.houses[i].y << " " << st.houses[i].z;
+        putStr(d, keyOf("house_", i, "_key"), st.houses[i].key);
+        putStr(d, keyOf("house_", i, "_name"), st.houses[i].name);
+        putInt(d, keyOf("house_", i, "_fn"), st.houses[i].fn);
+        putStr(d, keyOf("house_", i, "_pos"), pos.str());
     }
     const int np = static_cast<int>(st.posts.size());
     putInt(d, "post_count", np);
@@ -270,7 +320,36 @@ void readRecord(GameData* d, ModState& st, int& schema, int& declared,
         }
         r.role = clampRole(getInt(d, keyOf("resident_", i, "_role"), ROLE_FREE));
         r.post = getStr(d, keyOf("resident_", i, "_post"));
+        r.home = getStr(d, keyOf("resident_", i, "_home"));
         st.residents.push_back(r);
+    }
+    // Houses: a save written before "Funcao do predio" has none.
+    const int nh = capped(getInt(d, "house_count", 0), MAX_HOUSES);
+    for (int i = 0; i < nh; ++i) {
+        HouseRecord h;
+        h.key = getStr(d, keyOf("house_", i, "_key"));
+        h.fn = ls::domain::clampHouseFunction(
+            getInt(d, keyOf("house_", i, "_fn"), 0));
+        if (h.key.empty() || h.fn == ls::domain::HOUSE_NONE) {
+            continue;
+        }
+        h.name = getStr(d, keyOf("house_", i, "_name"));
+        std::istringstream pos(getStr(d, keyOf("house_", i, "_pos")));
+        pos >> h.x >> h.y >> h.z;
+        st.houses.push_back(h);
+    }
+    // A home that is not in the list of houses is no home.
+    for (size_t i = 0; i < st.residents.size(); ++i) {
+        if (st.residents[i].home.empty()) {
+            continue;
+        }
+        bool known = false;
+        for (size_t k = 0; k < st.houses.size() && !known; ++k) {
+            known = (st.houses[k].key == st.residents[i].home);
+        }
+        if (!known) {
+            st.residents[i].home.clear();
+        }
     }
     const int np = capped(getInt(d, "post_count", 0), MAX_POSTS);
     for (int i = 0; i < np; ++i) {
@@ -386,6 +465,7 @@ void loadHook(GameWorld* thisptr) {
         g_evLoadNumber = g_state.saveCount;
         g_evLoadSchema = schema;
         g_evLoadPosts = static_cast<int>(g_state.posts.size());
+        g_evLoadHouses = static_cast<int>(g_state.houses.size());
         g_evLoadJobs = static_cast<int>(g_state.jobs.size());
         g_evLoadVetoes = static_cast<int>(g_state.vetoes.size());
         g_loadHookFired = true;
@@ -484,7 +564,7 @@ bool saveStateFrame(GameWorld* world) {
     bool saveNoRecord = false;
     bool loaded = false, loadFound = false;
     int loadResidents = 0, loadDeclared = 0, loadNumber = 0, loadSchema = 0;
-    int loadPosts = 0, loadJobs = 0, loadVetoes = 0;
+    int loadPosts = 0, loadJobs = 0, loadVetoes = 0, loadHouses = 0;
     bool endedWithoutLoad = false;
 
     const bool loading = world->isLoadingFromASaveGame();
@@ -501,6 +581,7 @@ bool saveStateFrame(GameWorld* world) {
         loadNumber = g_evLoadNumber;
         loadSchema = g_evLoadSchema;
         loadPosts = g_evLoadPosts;
+        loadHouses = g_evLoadHouses;
         loadJobs = g_evLoadJobs;
         loadVetoes = g_evLoadVetoes;
         // The game's "loading" flag went down and the load hook never ran.
@@ -533,7 +614,8 @@ bool saveStateFrame(GameWorld* world) {
         if (loadFound) {
             s << "ESTADO: lido do save (schema " << loadSchema << ", gravacao #"
               << loadNumber << ", " << loadResidents << " de " << loadDeclared
-              << " morador(es), " << loadPosts << " posto(s), " << loadJobs
+              << " morador(es), " << loadPosts << " posto(s), " << loadHouses
+              << " casa(s) com funcao, " << loadJobs
               << " cargo(s) do mod, " << loadVetoes << " veto(s), base "
               << (baseConfirmed() ? "confirmada" : "nao confirmada") << "; ";
             describeAreas(s);
@@ -692,6 +774,7 @@ void setRoleHand(const hand& h, Role r, const char* nameForLog) {
     }
     const std::string key = h.toString();
     bool changed = false;
+    bool leftHouse = false;
     {
         Lock l;
         int i = findResidentLocked(key);
@@ -707,9 +790,22 @@ void setRoleHand(const hand& h, Role r, const char* nameForLog) {
             if (r != ROLE_CARRIER) {
                 g_state.residents[i].post.clear(); // only haulers have a post
             }
+            // The house gives the role: another role means leaving it.
+            if (!g_state.residents[i].home.empty()
+                && ls::domain::roleOfHouse(
+                       homeFunctionLocked(g_state.residents[i]))
+                   != static_cast<int>(r)) {
+                g_state.residents[i].home.clear();
+                leftHouse = true;
+            }
             changed = true;
             ++g_revision;
         }
+    }
+    if (leftHouse) {
+        diag::log(std::string("CASA: \"") + (nameForLog != 0 ? nameForLog : "?")
+                  + "\" saiu da casa onde morava (o papel novo nao e o da "
+                    "funcao dela)");
     }
     if (changed) {
         std::ostringstream s;
@@ -820,6 +916,230 @@ void setPostOfHand(const hand& h, const std::string& postKey) {
         g_state.residents[i].post = postKey;
         ++g_revision;
     }
+}
+
+// ---------------- houses and their functions ----------------
+
+std::vector<HouseRecord> houseRecords() {
+    if (!g_csReady) {
+        return std::vector<HouseRecord>();
+    }
+    Lock l;
+    return g_state.houses;
+}
+
+int houseFunction(const std::string& key) {
+    if (!g_csReady || key.empty()) {
+        return ls::domain::HOUSE_NONE;
+    }
+    Lock l;
+    const int i = findHouseLocked(key);
+    return i >= 0 ? g_state.houses[i].fn : ls::domain::HOUSE_NONE;
+}
+
+void setHouseFunction(const HouseRecord& in) {
+    if (!g_csReady || in.key.empty()) {
+        return;
+    }
+    const int fn = ls::domain::clampHouseFunction(in.fn);
+    int before = ls::domain::HOUSE_NONE;
+    int people = 0;
+    bool full = false;
+    {
+        Lock l;
+        int i = findHouseLocked(in.key);
+        before = i >= 0 ? g_state.houses[i].fn : ls::domain::HOUSE_NONE;
+        if (fn == before) {
+            return;
+        }
+        if (fn == ls::domain::HOUSE_NONE) {
+            g_state.houses.erase(g_state.houses.begin() + i);
+        } else if (i >= 0) {
+            g_state.houses[i] = in;
+            g_state.houses[i].fn = fn;
+        } else if (static_cast<int>(g_state.houses.size()) < MAX_HOUSES) {
+            g_state.houses.push_back(in);
+            g_state.houses.back().fn = fn;
+        } else {
+            full = true;
+        }
+        if (!full) {
+            // An Armazem is the post of its carriers.
+            if (before == ls::domain::HOUSE_WAREHOUSE) {
+                for (size_t p = 0; p < g_state.posts.size(); ++p) {
+                    if (g_state.posts[p].key == in.key) {
+                        g_state.posts.erase(g_state.posts.begin() + p);
+                        break;
+                    }
+                }
+                for (size_t r = 0; r < g_state.residents.size(); ++r) {
+                    if (g_state.residents[r].post == in.key) {
+                        g_state.residents[r].post.clear();
+                    }
+                }
+            }
+            if (fn == ls::domain::HOUSE_WAREHOUSE) {
+                bool there = false;
+                for (size_t p = 0; p < g_state.posts.size() && !there; ++p) {
+                    there = (g_state.posts[p].key == in.key);
+                }
+                if (!there
+                    && static_cast<int>(g_state.posts.size()) < MAX_POSTS) {
+                    PostRecord post;
+                    post.key = in.key;
+                    post.name = in.name;
+                    post.x = in.x;
+                    post.y = in.y;
+                    post.z = in.z;
+                    g_state.posts.push_back(post);
+                }
+            }
+            // The people of the house follow the function.
+            const int role = ls::domain::roleOfHouse(fn);
+            for (size_t r = 0; r < g_state.residents.size(); ++r) {
+                ResidentRec& rec = g_state.residents[r];
+                if (rec.home != in.key) {
+                    continue;
+                }
+                ++people;
+                if (fn == ls::domain::HOUSE_NONE) {
+                    rec.home.clear();       // the role stays
+                    continue;
+                }
+                rec.role = role;
+                rec.post = (fn == ls::domain::HOUSE_WAREHOUSE) ? in.key
+                                                               : std::string();
+            }
+            ++g_revision;
+        }
+    }
+    std::ostringstream s;
+    if (full) {
+        s << "CASA: \"" << in.name << "\" [" << in.key << "] NAO recebeu a "
+          << "funcao -- o limite de " << MAX_HOUSES << " casas com funcao foi "
+          << "atingido";
+        diag::milestone(s.str());
+        return;
+    }
+    s << "CASA: \"" << in.name << "\" [" << in.key << "] passou de '"
+      << ls::domain::houseFunctionLogName(before) << "' para '"
+      << ls::domain::houseFunctionLogName(fn) << "'";
+    if (people > 0) {
+        s << " -- " << people << " morador(es) da casa "
+          << (fn == ls::domain::HOUSE_NONE
+                  ? "ficaram sem casa (o papel continua)"
+                  : "seguem a funcao nova");
+    }
+    if (fn == ls::domain::HOUSE_WAREHOUSE) {
+        s << " -- e posto de carregadores";
+    } else if (before == ls::domain::HOUSE_WAREHOUSE) {
+        s << " -- deixou de ser posto de carregadores";
+    }
+    s << " (vale depois de salvar)";
+    diag::milestone(s.str());
+}
+
+std::string homeOfHand(const hand& h) {
+    if (!g_csReady || !h.isValid()) {
+        return std::string();
+    }
+    const std::string key = h.toString();
+    Lock l;
+    const int i = findResidentLocked(key);
+    return i >= 0 ? g_state.residents[i].home : std::string();
+}
+
+bool moveToHouse(const hand& h, const std::string& houseKey,
+                 const char* nameForLog) {
+    if (!g_csReady || !h.isValid() || houseKey.empty()) {
+        return false;
+    }
+    const std::string key = h.toString();
+    std::string houseName;
+    int fn = ls::domain::HOUSE_NONE;
+    bool changed = false;
+    {
+        Lock l;
+        const int hi = findHouseLocked(houseKey);
+        if (hi < 0) {
+            return false;
+        }
+        fn = g_state.houses[hi].fn;
+        houseName = g_state.houses[hi].name;
+        const int role = ls::domain::roleOfHouse(fn);
+        if (role < 0 || role >= ROLE_COUNT) {
+            return false;
+        }
+        int i = findResidentLocked(key);
+        if (i < 0) {
+            if (static_cast<int>(g_state.residents.size()) >= MAX_RESIDENTS) {
+                return false;
+            }
+            ResidentRec rec;
+            rec.hand = key;
+            g_state.residents.push_back(rec);
+            i = static_cast<int>(g_state.residents.size()) - 1;
+            changed = true;
+        }
+        ResidentRec& rec = g_state.residents[i];
+        const std::string post =
+            (fn == ls::domain::HOUSE_WAREHOUSE) ? houseKey : std::string();
+        if (rec.home != houseKey || rec.role != role || rec.post != post) {
+            rec.home = houseKey;
+            rec.role = role;
+            rec.post = post;
+            changed = true;
+        }
+        if (changed) {
+            ++g_revision;
+        }
+    }
+    if (changed) {
+        std::ostringstream s;
+        s << "CASA: \"" << (nameForLog != 0 ? nameForLog : "?") << "\" [" << key
+          << "] agora mora em \"" << houseName << "\" ("
+          << ls::domain::houseFunctionLogName(fn) << ") e tem o papel "
+          << roleLogName(static_cast<Role>(ls::domain::roleOfHouse(fn)))
+          << " (vale depois de salvar)";
+        diag::milestone(s.str());
+    }
+    return true;
+}
+
+void leaveHouseHand(const hand& h, const char* nameForLog) {
+    if (!g_csReady || !h.isValid()) {
+        return;
+    }
+    const std::string key = h.toString();
+    bool left = false;
+    {
+        Lock l;
+        const int i = findResidentLocked(key);
+        if (i >= 0 && !g_state.residents[i].home.empty()) {
+            g_state.residents[i].home.clear();
+            left = true;
+            ++g_revision;
+        }
+    }
+    if (left) {
+        diag::milestone(std::string("CASA: \"")
+                        + (nameForLog != 0 ? nameForLog : "?") + "\" [" + key
+                        + "] saiu da casa onde morava (vale depois de salvar)");
+    }
+}
+
+int houseResidentCount(const std::string& houseKey) {
+    if (!g_csReady || houseKey.empty()) {
+        return 0;
+    }
+    Lock l;
+    int n = 0;
+    for (size_t i = 0; i < g_state.residents.size(); ++i) {
+        if (g_state.residents[i].home == houseKey) {
+            ++n;
+        }
+    }
+    return n;
 }
 
 // ---------------- areas ----------------
