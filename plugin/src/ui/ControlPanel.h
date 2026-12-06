@@ -22,6 +22,13 @@ bool installControlPanel();
 // de ser a unica coisa que atualiza. Barato; no-op se o painel nao existe.
 void refreshControlPanelCaptions();
 
+// Step 0.5: this panel became the development tools, opened from the menu
+// (Ajustes). The two logistics windows are also opened from the menu.
+void setDevToolsVisible(bool visible);
+bool devToolsVisible();
+void togglePorterWindow();
+void toggleDemandWindow();
+
 } // namespace ui
 } // namespace ls
 

@@ -6,6 +6,7 @@
 // O callback de clique SO flipa toggles do mod (nenhuma escrita de jogo);
 // as POCs/feicoes agem no proximo tick, atras da cerca de sempre.
 #include "ui/ControlPanel.h"
+#include "ui/MainMenu.h"
 #include "core/PocEnv.h"
 #include "core/Porters.h"
 #include "core/Demands.h"
@@ -18,7 +19,6 @@
 #include <kenshi/Globals.h>          // global ou (GameWorld*)
 #include <kenshi/GameWorld.h>        // ou->player
 #include <kenshi/PlayerInterface.h>  // focusCamera(pos) -- clique foca a camera
-#include <kenshi/Character.h>        // selected character (resident test button)
 #include <ogre/OgreVector3.h>
 #include <mygui/MyGUI_Gui.h>
 #include <mygui/MyGUI_Window.h>
@@ -46,11 +46,9 @@ MyGUI::Button* g_btnWipe = 0;
 MyGUI::Button* g_btnPorters = 0;
 MyGUI::Button* g_btnDemands = 0;
 
-// --- "Base" window (steps 0.2 and 0.4): shows the territory gate state and
-// carries the test button that marks the selected character as resident.
-MyGUI::Window* g_stateWin = 0;
-MyGUI::Button* g_btnGateState = 0;
-MyGUI::Button* g_btnResident = 0;
+// Since step 0.5 this panel is the DEVELOPMENT TOOLS window: hidden until
+// the player asks for it in the menu (Ajustes). The product is ui/MainMenu.
+MyGUI::Window* g_mainWin = 0;
 
 // --- Janela "Demandas": espelho do quadro que o transporte publica por
 // rodada (core/Demands). v2 (dono, 28/07): cada linha ganha COR por estado
@@ -240,17 +238,56 @@ std::string label(const char* name, bool on) {
     return std::string(name) + ": " + (on ? "LIGADO" : "desligado");
 }
 
+// Without the state module (LS_ENABLE_SAVE_STATE off) there are no area
+// states: the four buttons go back to flipping the poc.txt toggles.
+bool& legacyToggle(core::Area a) {
+    core::PocEnvState& e = core::pocEnvMutable();
+    switch (a) {
+        case core::AREA_WORK:      return e.orchestrator;
+        case core::AREA_LOGISTICS: return e.haul;
+        case core::AREA_DEFENSE:   return e.garrison;
+        default:                   return e.medicRole;
+    }
+}
+
+std::string areaLabel(core::Area a) {
+    if (!LS_ENABLE_SAVE_STATE) {
+        return label(core::areaLogName(a), legacyToggle(a));
+    }
+    return std::string(core::areaLogName(a)) + ": "
+         + core::areaStateLogName(core::areaState(a));
+}
+
+void cycleArea(core::Area a) {
+    if (!LS_ENABLE_SAVE_STATE) {
+        bool& t = legacyToggle(a);
+        t = !t;
+        return;
+    }
+    core::AreaState next = core::AREA_OFF;
+    switch (core::areaState(a)) {
+        case core::AREA_OFF:       next = core::AREA_OBSERVING; break;
+        case core::AREA_OBSERVING: next = core::AREA_ACTING; break;
+        default:                   next = core::AREA_OFF; break;
+    }
+    core::setAreaState(a, next); // logs the change
+    core::applyAreaStates();
+}
+
+void refreshCaptions();
+
 void refreshCaptions() {
     const core::PocEnvState& e = core::pocEnv();
+    // The four product toggles now mirror the area states (ADR-035); a
+    // click cycles Desligado -> Observando -> Agindo.
     if (g_btnOrch != 0) {
-        g_btnOrch->setCaption(label("Orquestrador", e.orchestrator));
+        g_btnOrch->setCaption(areaLabel(core::AREA_WORK));
     }
     if (g_btnGarrison != 0) {
-        g_btnGarrison->setCaption(label("Guarnicao", e.garrison));
+        g_btnGarrison->setCaption(areaLabel(core::AREA_DEFENSE));
     }
     if (g_btnHaul != 0) {
-        // Laco CONTINUO de transporte (roda sempre que ligado; nao e 1 ciclo).
-        g_btnHaul->setCaption(label("Transporte auto", e.haul));
+        g_btnHaul->setCaption(areaLabel(core::AREA_LOGISTICS));
     }
     if (g_btnHaulOnce != 0) {
         // Gatilho manual: forca UMA viagem agora, mesmo com o auto desligado.
@@ -258,7 +295,7 @@ void refreshCaptions() {
                                              : "Forcar 1 transporte agora");
     }
     if (g_btnMed != 0) {
-        g_btnMed->setCaption(label("Medicos", e.medicRole));
+        g_btnMed->setCaption(areaLabel(core::AREA_HEALTH));
     }
     if (g_btnTur != 0) {
         g_btnTur->setCaption(label("Torre (obs)", e.turEnabled));
@@ -275,72 +312,27 @@ void refreshCaptions() {
     if (g_btnDemands != 0) {
         g_btnDemands->setCaption("Demandas da colonia");
     }
-    if (g_btnGateState != 0) {
-        const core::GateView g = core::gateView();
-        std::ostringstream cap;
-        if (!g.roundSeen) {
-            cap << "Aguardando o mundo";
-        } else if (g.open) {
-            cap << "Acordado: na base (" << g.playerBaseCount << ")";
-        } else if (g.playerBaseCount > 0) {
-            cap << "Dormindo: fora da base";
-        } else {
-            cap << "Dormindo: sem base";
-        }
-        g_btnGateState->setCaption(cap.str());
-    }
-    if (g_btnResident != 0) {
-        std::ostringstream cap;
-        cap << "Morador: marcar selecionado (" << core::residentCount() << ")";
-        g_btnResident->setCaption(cap.str());
-    }
-}
-
-// Test button of step 0.4. Reads the selected character (same pattern as the
-// official KillButton example) and flips its resident mark in the mod state.
-// Nothing in the game is changed.
-void onResident(MyGUI::WidgetPtr /*sender*/) {
-    Character* c = 0;
-    if (ou != 0 && ou->player != 0) {
-        c = ou->player->selectedCharacter.getCharacter();
-    }
-    if (c == 0) {
-        diag::milestone("PAINEL: Morador -- nenhum personagem selecionado");
-    } else {
-        core::toggleResident(c);
-    }
-    refreshCaptions();
-    diag::flush();
-}
-
-void onGateState(MyGUI::WidgetPtr /*sender*/) {
-    refreshCaptions();
 }
 
 void onToggle(MyGUI::WidgetPtr sender) {
     core::PocEnvState& e = core::pocEnvMutable();
     const char* what = "?";
     bool now = false;
-    if (sender == g_btnOrch) {
-        e.orchestrator = !e.orchestrator;
-        what = "Orquestrador";
-        now = e.orchestrator;
-    } else if (sender == g_btnGarrison) {
-        e.garrison = !e.garrison;
-        what = "Guarnicao";
-        now = e.garrison;
-    } else if (sender == g_btnHaul) {
-        e.haul = !e.haul;
-        what = "Transporte auto (laco continuo)";
-        now = e.haul;
-    } else if (sender == g_btnHaulOnce) {
+    if (sender == g_btnOrch || sender == g_btnGarrison || sender == g_btnHaul
+        || sender == g_btnMed) {
+        cycleArea(sender == g_btnOrch ? core::AREA_WORK
+                  : sender == g_btnGarrison ? core::AREA_DEFENSE
+                  : sender == g_btnHaul ? core::AREA_LOGISTICS
+                  : core::AREA_HEALTH);
+        refreshCaptions();
+        refreshMainMenu();
+        diag::flush();
+        return;
+    }
+    if (sender == g_btnHaulOnce) {
         e.haulOnce = true; // a POC consome no proximo tick (dir.14)
         what = "Forcar 1 transporte agora";
         now = true;
-    } else if (sender == g_btnMed) {
-        e.medicRole = !e.medicRole;
-        what = "Medicos (papel)";
-        now = e.medicRole;
     } else if (sender == g_btnTur) {
         e.turEnabled = !e.turEnabled;
         what = "Torre (obs)";
@@ -395,10 +387,13 @@ TitleScreen* titleHook(TitleScreen* thisptr) {
     if (gui == 0) {
         return ts;
     }
+    // No world is loaded at the title screen: forget the previous one.
+    core::onTitleScreen();
     MyGUI::Window* w = gui->createWidgetReal<MyGUI::Window>(
         "Kenshi_WindowCX", 0.78f, 0.22f, 0.20f, 0.50f,
         MyGUI::Align::Default, "Window", "LSControlPanel");
-    w->setCaption("Living Settlements");
+    w->setCaption("LS - ferramentas de dev");
+    g_mainWin = w;
     MyGUI::Widget* c = w->getClientWidget();
     g_btnOrch     = makeToggle(c, 0.008f, "LSBtnOrch");
     g_btnGarrison = makeToggle(c, 0.116f, "LSBtnGarrison");
@@ -409,6 +404,11 @@ TitleScreen* titleHook(TitleScreen* thisptr) {
     g_btnWipe     = makeToggle(c, 0.656f, "LSBtnWipe");
     g_btnPorters  = makeToggle(c, 0.764f, "LSBtnPorters");
     g_btnDemands  = makeToggle(c, 0.872f, "LSBtnDemands");
+    // The legacy turret POC does not run with the state module on (it gives
+    // jobs outside the area states and the residents list): no button then.
+    if (LS_ENABLE_SAVE_STATE && g_btnTur != 0) {
+        g_btnTur->setVisible(false);
+    }
 
     // Janela "Carregadores" (aba de declaracao; comeca oculta). Duas colunas
     // por linha: nome (alterna declarar) + posto (cicla atribuicao).
@@ -464,38 +464,58 @@ TitleScreen* titleHook(TitleScreen* thisptr) {
     }
     g_demandWin->setVisible(false);
 
-    // "Base" window, right under the main panel.
-    g_stateWin = gui->createWidgetReal<MyGUI::Window>(
-        "Kenshi_WindowCX", 0.78f, 0.73f, 0.20f, 0.16f,
-        MyGUI::Align::Default, "Window", "LSStateWindow");
-    g_stateWin->setCaption("Living Settlements - Base");
-    {
-        MyGUI::Widget* sc = g_stateWin->getClientWidget();
-        g_btnGateState = sc->createWidgetReal<MyGUI::Button>(
-            "Kenshi_Button1", 0.05f, 0.04f, 0.90f, 0.40f,
-            MyGUI::Align::Default, "LSBtnGateState");
-        g_btnGateState->eventMouseButtonClick += MyGUI::newDelegate(onGateState);
-        if (LS_ENABLE_SAVE_STATE) {
-            g_btnResident = sc->createWidgetReal<MyGUI::Button>(
-                "Kenshi_Button1", 0.05f, 0.52f, 0.90f, 0.40f,
-                MyGUI::Align::Default, "LSBtnResident");
-            g_btnResident->eventMouseButtonClick += MyGUI::newDelegate(onResident);
-        } else {
-            g_btnResident = 0;
-        }
-    }
     refreshCaptions();
-    diag::milestone("PAINEL de controle criado (janela 'Living Settlements'; "
-                    "toggles ao vivo -- poc.txt e so o default de boot)");
+    g_mainWin->setVisible(false); // dev tools: shown from the menu (Ajustes)
+    diag::milestone("PAINEL de dev criado, oculto (abre em Ajustes > "
+                    "ferramentas de desenvolvimento)");
+    if (LS_ENABLE_SAVE_STATE) {
+        createMainMenu(gui);
+    } else {
+        g_mainWin->setVisible(true); // no menu without the state module
+    }
     return ts;
 }
 
 } // namespace
 
+void setDevToolsVisible(bool visible) {
+    if (g_mainWin != 0) {
+        g_mainWin->setVisible(visible);
+        if (visible) {
+            refreshCaptions();
+        }
+    }
+}
+
+bool devToolsVisible() {
+    return g_mainWin != 0 && g_mainWin->getVisible();
+}
+
+void togglePorterWindow() {
+    if (g_porterWin != 0) {
+        const bool showIt = !g_porterWin->getVisible();
+        g_porterWin->setVisible(showIt);
+        if (showIt) {
+            refreshPorterWindow();
+        }
+    }
+}
+
+void toggleDemandWindow() {
+    if (g_demandWin != 0) {
+        const bool showIt = !g_demandWin->getVisible();
+        g_demandWin->setVisible(showIt);
+        if (showIt) {
+            refreshDemandWindow();
+        }
+    }
+}
+
 void refreshControlPanelCaptions() {
     if (g_btnOrch == 0) {
         return; // painel ainda nao criado (antes da title screen)
     }
+    refreshMainMenu();
     refreshCaptions();
     // Janelas abertas tambem se mantem frescas sem clique (dir.20).
     if (g_porterWin != 0 && g_porterWin->getVisible()) {

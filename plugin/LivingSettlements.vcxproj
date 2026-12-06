@@ -95,6 +95,7 @@
     <ClCompile Include="src\core\Porters.cpp" />
     <ClCompile Include="src\core\Demands.cpp" />
     <ClCompile Include="src\core\SaveState.cpp" />
+    <ClCompile Include="src\core\Proposals.cpp" />
     <ClCompile Include="src\domain\ReservationManager.cpp" />
     <ClCompile Include="src\domain\WorkModel.cpp" />
     <ClCompile Include="src\domain\OperatorReconciler.cpp" />
@@ -124,6 +125,8 @@
     <ClCompile Include="src\features\Medics.cpp" />
     <ClCompile Include="src\core\Territory.cpp" />
     <ClCompile Include="src\ui\ControlPanel.cpp" />
+    <ClCompile Include="src\ui\MainMenu.cpp" />
+    <ClCompile Include="src\ui\Texts.cpp" />
     <ClCompile Include="src\ui\BuildingPanel.cpp" />
   </ItemGroup>
   <ItemGroup>
@@ -136,6 +139,7 @@
     <ClInclude Include="src\core\Porters.h" />
     <ClInclude Include="src\core\Demands.h" />
     <ClInclude Include="src\core\SaveState.h" />
+    <ClInclude Include="src\core\Proposals.h" />
     <ClInclude Include="src\domain\ReservationManager.h" />
     <ClInclude Include="src\domain\WorkModel.h" />
     <ClInclude Include="src\domain\OperatorReconciler.h" />
@@ -165,6 +169,9 @@
     <ClInclude Include="src\features\Medics.h" />
     <ClInclude Include="src\core\Territory.h" />
     <ClInclude Include="src\ui\ControlPanel.h" />
+    <ClInclude Include="src\ui\MainMenu.h" />
+    <ClInclude Include="src\ui\Texts.h" />
+    <ClInclude Include="src\ui\TextTable.gen.h" />
     <ClInclude Include="src\ui\BuildingPanel.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
