@@ -16,6 +16,7 @@
 #define LS_ADAPTERS_ORDEREMITTER_H
 
 #include "core/LifecycleGate.h"
+#include "core/Proposals.h"   // Why
 
 #include <kenshi/Enums.h>   // TaskType (enum -- nao forward-declaravel em C++03)
 
@@ -39,17 +40,34 @@ enum EmitResult {
     EMIT_OBSERVING           // nothing written; this cannot be proposed
 };
 
-// "Observando" (ADR-035). Between beginObserving and endObserving this file
-// writes ONE thing only: a job the player approved in the menu, at the
-// moment the feature asks for that same job again (then emitAddPermajob
-// returns EMIT_OK). Any other emitAddPermajob records a proposal in
-// core/Proposals and returns EMIT_PROPOSED (or EMIT_OBSERVING when the
-// player refused it or the board is full); every other verb returns
-// EMIT_OBSERVING. `area` is a core::Area. The tick host opens and closes it
-// around each feature.
-void beginObserving(int area);
-void endObserving();
+// The tick host opens an area around each feature call (beginArea) and
+// closes it after (endArea). `area` is a core::Area.
+//
+// While the area is "Observando" (ADR-035) this file writes ONE thing only:
+// a job the player approved in the menu, at the moment the feature asks for
+// that same job again (then emitAddPermajob returns EMIT_OK). Any other
+// emitAddPermajob records a proposal in core/Proposals and returns
+// EMIT_PROPOSED (or EMIT_OBSERVING when a veto forbids it or the board is
+// full); every other verb returns EMIT_OBSERVING.
+//
+// Every permanent job added or removed here is told to core/JobLedger, with
+// the area that asked for it (glossary: Cargo do mod).
+void beginArea(int area, bool observing);
+void endArea();
 bool isObserving();
+
+// A write the player said yes to (an approved trip), or the end of something
+// that was already started: while this object lives, the writer behaves as
+// in "Agindo" even if the area is observing. Every other gate still applies.
+class ApprovedWrite {
+public:
+    ApprovedWrite();
+    ~ApprovedWrite();
+private:
+    bool was_;
+    ApprovedWrite(const ApprovedWrite&);
+    ApprovedWrite& operator=(const ApprovedWrite&);
+};
 
 // Toda escrita passa por AQUI e so ocorre com writeGateOpen(mode, fence):
 // modo OBSERVE_AND_ACT E cerca de save/load ABERTA (P5-2, provada in-game).
@@ -72,9 +90,13 @@ EmitResult emitOperate(core::CoordMode mode, const core::WriteFence& fence,
 // subject!=NULL quando o verbo precisa de alvo (torre). addDontClear=TRUE
 // (ADITIVO -- nunca limpa os cargos do jogador, inv.19). CONFIRM = por efeito:
 // getPermajobCount sobe e getPermajob(i) == verbo esperado [H3/H11].
+// `why` goes into the proposal when the area is observing. core::WHY_RESTORE
+// marks a job the person already had and that is being put back: it is never
+// proposed and never counted as a job of the mod.
 EmitResult emitAddPermajob(core::CoordMode mode, const core::WriteFence& fence,
                            Character* worker, RootObject* subject, TaskType task,
-                           const Ogre::Vector3& taskPos);
+                           const Ogre::Vector3& taskPos,
+                           const core::Why& why = core::Why());
 
 // DESSTAFFAR CIRURGICO por slot (removePermajob). O chamador garante MAOS VAZIAS
 // (inv.17): nunca arrancar um worker no meio do ciclo de haul.

@@ -2,6 +2,7 @@
 // UNICO escritor, GATED OFF. ASCII-only. So assinaturas verificadas.
 #include "adapters/OrderEmitter.h"
 #include "core/Proposals.h"
+#include "core/JobLedger.h"
 
 #include <kenshi/Character.h>
 #include <kenshi/PlayerInterface.h>
@@ -17,7 +18,7 @@ namespace {
 
 // "Observando" capture (ADR-035). Main thread only, like every caller.
 bool g_observing = false;
-int  g_observingArea = 0;
+int  g_area = -1;          // core::Area of the feature running now; -1 = none
 
 // Gate de autoridade PARCIAL (o completo entra no Marco 3): nenhum sinal
 // sozinho basta (invariante 7.1.3). canTakePlayerOrdersAtThisTime retorna
@@ -37,17 +38,26 @@ bool authorityOk(Character* w) {
 
 } // namespace
 
-void beginObserving(int area) {
-    g_observing = true;
-    g_observingArea = area;
+void beginArea(int area, bool observing) {
+    g_area = area;
+    g_observing = observing;
 }
 
-void endObserving() {
+void endArea() {
+    g_area = -1;
     g_observing = false;
 }
 
 bool isObserving() {
     return g_observing;
+}
+
+ApprovedWrite::ApprovedWrite() : was_(g_observing) {
+    g_observing = false;
+}
+
+ApprovedWrite::~ApprovedWrite() {
+    g_observing = was_;
 }
 
 EmitResult emitPreposition(core::CoordMode mode, const core::WriteFence& fence,
@@ -98,7 +108,7 @@ EmitResult emitOperate(core::CoordMode mode, const core::WriteFence& fence,
 
 EmitResult emitAddPermajob(core::CoordMode mode, const core::WriteFence& fence,
                            Character* worker, RootObject* subject, TaskType task,
-                           const Ogre::Vector3& taskPos) {
+                           const Ogre::Vector3& taskPos, const core::Why& why) {
     if (mode != core::MODE_OBSERVE_AND_ACT) {
         return EMIT_BLOCKED_MODE;
     }
@@ -115,8 +125,8 @@ EmitResult emitAddPermajob(core::CoordMode mode, const core::WriteFence& fence,
         // ADR-035: every check above passed, so this is what the area WOULD
         // do now. It becomes a proposal instead of a write.
         const core::ProposeResult pr = core::proposeAddPermajob(
-            static_cast<core::Area>(g_observingArea), worker, subject,
-            task, taskPos);
+            static_cast<core::Area>(g_area), worker, subject, task, taskPos,
+            why);
         if (pr != core::PROPOSE_APPROVED) {
             return pr == core::PROPOSE_RECORDED ? EMIT_PROPOSED : EMIT_OBSERVING;
         }
@@ -132,7 +142,17 @@ EmitResult emitAddPermajob(core::CoordMode mode, const core::WriteFence& fence,
     // 0x5C839A test rbx,rbx -> hand nula, identico ao botao Medic nativo) -- por isso
     // NAO ha null-check de subject aqui; o chamador decide se o verbo exige alvo.
     // E metodo de instancia (this=worker), NAO le PlayerInterface -> independe de selecao.
+    const bool record = (why.code != core::WHY_RESTORE);
+    core::ledgerBeforeAdd(worker);
     worker->addJob(task, subject, true, true, taskPos);
+    if (record) {
+        // Glossary: Cargo do mod. The ledger finds the job that appeared.
+        core::ledgerAfterAdd(g_area, worker, subject, task);
+    } else {
+        // A job put back after a reorder: if it was a job of the mod before
+        // being taken out, it still is.
+        core::ledgerAfterRestore(worker);
+    }
     return EMIT_OK;
 }
 
@@ -152,6 +172,7 @@ EmitResult emitRemovePermajob(core::CoordMode mode, const core::WriteFence& fenc
     }
     // removePermajob por slot (Character.h:418) -- desstaffar cirurgico. O
     // chamador garante maos vazias (inv.17); aqui so o gate de escrita.
+    core::ledgerNoteRemoving(worker, slot);  // removed by the mod: not a veto
     worker->removePermajob(slot);
     return EMIT_OK;
 }
