@@ -228,6 +228,14 @@ enum TextId {
     T_RQ_REFUSED,
     T_RQ_STUCK,
     T_RQ_E_GAVE_WAY,
+    T_BOARD_HINT,
+    T_BOARD_COL,
+    T_BOARD_COL_MORE,
+    T_BOARD_DROP_HERE,
+    T_BOARD_SEL,
+    T_BOARD_SEL_NONE,
+    T_RES_SHOW_LIST,
+    T_RES_SHOW_BOARD,
     T_COUNT
 };
 
@@ -453,6 +461,14 @@ static const char* const TEXT_PT[T_COUNT] = {
     /* RQ_REFUSED */ "voc\303\252 recusou esta viagem; em Observando ela n\303\243o volta nesta sess\303\243o",
     /* RQ_STUCK */ "PRECISA DE VOC\303\212: h\303\241 {0} em dep\303\263sito e a esta\303\247\303\243o segue vazia; veja se ela tem operador",
     /* RQ_E_GAVE_WAY */ "cancelado: a lista encheu e um pedido cr\303\255tico entrou no lugar",
+    /* BOARD_HINT */ "Arraste o retrato para a coluna do papel; clique no retrato para ver os cargos. Livre: Trabalho, Defesa e Sa\303\272de podem usar. Trabalhador, Guarda e M\303\251dico: s\303\263 aquela \303\241rea. Carregador: s\303\263 transporta. Fora do mod: ningu\303\251m mexe.",
+    /* BOARD_COL */ "{0} ({1})",
+    /* BOARD_COL_MORE */ "{0} ({1}) >",
+    /* BOARD_DROP_HERE */ "(arraste aqui)",
+    /* BOARD_SEL */ "{0}: {1}, {2} cargo(s) do mod",
+    /* BOARD_SEL_NONE */ "Clique em um retrato para ver os cargos que o mod deu a essa pessoa.",
+    /* RES_SHOW_LIST */ "Ver lista",
+    /* RES_SHOW_BOARD */ "Ver quadro",
 };
 
 static const char* const TEXT_EN[T_COUNT] = {
@@ -677,6 +693,14 @@ static const char* const TEXT_EN[T_COUNT] = {
     /* RQ_REFUSED */ "you refused this trip; while Observing it does not come back in this session",
     /* RQ_STUCK */ "NEEDS YOU: {0} in storage and the station stays empty; check that it has an operator",
     /* RQ_E_GAVE_WAY */ "cancelled: the list was full and a critical request took its place",
+    /* BOARD_HINT */ "Drag the portrait to the column of the role; click a portrait to see its jobs. Free: Work, Defense and Health may use the person. Worker, Guard and Medic: only that area. Carrier: only hauls. Outside the mod: nobody touches.",
+    /* BOARD_COL */ "{0} ({1})",
+    /* BOARD_COL_MORE */ "{0} ({1}) >",
+    /* BOARD_DROP_HERE */ "(drop here)",
+    /* BOARD_SEL */ "{0}: {1}, {2} job(s) from the mod",
+    /* BOARD_SEL_NONE */ "Click a portrait to see the jobs the mod gave to that person.",
+    /* RES_SHOW_LIST */ "Show list",
+    /* RES_SHOW_BOARD */ "Show board",
 };
 
 static const char* const TEXT_PT_ASCII[T_COUNT] = {
@@ -901,6 +925,14 @@ static const char* const TEXT_PT_ASCII[T_COUNT] = {
     /* RQ_REFUSED */ "voce recusou esta viagem; em Observando ela nao volta nesta sessao",
     /* RQ_STUCK */ "PRECISA DE VOCE: ha {0} em deposito e a estacao segue vazia; veja se ela tem operador",
     /* RQ_E_GAVE_WAY */ "cancelado: a lista encheu e um pedido critico entrou no lugar",
+    /* BOARD_HINT */ "Arraste o retrato para a coluna do papel; clique no retrato para ver os cargos. Livre: Trabalho, Defesa e Saude podem usar. Trabalhador, Guarda e Medico: so aquela area. Carregador: so transporta. Fora do mod: ninguem mexe.",
+    /* BOARD_COL */ "{0} ({1})",
+    /* BOARD_COL_MORE */ "{0} ({1}) >",
+    /* BOARD_DROP_HERE */ "(arraste aqui)",
+    /* BOARD_SEL */ "{0}: {1}, {2} cargo(s) do mod",
+    /* BOARD_SEL_NONE */ "Clique em um retrato para ver os cargos que o mod deu a essa pessoa.",
+    /* RES_SHOW_LIST */ "Ver lista",
+    /* RES_SHOW_BOARD */ "Ver quadro",
 };
 
 } // namespace ui

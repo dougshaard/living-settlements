@@ -19,6 +19,7 @@
 // two header lines, which sit on the dark body, get a light colour.
 #include "ui/MainMenu.h"
 #include "ui/ControlPanel.h"
+#include "ui/ResidentBoard.h"
 #include "ui/Texts.h"
 #include "core/Diagnostics.h"
 #include "core/JobLedger.h"
@@ -163,7 +164,8 @@ MyGUI::EditBox* g_terMulti = 0;
 MyGUI::Button*  g_terRescan = 0;
 MyGUI::TextBox* g_terLast = 0;
 
-// ---- Moradores (two views: people with their roles, and the vetoes) ----
+// ---- Moradores (three views: the board of portraits (ui/ResidentBoard),
+// the list of people with their roles, and the vetoes) ----
 MyGUI::TextBox* g_resTitle = 0;
 MyGUI::EditBox* g_resHint = 0;
 MyGUI::TextBox* g_resName[RESIDENT_ROWS] = { 0 };
@@ -180,8 +182,10 @@ MyGUI::TextBox* g_resPageLabel = 0;
 MyGUI::Button*  g_resAll = 0;
 MyGUI::Button*  g_resNone = 0;
 MyGUI::Button*  g_resView = 0;
+MyGUI::Button*  g_resMode = 0;             // board <-> list
 int             g_resPage = 0;
 bool            g_resVetoView = false;
+bool            g_resBoardView = true;     // the board is the first view
 
 // ---- the four area pages ----
 struct AreaPage {
@@ -843,6 +847,13 @@ void onResidentView(MyGUI::Widget* /*sender*/) {
     repaint();
 }
 
+// Board of portraits <-> the list with one button per person.
+void onResidentMode(MyGUI::Widget* /*sender*/) {
+    g_resBoardView = !g_resBoardView;
+    g_resPage = 0;
+    repaint();
+}
+
 void onResidentAll(MyGUI::Widget* /*sender*/) {
     const std::vector<core::RosterEntry>& r = core::roster();
     for (size_t i = 0; i < r.size(); ++i) {
@@ -1002,12 +1013,18 @@ void buildResidents(MyGUI::Widget* page) {
     g_resNext = makeButton(page, SKIN_BUTTON, 0.23f, 0.79f, 0.22f, 0.065f,
                            onResidentNav);
     g_resPageLabel = makeLine(page, 0.48f, 0.80f, 0.52f, 0.055f, false);
-    g_resAll = makeButton(page, SKIN_BUTTON, 0.00f, 0.89f, 0.25f, 0.07f,
+    g_resAll = makeButton(page, SKIN_BUTTON, 0.00f, 0.89f, 0.21f, 0.07f,
                           onResidentAll);
-    g_resNone = makeButton(page, SKIN_BUTTON, 0.26f, 0.89f, 0.30f, 0.07f,
+    g_resNone = makeButton(page, SKIN_BUTTON, 0.22f, 0.89f, 0.28f, 0.07f,
                            onResidentNone);
-    g_resView = makeButton(page, SKIN_BUTTON, 0.62f, 0.89f, 0.38f, 0.07f,
+    g_resMode = makeButton(page, SKIN_BUTTON, 0.52f, 0.89f, 0.21f, 0.07f,
+                           onResidentMode);
+    g_resView = makeButton(page, SKIN_BUTTON, 0.74f, 0.89f, 0.26f, 0.07f,
                            onResidentView);
+    // The board takes the place of the rows and of the page buttons.
+    buildResidentBoard(MyGUI::Gui::getInstancePtr(), page, 0.0f, 0.18f, 1.0f,
+                       0.69f);
+    setResidentBoardChanged(afterChange);
 }
 
 void buildArea(MyGUI::Widget* page, int a) {
@@ -1318,12 +1335,55 @@ void paintResidentsVetoes() {
     setCaption(g_resView, tr(T_RES_SHOW_PEOPLE));
 }
 
+// The board of portraits: the rows of the list give their place to it.
+void paintResidentsBoard() {
+    const std::vector<core::RosterEntry>& r = core::roster();
+    const int n = static_cast<int>(r.size());
+    int residents = 0;
+    for (int i = 0; i < n; ++i) {
+        if (core::isResidentHand(r[i].h)) {
+            ++residents;
+        }
+    }
+    setText(g_resTitle, trf(T_RES_TITLE, num(residents), num(n)));
+    setPara(g_resHint, tr(n == 0 ? T_RES_EMPTY : T_BOARD_HINT));
+    for (int i = 0; i < RESIDENT_ROWS; ++i) {
+        g_resRowHand[i] = hand();
+        g_resRowName[i].clear();
+        g_resRowHasVeto[i] = false;
+        show(g_resName[i], false);
+        show(g_resVetoText[i], false);
+        show(g_resRole[i], false);
+        show(g_resGive[i], false);
+    }
+    show(g_resAll, true);
+    show(g_resNone, true);
+    setCaption(g_resView, trf(T_RES_SHOW_VETOES, num(core::vetoCount())));
+    // Only while the page is on screen: the board asks the game for the
+    // portraits.
+    if (g_current == PAGE_RESIDENTS) {
+        paintResidentBoard();
+    }
+}
+
 void paintResidents() {
     setCaption(g_resPrev, tr(T_RES_PREV));
     setCaption(g_resNext, tr(T_RES_NEXT));
     setCaption(g_resAll, tr(T_RES_ALL));
     setCaption(g_resNone, tr(T_RES_NONE));
-    if (g_resVetoView) {
+    const bool board = g_resBoardView && !g_resVetoView;
+    // Off the page the board is hidden too: that also ends a drag whose
+    // release would never come (the menu changed page by itself).
+    showResidentBoard(board && g_current == PAGE_RESIDENTS);
+    show(g_resPrev, !board);
+    show(g_resNext, !board);
+    show(g_resPageLabel, !board);
+    show(g_resMode, !g_resVetoView);
+    setCaption(g_resMode, tr(g_resBoardView ? T_RES_SHOW_LIST
+                                            : T_RES_SHOW_BOARD));
+    if (board) {
+        paintResidentsBoard();
+    } else if (g_resVetoView) {
         paintResidentsVetoes();
     } else {
         paintResidentsPeople();
@@ -1514,6 +1574,7 @@ void repaint() {
     g_lastPhase = g.phase;
 
     if (!g_win->getVisible()) {
+        showResidentBoard(false); // ends a drag in course, if any
         return; // nothing else to paint while closed
     }
     g_win->setCaption(tr(T_APP_TITLE));
@@ -1591,6 +1652,7 @@ void createMainMenu(MyGUI::Gui* gui) {
     g_resPage = 0;
     g_carPage = 0;
     g_resVetoView = false;
+    g_resBoardView = true;
     g_giveBackArmed = false;
     g_lastPhase = core::PHASE_NO_WORLD;
     // Painted once while visible so every widget has its text, then hidden:

@@ -223,3 +223,11 @@ TER_UNFINISHED	Em obra (o mod espera ficarem prontas): {0}	Under construction (t
 RQ_REFUSED	você recusou esta viagem; em Observando ela não volta nesta sessão	you refused this trip; while Observing it does not come back in this session
 RQ_STUCK	PRECISA DE VOCÊ: há {0} em depósito e a estação segue vazia; veja se ela tem operador	NEEDS YOU: {0} in storage and the station stays empty; check that it has an operator
 RQ_E_GAVE_WAY	cancelado: a lista encheu e um pedido crítico entrou no lugar	cancelled: the list was full and a critical request took its place
+BOARD_HINT	Arraste o retrato para a coluna do papel; clique no retrato para ver os cargos. Livre: Trabalho, Defesa e Saúde podem usar. Trabalhador, Guarda e Médico: só aquela área. Carregador: só transporta. Fora do mod: ninguém mexe.	Drag the portrait to the column of the role; click a portrait to see its jobs. Free: Work, Defense and Health may use the person. Worker, Guard and Medic: only that area. Carrier: only hauls. Outside the mod: nobody touches.
+BOARD_COL	{0} ({1})	{0} ({1})
+BOARD_COL_MORE	{0} ({1}) >	{0} ({1}) >
+BOARD_DROP_HERE	(arraste aqui)	(drop here)
+BOARD_SEL	{0}: {1}, {2} cargo(s) do mod	{0}: {1}, {2} job(s) from the mod
+BOARD_SEL_NONE	Clique em um retrato para ver os cargos que o mod deu a essa pessoa.	Click a portrait to see the jobs the mod gave to that person.
+RES_SHOW_LIST	Ver lista	Show list
+RES_SHOW_BOARD	Ver quadro	Show board

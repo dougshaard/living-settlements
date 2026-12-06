@@ -22,6 +22,9 @@ const char* tr(TextId id);
 // The text with {0} and {1} replaced.
 std::string trf(TextId id, const std::string& a);
 std::string trf(TextId id, const std::string& a, const std::string& b);
+// ... and {2}.
+std::string trf(TextId id, const std::string& a, const std::string& b,
+                const std::string& c);
 
 std::string num(int v);
 

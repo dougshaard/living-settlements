@@ -87,6 +87,28 @@ std::string trf(TextId id, const std::string& a, const std::string& b) {
     return out;
 }
 
+std::string trf(TextId id, const std::string& a, const std::string& b,
+                const std::string& c) {
+    const std::string t = tr(id);
+    std::string out;
+    for (size_t i = 0; i < t.size(); ) {
+        if (t.compare(i, 3, "{0}") == 0) {
+            out += a;
+            i += 3;
+        } else if (t.compare(i, 3, "{1}") == 0) {
+            out += b;
+            i += 3;
+        } else if (t.compare(i, 3, "{2}") == 0) {
+            out += c;
+            i += 3;
+        } else {
+            out += t[i];
+            ++i;
+        }
+    }
+    return out;
+}
+
 std::string num(int v) {
     std::ostringstream s;
     s << v;
