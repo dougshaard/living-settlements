@@ -12,6 +12,7 @@
 #include "features/Garrison.h"
 #include "features/Logistics.h"
 #include "features/BaseSurvey.h"
+#include "features/DevKit.h"
 #include "features/ClearJobs.h"
 #include "features/Medics.h"
 #include "core/Territory.h"
@@ -127,6 +128,7 @@ void forgetWorld() {
     core::ledgerForgetWorld();
     features::logisticsForgetWorld();
     features::baseSurveyForgetWorld();
+    features::devKitForgetWorld();
     // A click of the previous world must not act on this one.
     runSwitchesMutable().clearJobs = false;
     runSwitchesMutable().haulOnce = false;
@@ -472,6 +474,14 @@ void mainLoopHook(GameWorld* thisptr, float time) {
             ui::pollBuildingSelection(thisptr);
         } catch (...) {
             diag::error("PAINEL-PREDIO lancou excecao C++ -- ignorado");
+        }
+        // Test kit of the dev tools: does nothing unless that window is
+        // open or one of its buttons was clicked. Also runs while paused.
+        try {
+            features::devKitFrame(thisptr, ui::devToolsOpen());
+            ui::refreshDevKit();
+        } catch (...) {
+            diag::error("KIT DE TESTE lancou excecao C++ -- ignorado");
         }
     }
 

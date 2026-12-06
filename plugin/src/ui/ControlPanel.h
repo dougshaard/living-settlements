@@ -26,6 +26,10 @@ void refreshControlPanelCaptions();
 // (Ajustes). The two logistics windows are also opened from the menu.
 void setDevToolsVisible(bool visible);
 bool devToolsVisible();
+// Same answer without touching a widget: safe on every frame of the loop.
+bool devToolsOpen();
+// Repaints the test kit rows when features/DevKit changed what they show.
+void refreshDevKit();
 
 } // namespace ui
 } // namespace ls

@@ -17,6 +17,7 @@
 #include "core/LsConfig.h"
 #include "core/SaveState.h"
 #include "core/TickHost.h"
+#include "features/DevKit.h"
 
 #include <kenshi/gui/TitleScreen.h>
 #include <mygui/MyGUI_Gui.h>
@@ -26,6 +27,7 @@
 
 #include <core/Functions.h>   // KenshiLib::AddHook / GetRealAddress
 
+#include <sstream>
 #include <string>
 
 namespace ls {
@@ -37,6 +39,122 @@ MyGUI::Window* g_mainWin = 0;
 MyGUI::Button* g_btnArea[core::AREA_COUNT] = { 0 };
 MyGUI::Button* g_btnHaulOnce = 0;
 MyGUI::Button* g_btnWipe = 0;
+// The window is open? Kept apart from the widget, so the main loop can ask
+// every frame without touching a pointer the game may have destroyed.
+bool g_devOpen = false;
+
+// ---- Test kit (features/DevKit) ----
+MyGUI::Button* g_kitItem = 0;      // shows the item; click = next
+MyGUI::Button* g_kitPrev = 0;
+MyGUI::Button* g_kitNext = 0;
+MyGUI::Button* g_kitQty = 0;
+MyGUI::Button* g_kitGiveChar = 0;
+MyGUI::Button* g_kitGiveBuilding = 0;
+MyGUI::Button* g_kitResult = 0;    // what the last click did
+MyGUI::Button* g_kitClone = 0;
+std::string  g_kitSid;             // chosen item (survives the list changing)
+int          g_kitQtyIndex = 1;
+unsigned int g_kitSeen = 0;        // DevKitView::revision painted last
+static const int KIT_QTY[] = { 1, 5, 20, 100 };
+static const int KIT_QTY_COUNT = 4;
+
+int kitIndex(const features::DevKitView& v) {
+    for (size_t i = 0; i < v.items.size(); ++i) {
+        if (v.items[i].sid == g_kitSid) {
+            return static_cast<int>(i);
+        }
+    }
+    return -1;
+}
+
+void kitStep(int by) {
+    const features::DevKitView& v = features::devKitView();
+    const int n = static_cast<int>(v.items.size());
+    if (n == 0) {
+        g_kitSid.clear();
+        return;
+    }
+    int at = kitIndex(v);
+    at = at < 0 ? 0 : (at + by + n) % n;
+    g_kitSid = v.items[static_cast<size_t>(at)].sid;
+}
+
+void refreshKit() {
+    if (g_kitItem == 0) {
+        return;
+    }
+    const features::DevKitView& v = features::devKitView();
+    g_kitSeen = v.revision;
+    const int n = static_cast<int>(v.items.size());
+    int at = kitIndex(v);
+    if (at < 0 && n > 0) {
+        at = 0;
+        g_kitSid = v.items[0].sid;
+    }
+    {
+        std::ostringstream s;
+        if (n == 0) {
+            s << "Item: (lista vazia: carregue um mundo)";
+        } else {
+            const features::DevKitItem& it = v.items[static_cast<size_t>(at)];
+            s << "Item " << (at + 1) << "/" << n << ": " << it.name << " ("
+              << it.units << " na base)";
+            if (!it.hasSample) {
+                s << " [EXPERIMENTAL]";
+            }
+        }
+        g_kitItem->setCaption(s.str());
+    }
+    {
+        std::ostringstream s;
+        s << "Qtd: " << KIT_QTY[g_kitQtyIndex];
+        g_kitQty->setCaption(s.str());
+    }
+    g_kitGiveChar->setCaption(v.characterName.empty()
+        ? std::string("Dar ao personagem: (selecione um)")
+        : "Dar ao personagem: " + v.characterName);
+    if (v.buildingName.empty()) {
+        g_kitGiveBuilding->setCaption("Dar ao predio: (clique num predio)");
+    } else if (!v.buildingHasInventory) {
+        g_kitGiveBuilding->setCaption("Dar ao predio: " + v.buildingName
+                                      + " (sem inventario)");
+    } else {
+        g_kitGiveBuilding->setCaption("Dar ao predio: " + v.buildingName);
+    }
+    g_kitResult->setCaption(v.waiting ? std::string("esperando o jogo liberar...")
+                            : (v.lastResult.empty()
+                                   ? std::string("(o resultado aparece aqui e no log)")
+                                   : v.lastResult));
+    g_kitClone->setCaption(v.characterName.empty()
+        ? std::string("EXPERIMENTAL (salve antes): clonar personagem")
+        : "EXPERIMENTAL (salve antes): clonar " + v.characterName);
+}
+
+void onKit(MyGUI::WidgetPtr sender) {
+    const features::DevKitView& v = features::devKitView();
+    if (sender == g_kitItem || sender == g_kitNext) {
+        kitStep(+1);
+    } else if (sender == g_kitPrev) {
+        kitStep(-1);
+    } else if (sender == g_kitQty) {
+        g_kitQtyIndex = (g_kitQtyIndex + 1) % KIT_QTY_COUNT;
+    } else if (sender == g_kitGiveChar || sender == g_kitGiveBuilding) {
+        if (kitIndex(v) >= 0) {
+            features::devKitRequestGive(g_kitSid, KIT_QTY[g_kitQtyIndex],
+                                        sender == g_kitGiveBuilding);
+        }
+    } else if (sender == g_kitClone) {
+        features::devKitRequestClone();
+    }
+    refreshKit();
+}
+
+MyGUI::Button* makeKitButton(MyGUI::Widget* parent, float x, float y, float w) {
+    MyGUI::Button* b = parent->createWidgetReal<MyGUI::Button>(
+        "Kenshi_Button1", x, y, w, 0.066f, MyGUI::Align::Default, "");
+    b->eventMouseButtonClick += MyGUI::newDelegate(onKit);
+    return b;
+}
 
 std::string areaLabel(core::Area a) {
     return std::string(core::areaLogName(a)) + ": "
@@ -105,13 +223,14 @@ void onButton(MyGUI::WidgetPtr sender) {
 void onWindowButton(MyGUI::Window* sender, const std::string& button) {
     if (sender != 0 && button == "close") {
         sender->setVisible(false);
+        g_devOpen = false;
         refreshMainMenu();   // the Ajustes button shows open / closed
     }
 }
 
 MyGUI::Button* makeButton(MyGUI::Widget* parent, float y, const char* name) {
     MyGUI::Button* b = parent->createWidgetReal<MyGUI::Button>(
-        "Kenshi_Button1", 0.05f, y, 0.90f, 0.13f, MyGUI::Align::Default, name);
+        "Kenshi_Button1", 0.03f, y, 0.94f, 0.066f, MyGUI::Align::Default, name);
     b->eventMouseButtonClick += MyGUI::newDelegate(onButton);
     return b;
 }
@@ -129,20 +248,34 @@ TitleScreen* titleHook(TitleScreen* thisptr) {
     // No world is loaded at the title screen: forget the previous one.
     core::onTitleScreen();
     MyGUI::Window* w = gui->createWidgetReal<MyGUI::Window>(
-        "Kenshi_WindowCX", 0.78f, 0.22f, 0.20f, 0.40f,
+        "Kenshi_WindowCX", 0.70f, 0.10f, 0.29f, 0.74f,
         MyGUI::Align::Default, "Window", "LSControlPanel");
     w->setCaption("LS - ferramentas de dev");
     w->eventWindowButtonPressed += MyGUI::newDelegate(onWindowButton);
     g_mainWin = w;
     MyGUI::Widget* c = w->getClientWidget();
-    g_btnArea[core::AREA_WORK]      = makeButton(c, 0.01f, "LSBtnWork");
-    g_btnArea[core::AREA_LOGISTICS] = makeButton(c, 0.16f, "LSBtnLogistics");
-    g_btnArea[core::AREA_DEFENSE]   = makeButton(c, 0.31f, "LSBtnDefense");
-    g_btnArea[core::AREA_HEALTH]    = makeButton(c, 0.46f, "LSBtnHealth");
-    g_btnHaulOnce                   = makeButton(c, 0.66f, "LSBtnHaulOnce");
-    g_btnWipe                       = makeButton(c, 0.82f, "LSBtnWipe");
+    g_btnArea[core::AREA_WORK]      = makeButton(c, 0.010f, "LSBtnWork");
+    g_btnArea[core::AREA_LOGISTICS] = makeButton(c, 0.082f, "LSBtnLogistics");
+    g_btnArea[core::AREA_DEFENSE]   = makeButton(c, 0.154f, "LSBtnDefense");
+    g_btnArea[core::AREA_HEALTH]    = makeButton(c, 0.226f, "LSBtnHealth");
+    g_btnHaulOnce                   = makeButton(c, 0.310f, "LSBtnHaulOnce");
+    g_btnWipe                       = makeButton(c, 0.382f, "LSBtnWipe");
+    // ---- Test kit: materials for a test without mining and farming ----
+    g_kitItem         = makeKitButton(c, 0.03f, 0.480f, 0.94f);
+    g_kitPrev         = makeKitButton(c, 0.03f, 0.552f, 0.30f);
+    g_kitNext         = makeKitButton(c, 0.35f, 0.552f, 0.30f);
+    g_kitQty          = makeKitButton(c, 0.67f, 0.552f, 0.30f);
+    g_kitGiveChar     = makeKitButton(c, 0.03f, 0.624f, 0.94f);
+    g_kitGiveBuilding = makeKitButton(c, 0.03f, 0.696f, 0.94f);
+    g_kitResult       = makeKitButton(c, 0.03f, 0.768f, 0.94f);
+    g_kitClone        = makeKitButton(c, 0.03f, 0.864f, 0.94f);
+    g_kitPrev->setCaption("< item");
+    g_kitNext->setCaption("item >");
+    g_kitSeen = 0;
     refreshCaptions();
+    refreshKit();
     g_mainWin->setVisible(false);   // opened from the menu (Ajustes)
+    g_devOpen = false;
     diag::milestone("FERRAMENTAS DE DEV: janela criada, oculta (abre em "
                     "Ajustes > ferramentas de desenvolvimento)");
     createMainMenu(gui);
@@ -154,14 +287,36 @@ TitleScreen* titleHook(TitleScreen* thisptr) {
 void setDevToolsVisible(bool visible) {
     if (g_mainWin != 0) {
         g_mainWin->setVisible(visible);
+        g_devOpen = visible;
         if (visible) {
             refreshCaptions();
+            refreshKit();
         }
     }
 }
 
 bool devToolsVisible() {
     return g_mainWin != 0 && g_mainWin->getVisible();
+}
+
+bool devToolsOpen() {
+    return g_devOpen;
+}
+
+void refreshDevKit() {
+    if (!g_devOpen || g_mainWin == 0
+        || features::devKitView().revision == g_kitSeen) {
+        return;
+    }
+    // Something changed (at most twice a second): same guard as the other
+    // refresh before any widget is touched.
+    MyGUI::Gui* gui = MyGUI::Gui::getInstancePtr();
+    if (gui == 0 || gui->findWidgetT("LSControlPanel", false) == 0) {
+        g_mainWin = 0;
+        g_devOpen = false;
+        return;
+    }
+    refreshKit();
 }
 
 void refreshControlPanelCaptions() {
@@ -173,6 +328,7 @@ void refreshControlPanelCaptions() {
     MyGUI::Gui* gui = MyGUI::Gui::getInstancePtr();
     if (gui == 0 || gui->findWidgetT("LSControlPanel", false) == 0) {
         g_mainWin = 0;
+        g_devOpen = false;
         return;
     }
     refreshMainMenu();

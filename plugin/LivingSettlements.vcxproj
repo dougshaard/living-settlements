@@ -108,6 +108,7 @@
     <ClCompile Include="src\domain\StockPolicy.cpp" />
     <ClCompile Include="src\domain\Requests.cpp" />
     <ClCompile Include="src\features\BaseSurvey.cpp" />
+    <ClCompile Include="src\features\DevKit.cpp" />
     <ClCompile Include="src\adapters\SnapshotBuilder.cpp" />
     <ClCompile Include="src\adapters\OrderEmitter.cpp" />
     <ClCompile Include="src\probes\PlayerCharactersProbe.cpp" />
@@ -152,6 +153,7 @@
     <ClInclude Include="src\adapters\BuildingKey.h" />
     <ClInclude Include="src\domain\Requests.h" />
     <ClInclude Include="src\features\BaseSurvey.h" />
+    <ClInclude Include="src\features\DevKit.h" />
     <ClInclude Include="src\adapters\SnapshotBuilder.h" />
     <ClInclude Include="src\adapters\OrderEmitter.h" />
     <ClInclude Include="src\probes\PlayerCharactersProbe.h" />
