@@ -19,12 +19,13 @@
 #include "features/Staffing.h"
 #include "core/LsConfig.h"
 #include "core/RunSwitches.h"
-#include "core/Porters.h"
+#include "core/Roster.h"
 #include "core/Diagnostics.h"
 #include "core/LifecycleGate.h"
 #include "adapters/OrderEmitter.h"
+#include "adapters/BuildingKey.h"
 #include "core/SaveState.h"   // isResident (ADR-034)
-#include "core/Proposals.h"   // isProposalRefused (ADR-035)
+#include "core/JobLedger.h"   // isVetoed (ADR-036)
 
 #include <kenshi/GameWorld.h>
 #include <kenshi/PlayerInterface.h>
@@ -272,14 +273,10 @@ void staffingTick(GameWorld* world) {
             if (c->getPermajobCount() != 0) {
                 continue; // ja tem cargo (nosso desta sessao / pathing)
             }
-            if (!core::isResident(c)) {
-                continue; // ADR-034: the mod only gives jobs to residents
-            }
-            if (core::isPorter(c)) {
-                continue; // CARREGADOR declarado: pensamento isolado da
-                          // logistica (dir.17). Sem isto: cabo de guerra --
-                          // org emprega, dedicacao limpa, GOAP arranca o
-                          // carregador da viagem (bug real 27/07).
+            if (!core::mayWorkIn(c, core::AREA_WORK)) {
+                continue; // ADR-034: only residents, and only the roles
+                          // Livre and Trabalhador. A hauler is never staffed:
+                          // tug of war with the trip (real bug, 2026-07-27).
             }
             if (isSelectedByPlayer(pl, c)) {
                 ++skippedSelected; // R1: nao mexer em quem o jogador esta comandando
@@ -353,8 +350,11 @@ void staffingTick(GameWorld* world) {
         if (dt == NULL_TASK) {
             continue;
         }
-        InstanceID* iid = b->getInstanceID();
-        std::string uid = (iid != 0) ? iid->uid : std::string();
+        if (!adapters::buildingComplete(b)) {
+            continue; // em obra: ninguem opera ainda
+        }
+        // uid, or the position when the game gave the building no uid.
+        std::string uid = adapters::buildingKey(b);
 
         // Vaga efetiva (R2): capacidade - max(ocupantes atuais, o que nos ja atribuimos).
         int cur = static_cast<int>(us->currentOperators.size());
@@ -428,10 +428,10 @@ void staffingTick(GameWorld* world) {
                 if (used[w]) {
                     continue;
                 }
-                // Observando (ADR-035): the player refused this person for
-                // this station; propose the next best one instead.
-                if (core::isProposalRefused(avail[w], cd.b,
-                                            static_cast<TaskType>(cd.dt))) {
+                // ADR-036: a veto forbids this person at this station
+                // (job removed by hand, or proposal refused): next best one.
+                if (core::isVetoed(avail[w], cd.b,
+                                   static_cast<TaskType>(cd.dt))) {
                     continue;
                 }
                 int sk = skillOf(avail[w], cd.statUsed);
@@ -454,7 +454,10 @@ void staffingTick(GameWorld* world) {
             Ogre::Vector3 bp = cd.b->getPosition();
             adapters::EmitResult r =
                 adapters::emitAddPermajob(mode, fence, worker, cd.b,
-                                          static_cast<TaskType>(cd.dt), bp);
+                                          static_cast<TaskType>(cd.dt), bp,
+                                          core::Why(core::WHY_STATION_VACANT,
+                                                    cd.statUsed < 0 ? -1 : bestSkill,
+                                                    cd.freeSlots));
             if (r == adapters::EMIT_OK) {
                 used[best] = true;
                 --cd.freeSlots;

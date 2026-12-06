@@ -9,11 +9,12 @@
 // Escrita APENAS via OrderEmitter atras de writeGateOpen. Caps duros.
 #include "features/Medics.h"
 #include "core/RunSwitches.h"
-#include "core/Porters.h"
+#include "core/Roster.h"
 #include "core/Diagnostics.h"
 #include "core/LifecycleGate.h"
 #include "adapters/OrderEmitter.h"
-#include "core/SaveState.h"   // isResident (ADR-034)
+#include "core/SaveState.h"   // mayWorkIn (ADR-034)
+#include "core/JobLedger.h"   // isVetoed (ADR-036)
 
 #include <kenshi/GameWorld.h>
 #include <kenshi/PlayerInterface.h>
@@ -183,7 +184,8 @@ bool rebuildWithMedicFirst(core::CoordMode mode, const core::WriteFence& fence,
     }
     for (int i = 0; i < ncap; ++i) {
         adapters::emitAddPermajob(mode, fence, c, caps[i].subj,
-                                  caps[i].emitAs, caps[i].pos);
+                                  caps[i].emitAs, caps[i].pos,
+                                  core::Why(core::WHY_RESTORE, 0, 0));
     }
     return true;
 }
@@ -249,11 +251,9 @@ void medicsTick(GameWorld* world) {
         if (selectedByPlayer(pl, c) || underDirectOrder(c)) {
             continue; // autoridade do jogador e sagrada (inv.7.1.3)
         }
-        if (!core::isResident(c)) {
-            continue; // ADR-034: the mod only gives jobs to residents
-        }
-        if (core::isPorter(c)) {
-            continue; // carregador declarado: pensamento isolado (17/07)
+        if (!core::mayWorkIn(c, core::AREA_HEALTH)) {
+            continue; // ADR-034: only residents, and only the roles Livre
+                      // and Medico (a hauler is never a medic)
         }
         bool isFree = false, guard = false, rebuildable = false;
         profileChar(c, isFree, guard, rebuildable);
@@ -324,7 +324,9 @@ void medicsTick(GameWorld* world) {
             // Livre: cargo direto (lista vazia -> MEDICO vira o topo natural).
             Ogre::Vector3 cp = c->getPosition();
             const adapters::EmitResult r =
-                adapters::emitAddPermajob(mode, fence, c, 0, JOB_MEDIC, cp);
+                adapters::emitAddPermajob(mode, fence, c, 0, JOB_MEDIC, cp,
+                    core::Why(core::WHY_MEDIC_SHORT, wounded,
+                              candKit[best] ? 1 : 0));
             ok = (r == adapters::EMIT_OK);
             if (r == adapters::EMIT_PROPOSED) {
                 // Observando (ADR-035): became a proposal. The vacancy

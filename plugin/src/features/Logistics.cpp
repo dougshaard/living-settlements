@@ -1,38 +1,43 @@
 // Living Settlements -- features/Logistics.cpp
-// (formerly pocs/Poc029_Carregador.cpp; moved in step 0.3, logic unchanged)
-// CARREGADOR DIRIGIDO. ASCII-only. So simbolos verificados no header sweep:
-//   Character::setDestination (via OrderEmitter::emitPreposition, POC-011)
-//   Character::getInventory/getTotalCarryWeight        Character.h
-//   Inventory::getAllItems/removeItemDontDestroy_returnsItem/addItem/
-//     hasRoomForItem                                   Inventory.h:227/172/149/170
-//   Item::quantity@0x12C / getItemWeightSingle / data  Item.h / RootObjectBase.h:76
-//   ProductionBuilding::getResourcesNeededBecauseEmpty (padrao SnapshotBuilder)
-//   GameWorld::getTimeStamp_inGameHours                (padrao SnapshotBuilder)
-// Escrita de ORDEM so via OrderEmitter; a transferencia scriptada e a mutacao
-// sancionada pela RISK-013 e roda INTEIRA num unico tick com a cerca aberta e
-// filas de thread limpas (inv.21). Caps duros em todo laco nativo.
+// LOGISTICS AS REQUESTS (ADR-040). ASCII only.
 //
-// CRITERIOS DE CONFIRM (escritos ANTES da sessao):
-//   CONFIRM-HAUL-1 (coleta): itens saem da fonte e entram no carregador com
-//     conservacao provada (saiu == entrou, contado nas duas pontas).
-//   CONFIRM-HAUL-2 (entrega / POC-005): estoque do deposito de destino SOBE
-//     na entrega, conservacao ok nas duas pontas.
-//   CONFIRM-HAUL-3 (efeito de cadeia): a estacao faminta que motivou o haul
-//     volta a produzir (o dono PERCEBE JOGANDO: Hive 19 para de fingir).
-//   CONFIRM-HAUL-4 (degradacao): sem fonte transportavel -> linha de demanda
-//     ("e preciso PRODUZIR X") e nenhuma escrita; falha de perna -> aborta,
-//     libera reservas, cooldown (task_lifecycle FAILED).
+// Every need of a station becomes a request in domain/Requests; the chain
+// there says how it is fulfilled. This file is the part that touches the
+// game: it reads the base into BaseFacts, runs the trips that the chain asks
+// for and publishes the view the menu shows.
+//
+// The trip itself (walk to the source, scripted pick up, walk to the storage,
+// scripted delivery, with conservation counted at both ends) is the code
+// proved in the game before this rewrite and is unchanged: processPlan,
+// scriptedTransfer, the leg stall rules.
+//
+// Verified symbols (KenshiLib Include):
+//   Character::setDestination (through OrderEmitter::emitPreposition)
+//   Character::getInventory / getTotalCarryWeight           Character.h
+//   Inventory::getAllItems / removeItemDontDestroy_returnsItem / addItem /
+//     hasRoomForItem                                        Inventory.h
+//   Item::quantity / getItemWeightSingle / data             Item.h
+//   StorageBuilding::getResourcesNeededBecauseEmpty :68,
+//     getResourcesNeededBecauseNotFull :70, getConsumtionItems :82,
+//     ConsumptionItem::amount :40 / maxCapacity :42 / item :43
+//   ProductionBuilding::productionState :134, getItemsWeWantRidOf :125,
+//     getNumConsumtionItems :128
+//   UseableStuff::currentOperators :169, isBroken :87, getInventory :51
+// Orders are written only through OrderEmitter. The scripted transfer runs
+// whole in one tick with the write fence open and the thread queues clear.
 #include "features/Logistics.h"
 #include "core/RunSwitches.h"
-#include "core/Porters.h"
-#include "core/Demands.h"
-#include "domain/Debouncer.h"
+#include "core/Roster.h"
 #include "core/Diagnostics.h"
 #include "core/LifecycleGate.h"
 #include "core/LsConfig.h"
+#include "core/SaveState.h"
+#include "core/Proposals.h"
 #include "adapters/OrderEmitter.h"
-#include "core/SaveState.h"   // isResident (ADR-034)
+#include "adapters/BuildingKey.h"
+#include "domain/Debouncer.h"
 #include "domain/ReservationManager.h"
+#include "domain/Requests.h"
 
 #include <kenshi/GameWorld.h>
 #include <kenshi/PlayerInterface.h>
@@ -66,7 +71,6 @@ namespace ls {
 namespace features {
 
 namespace {
-
 // ---- Caps duros (guardrail do hang) e parametros da v1 ----
 static const uint32_t HAUL_MAX_CHARS        = 512;
 static const int      HAUL_MAX_ITEM_SCAN    = 512;  // itens varridos por inventario
@@ -125,47 +129,67 @@ struct HaulPlan {
     bool        topup;          // viagem de REPOSICAO (banda), nao de falta critica
     unsigned long seq;          // numero da viagem (logs; multi-viagem)
     std::string owner;          // dono logico das reservas ("haul:<seq>")
+    int         requestId;      // request of the book this trip serves
     HaulPlan() : active(false), phase(HP_GO_SRC),
                  srcX(0), srcY(0), srcZ(0), dstX(0), dstY(0), dstZ(0),
                  batch(0), pickedUp(0), legStart(0), legBestDist2(-1.0),
-                 legStall(0), reEmits(0), topup(false), seq(0) {}
+                 legStall(0), reEmits(0), topup(false), seq(0), requestId(0) {}
 };
 
-// MULTI-VIAGEM: ate N hauls em paralelo, um carregador por viagem. As
-// reservas (por dono "haul:<seq>") ja isolam fonte/destino/carregador
-// entre planos; o planejador pula demandas e carregadores ja tomados.
+// Up to N trips at the same time, one carrier each. Reservations (owner
+// "haul:<seq>") keep source, storage and carrier apart between trips.
 static const int HAUL_MAX_ACTIVE = 3;
 HaulPlan      g_plans[HAUL_MAX_ACTIVE];
-// Quadro de demandas da rodada (espelho p/ a aba Demandas da GUI). v2 (dono
-// 28/07): cada linha carrega ESTADO (cor) e ALVO (a camera pula pra la no
-// clique) -- ver core/Demands.h.
-std::vector<core::Demand> g_demandLines;
-// Teto do quadro = linhas VISIVEIS na GUI (DEMAND_ROWS=10): senao linhas
-// alem da 10a ficam guardadas-porem-invisiveis (achado de revisao 28/07).
-static const int HAUL_BOARD_MAX = 10;
-static const int HAUL_BLOCKED_MAX = 4;      // teto de avisos de produtor travado/rodada
-static const int HAUL_ORPHAN_LINE_MAX = 3;  // teto de linhas de posto orfao (resto vira "+N")
-static const int HAUL_BLOCKED_DEBOUNCE = 3; // rodadas consecutivas FULL antes de avisar
+static const int HAUL_BLOCKED_MAX = 4;       // "output full" notices per round
+static const int HAUL_ORPHAN_LINE_MAX = 3;   // "post missing" notices per round
+static const int HAUL_BLOCKED_DEBOUNCE = 3;  // rounds in a row before the notice
+static const int HAUL_NOTICE_MAX = 8;
+static const int HAUL_MAX_NEEDS = 96;        // needs read per round
+static const int HAUL_PROPOSALS_PER_ROUND = 3;
 unsigned long g_round = 0;
 unsigned long g_lastLog = 0;
 unsigned long g_seq = 0;
-bool          g_disabled = false;   // conservacao violada -> feicao morre na sessao
-double        g_lastNow = -1.0;     // deteccao de rollback (relogio andou p/ tras)
+bool          g_disabled = false;   // conservation violated: off for the session
+double        g_lastNow = -1.0;     // the game clock went back = load
 ls::domain::ReservationManager g_res;
-std::map<std::string, unsigned long> g_cooldown; // taskKey -> rodada liberada
-// Postos cuja chave/posicao NAO casou com predio algum deste mundo (recalculado
-// pela saude das declaracoes a cada rodada): alem do AVISO no quadro, o
-// idle-return NAO manda ninguem esperar em terreno vazio.
+ls::domain::RequestBook        g_book;
+bool          g_bookReady = false;
+// Posts no building of this world matches (rebuilt every round): nobody is
+// sent to wait on empty ground.
 std::set<std::string> g_orphanPosts;
-// Fontes REGENERANTES descobertas em campo (arvore/no de recurso de mod que
-// nao decrementa ao remover): riscadas do transporte -- colher e trabalho de
-// PRODUCAO, nao de logistica. Persistem atraves de coldReset (conhecimento
-// sobre o MUNDO, nao sobre a sessao de planos).
+// Sources that do not go down when units are taken (resource nodes of mods):
+// gathering there is production work, not transport.
 std::set<std::string> g_regenSources;
-// Debounce dos produtores TRAVADOS: PRODUCTION_FULL oscila (Debouncer.h) --
-// so avisa quem esta cheio ha N rodadas seguidas (evita falso alarme de
-// producao sadia que enche a saida por 1 ciclo). Estado entre rodadas.
 ls::domain::Debouncer g_blockedDeb(HAUL_BLOCKED_DEBOUNCE);
+std::vector<LogisticsNotice> g_notices;
+LogisticsView g_view;
+// Last state logged per request id (the log tells every change once).
+std::map<int, int> g_loggedState;
+unsigned long g_loggedEnded = 0;
+
+void addNotice(int kind, const std::string& a, const std::string& b, int n) {
+    if (static_cast<int>(g_notices.size()) >= HAUL_NOTICE_MAX) {
+        return;
+    }
+    LogisticsNotice x;
+    x.kind = kind;
+    x.a = a;
+    x.b = b;
+    x.n = n;
+    g_notices.push_back(x);
+}
+
+void bookInit() {
+    if (g_bookReady) {
+        return;
+    }
+    ls::domain::RequestConfig cfg;
+    cfg.batchMax = HAUL_BATCH_MAX;
+    cfg.failRetryRounds = HAUL_FAIL_COOLDOWN;
+    cfg.settleRounds = HAUL_DONE_COOLDOWN;
+    g_book.setConfig(cfg);
+    g_bookReady = true;
+}
 
 bool eligible(Character* c) {
     return c != 0 && c->isAnimal() == 0 && !c->isDead() && !c->isUnconcious()
@@ -198,58 +222,24 @@ bool porterOnTrip(Character* c) {
     return false;
 }
 
-// Ja existe viagem ativa para esta (estacao,item)? (dedup entre planos)
-bool demandActive(const std::string& taskKey) {
-    for (int i = 0; i < HAUL_MAX_ACTIVE; ++i) {
-        if (g_plans[i].active
-            && taskKeyOf(g_plans[i].demandUid, g_plans[i].itemSid) == taskKey) {
-            return true;
-        }
+// Why a carrier cannot take a trip now. allowJobs: outside "Agindo" the mod
+// does not strip jobs by itself, so a carrier that still has jobs counts as
+// free there (the jobs go when the player approves the trip).
+int carrierStatusOf(PlayerInterface* pl, Character* c, bool allowJobs) {
+    if (c == 0 || c->isDead() || c->isUnconcious()
+        || !c->canTakePlayerOrdersAtThisTime()) {
+        return CARRIER_DOWN;
     }
-    return false;
-}
-
-// Uma linha do quadro. Base: texto + estado + alvo opcional (cap aplicado).
-void pushDemand(const std::string& s, int kind, bool hasFocus,
-                float x, float y, float z) {
-    if (static_cast<int>(g_demandLines.size()) < HAUL_BOARD_MAX) {
-        core::Demand d;
-        d.text = s; d.kind = kind; d.hasFocus = hasFocus;
-        d.fx = x; d.fy = y; d.fz = z;
-        g_demandLines.push_back(d);
+    if (porterOnTrip(c)) {
+        return CARRIER_ON_TRIP;
     }
-}
-void pushDemandLine(const std::string& s) {           // compat: INFO, sem foco
-    pushDemand(s, core::DEMAND_INFO, false, 0, 0, 0);
-}
-void pushDemandKind(const std::string& s, int kind) { // estado (cor), sem foco
-    pushDemand(s, kind, false, 0, 0, 0);
-}
-void pushDemandAt(const std::string& s, int kind, const Ogre::Vector3& p) {
-    pushDemand(s, kind, true, p.x, p.y, p.z);         // estado + foco no clique
-}
-
-// Carregador candidato (decisao do dono 17/07): SO quem foi DECLARADO na
-// aba Carregadores -- a declaracao e do jogador (dir.11) e substitui o
-// antigo filtro de "livre a 300m" (esperar sorte de ter gente perto e
-// ruim; carregador declarado atravessa a base). Mantem os gates de
-// autoridade: elegivel, nao selecionado, sem ordem direta, nao faminto.
-bool porterAvailable(PlayerInterface* pl, Character* c) {
-    if (!eligible(c) || !core::isPorter(c)) {
-        return false;
-    }
-    if (!core::isResident(c)) {
-        return false; // ADR-034: the mod only gives jobs to residents
-    }
-    if (c->getPermajobCount() != 0) {
-        return false; // ainda com cargos legados: o GOAP disputaria a viagem
-                      // inteira (auditoria 27/07) -- espera a dedicacao limpar
-                      // (1-2 rodadas); so viaja carregador DEDICADO
+    if (!allowJobs && c->getPermajobCount() != 0) {
+        return CARRIER_HAS_JOBS;   // the native AI would fight the whole trip
     }
     if (pl != 0) {
         hand sel = pl->selectedCharacter;
         if (sel.isValid() && sel.getCharacter() == c) {
-            return false;
+            return CARRIER_SELECTED;
         }
     }
     CharBody* body = c->getBody();
@@ -257,55 +247,43 @@ bool porterAvailable(PlayerInterface* pl, Character* c) {
         Tasker* action = body->getCurrentAction();
         if (action != 0
             && static_cast<int>(action->priority) >= static_cast<int>(TP_OBEDIENCE)) {
-            return false; // ordem direta do jogador em curso: sagrada
+            return CARRIER_ORDERED;   // a direct order of the player is sacred
         }
     }
     MedicalSystem* med = c->getMedical();
     if (med != 0 && med->isReallyHungry()) {
-        return false;
+        return CARRIER_HUNGRY;
     }
-    return true;
+    return CARRIER_FREE;
 }
 
-// Motivo de um DECLARADO nao estar disponivel (diagnostico; espelha
-// porterAvailable). "" = disponivel.
-const char* porterUnavailReason(PlayerInterface* pl, Character* c) {
-    if (c == 0 || c->isDead()) {
-        return "morto/ausente";
-    }
-    if (c->isUnconcious()) {
-        return "KO";
-    }
-    if (!c->canTakePlayerOrdersAtThisTime()) {
-        return "sem-ordens-agora";
-    }
-    if (c->getPermajobCount() != 0) {
-        return "dedicando (ainda com cargos)";
-    }
-    if (pl != 0) {
-        hand sel = pl->selectedCharacter;
-        if (sel.isValid() && sel.getCharacter() == c) {
-            return "selecionado-por-voce";
-        }
-    }
-    CharBody* body = c->getBody();
-    if (body != 0) {
-        Tasker* action = body->getCurrentAction();
-        if (action != 0
-            && static_cast<int>(action->priority) >= static_cast<int>(TP_OBEDIENCE)) {
-            return "sob-sua-ordem-direta";
-        }
-    }
-    MedicalSystem* med = c->getMedical();
-    if (med != 0 && med->isReallyHungry()) {
-        return "faminto";
-    }
-    return "";
+// A carrier is a resident with the role Carregador (ADR-034, glossary).
+bool isCarrier(Character* c) {
+    return c != 0 && c->isAnimal() == 0 && core::isPorter(c)
+        && core::isResident(c);
 }
 
+bool porterAvailable(PlayerInterface* pl, Character* c, bool allowJobs) {
+    return eligible(c) && isCarrier(c)
+        && carrierStatusOf(pl, c, allowJobs) == CARRIER_FREE;
+}
+
+const char* carrierStatusLog(int s) {
+    switch (s) {
+        case CARRIER_FREE:     return "livre";
+        case CARRIER_ON_TRIP:  return "em viagem";
+        case CARRIER_HAS_JOBS: return "ainda com cargos";
+        case CARRIER_SELECTED: return "selecionado por voce";
+        case CARRIER_ORDERED:  return "sob ordem direta sua";
+        case CARRIER_HUNGRY:   return "faminto";
+        default:               return "caido/sem ordens";
+    }
+}
+
+// The key of a building: its uid, or its position when the game gave it
+// none (buildings the player put up in a new game). adapters/BuildingKey.h.
 std::string uidOf(Building* b) {
-    InstanceID* iid = b->getInstanceID();
-    return (iid != 0) ? iid->uid : std::string();
+    return adapters::buildingKey(b);
 }
 
 double dist2(const Ogre::Vector3& a, const Ogre::Vector3& b);
@@ -526,49 +504,52 @@ std::string taskKeyOf(const std::string& demandUid, const std::string& sid) {
     return demandUid + "|" + sid;
 }
 
-bool inCooldown(const std::string& key) {
-    std::map<std::string, unsigned long>::iterator it = g_cooldown.find(key);
-    return it != g_cooldown.end() && g_round < it->second;
-}
-
-void setCooldown(const std::string& key, unsigned long rounds) {
-    g_cooldown[key] = g_round + rounds;
-}
-
-// Estado terminal libera TUDO (task_lifecycle FAILED/CANCELLED; PRINC-005:
-// falha nunca deixa reserva presa). cooldownKey vazio = sem cooldown.
+// An end state frees everything (a failure never leaves a reservation
+// behind). cooldownKey empty = nobody's fault (the player took the carrier):
+// the request goes back to the chain with no penalty.
 void abortHaul(HaulPlan& g_plan, const std::string& reason,
                const std::string& cooldownKey) {
     if (!g_plan.owner.empty()) {
         g_res.releaseOwner(g_plan.owner);
     }
-    if (!cooldownKey.empty()) {
-        setCooldown(cooldownKey, HAUL_FAIL_COOLDOWN);
+    bool ended = false;
+    if (g_plan.requestId != 0) {
+        if (cooldownKey.empty()) {
+            g_book.tripReleased(g_plan.requestId, g_round);
+        } else {
+            ended = g_book.tripFailed(g_plan.requestId, g_round);
+        }
     }
     std::ostringstream s;
     s << "HAUL #" << g_plan.seq << " ABORTADO (" << reason << "): \"" << g_plan.itemName
       << "\" " << g_plan.srcName << " -> " << g_plan.dstName
-      << " carregador=\"" << g_plan.haulerName << "\"";
+      << " carregador=\"" << g_plan.haulerName << "\" pedido #" << g_plan.requestId;
     if (g_plan.pickedUp > 0) {
-        // HONESTIDADE (auditoria 27/07): a carga fica no INVENTARIO DELE --
-        // se ele morrer, o corpo e saqueavel/some COM os itens; se vivo, o
-        // planejador nao enxerga carga em personagem (v2: descarga automatica).
         s << " | " << g_plan.pickedUp << " unidade(s) de \"" << g_plan.itemName
           << "\" ficam NO INVENTARIO dele -- se morto, recupere no corpo; se "
-          << "vivo, descarregue manualmente (v2 tera descarga automatica)";
-        pushDemandKind("ATENCAO: " + g_plan.itemName + " com \""
-                       + g_plan.haulerName + "\" (viagem abortada -- "
-                       "descarregue/recupere)", core::DEMAND_WARN);
+          << "vivo, descarregue manualmente";
+        addNotice(NOTICE_CARGO_WITH, g_plan.haulerName, g_plan.itemName,
+                  g_plan.pickedUp);
     }
-    s << " -- reservas liberadas; cooldown e re-derivacao do zero.";
+    s << " -- reservas liberadas"
+      << (cooldownKey.empty() ? "; o pedido volta para a fila sem espera."
+                              : "; o pedido espera antes de tentar de novo.");
     diag::milestone(s.str());
+    if (ended) {
+        std::ostringstream e;
+        e << "PEDIDO #" << g_plan.requestId << " IMPOSSIVEL: "
+          << g_book.config().maxTripFailures << " viagens falharam seguidas ("
+          << g_plan.itemName << " para " << g_plan.demandName
+          << ") -- o mod desiste por um tempo.";
+        diag::milestone(e.str());
+    }
     g_plan = HaulPlan();
 }
 
-// DESLIGAMENTO da feicao na sessao (conservacao violada): libera TODAS as
-// viagens e reservas ANTES de morrer -- com multi-viagem, desativar liberando
-// so o plano violador prenderia leases e carregadores dos outros planos para
-// sempre (achado de revisao 27/07; PRINC-005: falha nunca deixa reserva presa).
+void publishView(bool running);
+
+// Conservation violated: free EVERY trip and reservation before the feature
+// dies for the session, and end the requests with the reason.
 void disableHauling() {
     for (int i = 0; i < HAUL_MAX_ACTIVE; ++i) {
         if (g_plans[i].active) {
@@ -576,42 +557,45 @@ void disableHauling() {
                 g_res.releaseOwner(g_plans[i].owner);
             }
             if (g_plans[i].pickedUp > 0) {
-                diag::milestone("HAUL: viagem #? encerrada pelo desligamento; a "
+                diag::milestone("HAUL: viagem encerrada pelo desligamento; a "
                                 "carga fica com \"" + g_plans[i].haulerName
                                 + "\" (dentro de inventario; nada se perde).");
+                addNotice(NOTICE_CARGO_WITH, g_plans[i].haulerName,
+                          g_plans[i].itemName, g_plans[i].pickedUp);
+            }
+            if (g_plans[i].requestId != 0) {
+                g_book.tripReleased(g_plans[i].requestId, g_round);
             }
             g_plans[i] = HaulPlan();
         }
     }
     g_res.clear();
+    g_book.cancelAll(ls::domain::RR_TURNED_OFF, g_round);
     g_disabled = true;
 }
 
-// Reset frio total (load/rollback/lifecycle): re-derivar do zero e o
-// contrato (diretriz 15). Intencao nao sobrevive ao mundo mudar por fora.
+// Cold reset (load, rollback, lifecycle): everything is derived again from
+// zero. An intention does not survive the world changing under it.
 void coldReset(const char* why) {
-    if (activePlanCount() > 0 || g_res.leaseCount() > 0) {
+    if (activePlanCount() > 0 || g_res.leaseCount() > 0
+        || !g_book.open().empty()) {
         std::ostringstream s;
-        s << "HAUL: reset frio (" << why << ") -- planos e reservas descartados; "
-          << "re-derivacao na proxima rodada.";
+        s << "HAUL: reset frio (" << why << ") -- viagens, reservas e pedidos "
+          << "descartados; tudo e lido de novo na proxima rodada.";
         diag::milestone(s.str());
     }
     for (int i = 0; i < HAUL_MAX_ACTIVE; ++i) {
         g_plans[i] = HaulPlan();
     }
     g_res.clear();
-    g_cooldown.clear();
-    g_orphanPosts.clear(); // mundo novo: re-avaliar a saude das declaracoes
-    // Gatilho one-shot NAO sobrevive a troca de mundo (auditoria 27/07): o
-    // clique aconteceu no mundo anterior; forcar viagem no save carregado
-    // seria agir sem consentimento. (g_regenSources fica: e fato do mundo.)
+    g_book.clear();
+    g_loggedState.clear();
+    g_loggedEnded = 0;
+    g_orphanPosts.clear();
+    g_notices.clear();
+    // A one-shot click belongs to the world it was clicked in.
     core::runSwitchesMutable().haulOnce = false;
-    // Quadro tambem re-derivado na raiz: coords de foco do mundo anterior nao
-    // podem sobreviver ao load (senao o clique focaria terreno de outro save;
-    // achado de revisao 28/07). Republica um quadro ocioso SEM foco.
-    g_demandLines.clear();
-    pushDemandLine("(recomecando -- mundo/estado mudou)");
-    core::demandsSet(g_demandLines);
+    publishView(false);
 }
 
 // ---- Transferencia scriptada (RISK-013): move ate `want` unidades de
@@ -702,31 +686,6 @@ int scriptedTransfer(Inventory* src, Inventory* dst, const std::string& sid,
     return moved;
 }
 
-// ---- Planejamento (DISCOVERED -> READY -> RESERVED -> ASSIGNED): pull
-// puro (REQ-LOG-001): a demanda nasce da estacao faminta. ----
-struct DemandCand {
-    std::string stationUid, stationName;
-    float       sx, sy, sz;
-    std::string itemSid, itemName;
-    double      d2Center; // ordem deterministica (sem flip-flop)
-    bool        topup;    // reposicao (banda), nao falta critica
-    DemandCand() : sx(0), sy(0), sz(0), d2Center(0.0), topup(false) {}
-};
-
-struct SourceCand {
-    std::string uid, name;
-    float       x, y, z;
-    int         count;
-    bool        surplus; // a fonte DECLARA excedente do item (getItemsWeWantRidOf)
-};
-
-struct DestCand {
-    std::string uid, name;
-    float       x, y, z;
-    double      d2Demand;
-    int         tier;    // 2 = TIPADO p/ o item; 1 = ja guarda; 0 = so espaco
-};
-
 // Deposito TIPADO para o item: alguma secao com veryLimitedSlot NAO-vazio
 // aceita este GameData -- e um armazem FEITO para ele (sinal de tipo valido
 // mesmo com estoque zero, que e exatamente quando o carregador trabalha).
@@ -783,13 +742,111 @@ bool declaresSurplus(Building* b, const std::string& sid) {
     return found;
 }
 
-// Coleta demandas de UM tipo (critica ou topup) na varredura ja feita.
-// Pula pares em cooldown e pares com viagem ATIVA (dedup multi-viagem).
-void collectDemands(lektor<RootObject*>& results, TownBase* town,
-                    const Ogre::Vector3& center, bool topup,
-                    std::vector<DemandCand>& demands) {
-    for (uint32_t i = 0; i < results.size(); ++i) {
-        RootObject* o = results[i];
+// ---- The base, read once per round. Pointers are valid in this tick only. ----
+struct ScanBuilding {
+    Building*     b;
+    std::string   uid, name;
+    Ogre::Vector3 pos;
+    bool          storage, broken;
+    Inventory*    inv;
+    ProductionBuilding* pb;
+    std::set<std::string>      consumes;  // items this station uses as input
+    std::map<std::string, int> units;     // wanted items it holds
+    ScanBuilding() : b(0), pos(0.0f, 0.0f, 0.0f), storage(false), broken(false),
+                     inv(0), pb(0) {}
+};
+
+struct BaseScan {
+    lektor<RootObject*>              results;
+    std::vector<ScanBuilding>        buildings;
+    std::map<std::string, GameData*> itemGD;
+    ls::domain::BaseFacts            facts;
+};
+
+void openScan(GameWorld* world, TownBase* town, BaseScan& scan) {
+    Ogre::Vector3 center = town->getPosition();
+    float radius = LS_M0_RADIUS;
+    {
+        float tr = town->getRadius();
+        if (tr > radius) {
+            radius = tr;
+        }
+    }
+    world->getObjectsWithinSphere(scan.results, center, radius, BUILDING,
+                                  LS_M0_MAX_RESULTS, 0);
+}
+
+void closeScan(BaseScan& scan) {
+    if (scan.results.stuff != 0) {
+        free(scan.results.stuff);
+        scan.results.stuff = 0;
+        scan.results.count = 0;
+        scan.results.maxSize = 0;
+    }
+}
+
+// What a station asks for: the game's own lists. "Empty" is the floor
+// (critical); "not full" is the ceiling (top-up). The range comes from the
+// input slot (ConsumptionItem amount / maxCapacity).
+void readNeeds(ScanBuilding& sb, bool critical, BaseScan& scan) {
+    lektor<GameData*> need;
+    if (critical) {
+        sb.pb->getResourcesNeededBecauseEmpty(need);
+    } else {
+        sb.pb->getResourcesNeededBecauseNotFull(need);
+    }
+    uint32_t nn = need.size();
+    if (nn > 64) {
+        nn = 64;
+    }
+    int nci = sb.pb->getNumConsumtionItems();
+    if (nci < 0) {
+        nci = 0;
+    }
+    if (nci > 64) {
+        nci = 64;
+    }
+    for (uint32_t k = 0; k < nn; ++k) {
+        GameData* gd = need[k];
+        if (gd == 0
+            || static_cast<int>(scan.facts.needs.size()) >= HAUL_MAX_NEEDS) {
+            continue;
+        }
+        ls::domain::NeedFact n;
+        n.ownerKey = sb.uid;
+        n.ownerName = sb.name;
+        n.itemKey = gd->stringID;
+        n.itemName = gd->name;
+        n.critical = critical;
+        n.x = sb.pos.x; n.y = sb.pos.y; n.z = sb.pos.z;
+        n.have = 0;
+        n.ceiling = HAUL_BATCH_MAX;
+        for (int ci = 0; ci < nci; ++ci) {
+            StorageBuilding::ConsumptionItem* cit = sb.pb->getConsumtionItems(ci);
+            if (cit != 0 && cit->item == gd) {
+                n.have = static_cast<int>(cit->amount);
+                n.ceiling = cit->maxCapacity;
+                break;
+            }
+        }
+        if (n.itemKey.empty()) {
+            continue;
+        }
+        scan.itemGD[n.itemKey] = gd;
+        scan.facts.needs.push_back(n);
+    }
+    if (need.stuff != 0) {
+        free(need.stuff);
+        need.stuff = 0;
+        need.count = 0;
+        need.maxSize = 0;
+    }
+}
+
+void readScan(PlayerInterface* pl, TownBase* town, bool allowJobs, BaseScan& scan) {
+    // ---- Pass 1: stations, what they ask for, what they make. ----
+    for (uint32_t i = 0; i < scan.results.size(); ++i) {
+        RootObject* o = scan.results[i];
         if (o == 0) {
             continue;
         }
@@ -797,615 +854,464 @@ void collectDemands(lektor<RootObject*>& results, TownBase* town,
         if (b->getTown() != town) {
             continue;
         }
-        ProductionBuilding* pb = b->getProductionBuilding();
-        if (pb == 0) {
+        ScanBuilding sb;
+        sb.b = b;
+        if (!adapters::buildingComplete(b)) {
+            continue;   // still a construction site
+        }
+        sb.uid = uidOf(b);
+        UseableStuff* us = b->getUseableStuff();
+        if (us == 0) {
             continue;
         }
-        lektor<GameData*> need;
-        if (topup) {
-            pb->getResourcesNeededBecauseNotFull(need);
+        sb.name = b->getName();
+        sb.pos = b->getPosition();
+        sb.storage = isStorageFunction(b->getSpecialFunction());
+        sb.broken = us->isBroken();
+        sb.inv = us->getInventory();
+        sb.pb = b->getProductionBuilding();
+        scan.facts.owners.insert(sb.uid);
+        if (sb.pb != 0) {
+            int nci = sb.pb->getNumConsumtionItems();
+            if (nci < 0) {
+                nci = 0;
+            }
+            if (nci > 64) {
+                nci = 64;
+            }
+            for (int ci = 0; ci < nci; ++ci) {
+                StorageBuilding::ConsumptionItem* cit = sb.pb->getConsumtionItems(ci);
+                if (cit != 0 && cit->item != 0) {
+                    sb.consumes.insert(cit->item->stringID);
+                }
+            }
+            // Critical needs of every station first; the top-ups come in a
+            // second pass (below), so the cap on needs never hides an empty
+            // input behind inputs that are merely not full.
+            readNeeds(sb, true, scan);
+            GameData* prod = sb.pb->getProductionItemData();
+            if (prod != 0) {
+                ls::domain::ProducerFact p;
+                p.key = sb.uid;
+                p.name = sb.name;
+                p.itemKey = prod->stringID;
+                p.operators = static_cast<int>(us->currentOperators.size());
+                p.starved = sb.pb->productionState
+                            == ProductionBuilding::PRODUCTION_STARVED;
+                p.hasInputs = nci > 0;
+                scan.facts.producers.push_back(p);
+            }
+        }
+        scan.buildings.push_back(sb);
+    }
+
+    for (size_t bi = 0; bi < scan.buildings.size(); ++bi) {
+        if (scan.buildings[bi].pb != 0) {
+            readNeeds(scan.buildings[bi], false, scan);
+        }
+    }
+
+    // ---- Pass 2: where the wanted items are. ----
+    std::set<std::string> wanted;
+    for (size_t i = 0; i < scan.facts.needs.size(); ++i) {
+        wanted.insert(scan.facts.needs[i].itemKey);
+    }
+    for (size_t bi = 0; bi < scan.buildings.size() && !wanted.empty(); ++bi) {
+        ScanBuilding& sb = scan.buildings[bi];
+        if (sb.inv == 0) {
+            continue;
+        }
+        const lektor<Item*>& all = sb.inv->getAllItems();
+        uint32_t n = all.size();
+        if (n > HAUL_MAX_ITEM_SCAN) {
+            n = HAUL_MAX_ITEM_SCAN;
+        }
+        for (uint32_t i = 0; i < n; ++i) {
+            Item* it = all[i];
+            if (it == 0 || it->quantity <= 0) {
+                continue;
+            }
+            const std::string sid = sidOf(it);
+            if (!sid.empty() && wanted.count(sid) != 0) {
+                sb.units[sid] += it->quantity;
+            }
+        }
+        if (sb.storage) {
+            for (std::map<std::string, int>::iterator u = sb.units.begin();
+                 u != sb.units.end(); ++u) {
+                scan.facts.inStorage[u->first] += u->second;
+            }
+            if (!sb.broken) {
+                for (std::set<std::string>::iterator w = wanted.begin();
+                     w != wanted.end(); ++w) {
+                    if (scan.facts.storageRoom.count(*w) != 0) {
+                        continue;
+                    }
+                    GameData* gd = scan.itemGD[*w];
+                    if (gd != 0 && sb.inv->hasRoomForItem(gd)) {
+                        scan.facts.storageRoom.insert(*w);
+                    }
+                }
+            }
+            continue;
+        }
+        if (g_regenSources.count(sb.uid) != 0) {
+            continue;
+        }
+        for (std::map<std::string, int>::iterator u = sb.units.begin();
+             u != sb.units.end(); ++u) {
+            if (sb.consumes.count(u->first) != 0) {
+                continue;   // its own input: never drained for another station
+            }
+            const std::string itemRes = "item:" + u->first + "@" + sb.uid;
+            g_res.setPhysical(itemRes, u->second);
+            const int avail = g_res.available(itemRes);
+            if (avail <= 0) {
+                continue;
+            }
+            ls::domain::SourceFact s;
+            s.key = sb.uid;
+            s.name = sb.name;
+            s.itemKey = u->first;
+            s.units = avail;
+            s.surplus = declaresSurplus(sb.b, u->first);
+            s.x = sb.pos.x; s.y = sb.pos.y; s.z = sb.pos.z;
+            scan.facts.sources.push_back(s);
+        }
+    }
+
+    // ---- Carriers. ----
+    lektor<Character*>& chars = pl->playerCharacters;
+    uint32_t nc = chars.size();
+    if (nc > HAUL_MAX_CHARS) {
+        nc = HAUL_MAX_CHARS;
+    }
+    for (uint32_t i = 0; i < nc; ++i) {
+        Character* c = chars[i];
+        if (!isCarrier(c)) {
+            continue;
+        }
+        ++scan.facts.carriersTotal;
+        if (porterAvailable(pl, c, allowJobs)) {
+            ++scan.facts.carriersFree;
+        }
+    }
+    // A reading cut by a cap is not the whole base: nothing is closed as
+    // "need met" on it.
+    scan.facts.complete =
+        static_cast<int>(scan.results.size()) < LS_M0_MAX_RESULTS
+        && static_cast<int>(scan.facts.needs.size()) < HAUL_MAX_NEEDS;
+}
+
+ScanBuilding* scanFind(BaseScan& scan, const std::string& uid) {
+    for (size_t i = 0; i < scan.buildings.size(); ++i) {
+        if (scan.buildings[i].uid == uid) {
+            return &scan.buildings[i];
+        }
+    }
+    return 0;
+}
+
+// Result of trying to turn one READY request into a trip.
+enum DispatchResult {
+    DISPATCH_STARTED = 0,
+    DISPATCH_PROPOSED,     // observing: it is a proposal now
+    DISPATCH_NO_CARRIER,   // nobody free: stop trying this round
+    DISPATCH_SKIPPED       // this request cannot go now; try the next one
+};
+
+DispatchResult dispatchOne(PlayerInterface* pl, core::CoordMode mode,
+                           const core::WriteFence& fence, double now,
+                           BaseScan& scan, const ls::domain::Request& r,
+                           bool acting, bool forced, HaulPlan& g_plan) {
+    ScanBuilding* src = scanFind(scan, r.sourceKey);
+    GameData* itemGD = scan.itemGD[r.itemKey];
+    if (src == 0 || itemGD == 0) {
+        return DISPATCH_SKIPPED;
+    }
+    const int srcUnits = src->units[r.itemKey];
+    if (srcUnits <= 0) {
+        return DISPATCH_SKIPPED;
+    }
+    Ogre::Vector3 dpos(static_cast<float>(r.x), static_cast<float>(r.y),
+                       static_cast<float>(r.z));
+
+    // Destination: a storage with ROOM for the item (the engine judges it),
+    // in three layers -- made for the item > already keeps it > only has
+    // room -- and inside the layer the nearest to who asked.
+    ScanBuilding* dst = 0;
+    int dstTier = 0;
+    double dstD2 = 0.0;
+    for (size_t i = 0; i < scan.buildings.size(); ++i) {
+        ScanBuilding& sb = scan.buildings[i];
+        if (!sb.storage || sb.broken || sb.inv == 0 || sb.uid == src->uid) {
+            continue;
+        }
+        if (!sb.inv->hasRoomForItem(itemGD)) {
+            continue;
+        }
+        int tier = 0;
+        if (typedForItem(sb.inv, itemGD)) {
+            tier = 2;
+        } else if (sb.units[r.itemKey] > 0) {
+            tier = 1;
+        }
+        const double d2 = dist2(sb.pos, dpos);
+        bool better;
+        if (dst == 0) {
+            better = true;
+        } else if (tier != dstTier) {
+            better = tier > dstTier;
         } else {
-            pb->getResourcesNeededBecauseEmpty(need);
+            better = d2 < dstD2;
         }
-        uint32_t nn = need.size();
-        if (nn > 64) {
-            nn = 64; // cap duro no INDICE (filtrados nao contam em demands.size)
-        }
-        for (uint32_t k = 0; k < nn
-                          && static_cast<int>(demands.size()) < HAUL_MAX_DEMANDS; ++k) {
-            GameData* gd = need[k];
-            if (gd == 0) {
-                continue;
-            }
-            DemandCand dc;
-            dc.stationUid = uidOf(b);
-            dc.stationName = b->getName();
-            Ogre::Vector3 p = b->getPosition();
-            dc.sx = p.x; dc.sy = p.y; dc.sz = p.z;
-            dc.itemSid = gd->stringID;
-            dc.itemName = gd->name;
-            dc.d2Center = dist2(p, center);
-            dc.topup = topup;
-            std::string key = taskKeyOf(dc.stationUid, dc.itemSid);
-            if (!dc.stationUid.empty() && !dc.itemSid.empty()
-                && !inCooldown(key) && !demandActive(key)) {
-                demands.push_back(dc);
-            }
-        }
-        if (need.stuff != 0) {
-            free(need.stuff);
-            need.stuff = 0;
-            need.count = 0;
-            need.maxSize = 0;
-        }
-        if (static_cast<int>(demands.size()) >= HAUL_MAX_DEMANDS) {
-            break;
+        if (better) {
+            dst = &sb;
+            dstTier = tier;
+            dstD2 = d2;
         }
     }
-}
+    if (dst == 0) {
+        return DISPATCH_SKIPPED;
+    }
 
-bool planHaul(GameWorld* world, PlayerInterface* pl, TownBase* town,
-              core::CoordMode mode, const core::WriteFence& fence,
-              double now, bool throttle, HaulPlan& g_plan, bool allowTopup) {
-    Ogre::Vector3 center = town->getPosition();
-    float radius = LS_M0_RADIUS;
+    // Carrier: the free one nearest to the source, idle first.
+    const bool allowJobs = !acting;
+    const std::string haulKey = ls::domain::requestKey(r.ownerKey, r.itemKey);
+    // A trip the player approved is done by the person the proposal showed:
+    // the carrier loses the other jobs, so it must be the one agreed to.
+    std::string approvedCarrier;
+    const bool approvedBefore = !acting && !forced
+        && core::approvedHaulCarrier(haulKey, approvedCarrier);
+    bool approvedOnTrip = false;
+    Character* hauler = 0;
+    double bestScore = 0.0;
     {
-        float tr = town->getRadius();
-        if (tr > radius) {
-            radius = tr;
+        lektor<Character*>& chars = pl->playerCharacters;
+        uint32_t n = chars.size();
+        if (n > HAUL_MAX_CHARS) {
+            n = HAUL_MAX_CHARS;
         }
-    }
-    // Uma unica varredura espacial; ponteiros validos SO neste tick.
-    lektor<RootObject*> results;
-    world->getObjectsWithinSphere(results, center, radius, BUILDING,
-                                  LS_M0_MAX_RESULTS, 0);
-
-    // 1) DEMANDAS: falta CRITICA primeiro (pull REQ-LOG-001); sem nenhuma
-    // critica pendente, REPOSICAO por banda (topup) -- 1 viagem de topup
-    // por vez (allowTopup), critico sempre fura a fila.
-    std::vector<DemandCand> demands;
-    collectDemands(results, town, center, false, demands);
-    if (demands.empty() && allowTopup) {
-        collectDemands(results, town, center, true, demands);
-    }
-
-    if (demands.empty()) {
-        if (results.stuff != 0) {
-            free(results.stuff);
-            results.stuff = 0; results.count = 0; results.maxSize = 0;
-        }
-        if (throttle) {
-            diag::log("HAUL: nenhuma demanda fora de cooldown -- nada a "
-                      "transportar nesta rodada.");
-            g_lastLog = g_round;
-        }
-        return false;
-    }
-
-    // Ordem deterministica: mais perto do centro primeiro (mesma demanda gera
-    // o mesmo plano em todo tick -> sem flip-flop).
-    for (size_t a = 0; a + 1 < demands.size(); ++a) {
-        for (size_t b2 = a + 1; b2 < demands.size(); ++b2) {
-            bool swap = demands[b2].d2Center < demands[a].d2Center
-                || (demands[b2].d2Center == demands[a].d2Center
-                    && demands[b2].stationUid < demands[a].stationUid);
-            if (swap) {
-                DemandCand tmp = demands[a];
-                demands[a] = demands[b2];
-                demands[b2] = tmp;
+        for (uint32_t i = 0; i < n; ++i) {
+            Character* c = chars[i];
+            if (approvedBefore) {
+                if (c == 0 || c->getName() != approvedCarrier) {
+                    continue;
+                }
+                if (porterOnTrip(c)) {
+                    approvedOnTrip = true;
+                }
+            }
+            if (!porterAvailable(pl, c, allowJobs)) {
+                continue;
+            }
+            const std::string wrk = "worker:" + hand(c).toString();
+            g_res.setPhysical(wrk, 1);
+            if (g_res.available(wrk) <= 0) {
+                continue;
+            }
+            double d2 = dist2(c->getPosition(), src->pos);
+            bool idle = false;
+            CharBody* body = c->getBody();
+            if (body != 0) {
+                idle = body->isIdle();
+            }
+            double score = d2 + (idle ? 0.0 : 1.0e8);
+            if (hauler == 0 || score < bestScore) {
+                hauler = c;
+                bestScore = score;
             }
         }
     }
-
-    // 2) Para cada demanda: FONTE nao-deposito com o item + DESTINO deposito
-    // com espaco. Deposito->deposito fica FORA da v1: e a oscilacao nativa
-    // que o dono condenou (emenda 4.1); se o item ja esta num deposito, o
-    // operador nativo alcanca -- transportar de novo nao muda nada.
-    for (size_t di = 0; di < demands.size(); ++di) {
-        DemandCand& dc = demands[di];
-        Ogre::Vector3 dpos(dc.sx, dc.sy, dc.sz);
-        SourceCand src; src.count = 0; src.surplus = false;
-        DestCand dst; dst.d2Demand = -1.0; dst.tier = 0;
-        int unitsInStorages = 0;
-        GameData* itemGD = 0;
-
-        for (uint32_t i = 0; i < results.size(); ++i) {
-            RootObject* o = results[i];
-            if (o == 0) {
-                continue;
+    if (hauler == 0) {
+        if (approvedBefore) {
+            // On another trip of ours: the approval waits for the carrier.
+            // Anything else (taken by the player, down, role changed): the
+            // plan shown is gone, so the proposal asks again.
+            if (!approvedOnTrip) {
+                core::unapproveHaul(haulKey);
             }
-            Building* b = static_cast<Building*>(o);
-            if (b->getTown() != town) {
-                continue;
-            }
-            std::string uid = uidOf(b);
-            if (uid.empty()) {
-                continue; // em obra: sem uid, fora
-            }
-            UseableStuff* us = b->getUseableStuff();
-            if (us == 0) {
-                continue;
-            }
-            Inventory* inv = us->getInventory();
-            if (inv == 0) {
-                continue;
-            }
-            bool storage = isStorageFunction(b->getSpecialFunction());
-            int have = countBySid(inv, dc.itemSid);
-            if (itemGD == 0 && have > 0) {
-                Item* sample = findStackBySid(inv, dc.itemSid);
-                if (sample != 0) {
-                    itemGD = sample->data; // tick-scoped; so p/ hasRoomForItem
-                }
-            }
-            if (storage) {
-                unitsInStorages += have;
-            } else if (have > 0 && uid != dc.stationUid
-                       && g_regenSources.count(uid) == 0) {
-                // (fontes regenerantes riscadas: colheita nao e transporte)
-                // Melhor fonte por CAMADAS: excedente declarado vence sempre
-                // (tirar dali ajuda o produtor); dentro da camada, mais
-                // unidades; empate = mais perto da demanda.
-                Ogre::Vector3 p = b->getPosition();
-                bool sur = declaresSurplus(b, dc.itemSid);
-                bool better;
-                if (sur != src.surplus) {
-                    better = sur;
-                } else {
-                    better = have > src.count
-                        || (have == src.count && !src.uid.empty()
-                            && dist2(p, dpos) < dist2(Ogre::Vector3(src.x, src.y, src.z), dpos));
-                }
-                if (better) {
-                    src.uid = uid;
-                    src.name = b->getName();
-                    src.x = p.x; src.y = p.y; src.z = p.z;
-                    src.count = have;
-                    src.surplus = sur;
-                }
-            }
+            return DISPATCH_SKIPPED;
         }
-        if (src.count <= 0) {
-            // CONFIRM-HAUL-4 / JANELA DE DEMANDAS (diretriz 13): dizer o que
-            // RESOLVE, nao so o que falta. Vai pro log E pro quadro da GUI.
-            std::ostringstream s;
-            s << "HAUL DEMANDA: \"" << dc.itemName << "\" em falta "
-              << (dc.topup ? "de reposicao" : "CRITICA") << " na "
-              << "estacao \"" << dc.stationName << "\" (" << dc.stationUid << ") e ";
-            if (unitsInStorages > 0) {
-                s << unitsInStorages << " unidade(s) ja estao em deposito -- o "
-                  << "operador nativo alcanca; transporte nao resolve (v1 nao "
-                  << "faz deposito->deposito). Se ele nao buscar, e outra lacuna.";
-                pushDemandAt("EM DEPOSITO: " + dc.itemName + " ("
-                             + dc.stationName + " deve buscar)",
-                             core::DEMAND_STORED, dpos);
-            } else {
-                s << "NAO ha fonte transportavel na base -- e preciso PRODUZIR/"
-                  << "minerar \"" << dc.itemName << "\" (janela de demandas).";
-                pushDemandAt("PRODUZIR: " + dc.itemName + " (falta p/ "
-                             + dc.stationName + ")", core::DEMAND_PRODUCE, dpos);
-            }
-            diag::milestone(s.str());
-            setCooldown(taskKeyOf(dc.stationUid, dc.itemSid), HAUL_FAIL_COOLDOWN);
-            continue;
-        }
+        g_book.noteCarriersBusy(r.id);
+        return DISPATCH_NO_CARRIER;
+    }
 
-        // Destino: deposito com ESPACO para o item (o motor julga a
-        // compatibilidade via hasRoomForItem), o mais perto da demanda.
-        for (uint32_t i = 0; i < results.size(); ++i) {
-            RootObject* o = results[i];
-            if (o == 0) {
-                continue;
-            }
-            Building* b = static_cast<Building*>(o);
-            if (b->getTown() != town
-                || !isStorageFunction(b->getSpecialFunction())) {
-                continue;
-            }
-            std::string uid = uidOf(b);
-            if (uid.empty() || uid == src.uid) {
-                continue;
-            }
-            UseableStuff* us = b->getUseableStuff();
-            if (us == 0 || us->isBroken()) {
-                continue;
-            }
-            Inventory* inv = us->getInventory();
-            if (inv == 0 || itemGD == 0 || !inv->hasRoomForItem(itemGD)) {
-                continue;
-            }
-            // Tres camadas: armazem TIPADO p/ o item (secao limitada
-            // compativel; vale mesmo VAZIO) > deposito que ja guarda o item
-            // > qualquer um com espaco. hasRoomForItem sozinho aceita secao
-            // generica de qualquer movel (evidencia 16/07: agua em armario
-            // de besta). Dentro da camada, o mais perto da demanda.
-            int tier = 0;
-            if (typedForItem(inv, itemGD)) {
-                tier = 2;
-            } else if (countBySid(inv, dc.itemSid) > 0) {
-                tier = 1;
-            }
-            Ogre::Vector3 p = b->getPosition();
-            double d2 = dist2(p, dpos);
-            bool better;
-            if (dst.d2Demand < 0.0) {
-                better = true;
-            } else if (tier != dst.tier) {
-                better = tier > dst.tier;
-            } else {
-                better = d2 < dst.d2Demand;
-            }
-            if (better) {
-                dst.uid = uid;
-                dst.name = b->getName();
-                dst.x = p.x; dst.y = p.y; dst.z = p.z;
-                dst.d2Demand = d2;
-                dst.tier = tier;
-            }
-        }
-        if (dst.d2Demand < 0.0) {
-            std::ostringstream s;
-            s << "HAUL DEMANDA: ha " << src.count << "x \"" << dc.itemName
-              << "\" em \"" << src.name << "\" mas NENHUM deposito com espaco "
-              << "compativel -- e preciso mais armazenamento (janela de "
-              << "demandas).";
-            diag::milestone(s.str());
-            pushDemandAt("FALTA ARMAZEM: " + dc.itemName + " ("
-                         + src.name + " tem, nao ha onde guardar)",
-                         core::DEMAND_NO_STORAGE,
-                         Ogre::Vector3(src.x, src.y, src.z));
-            setCooldown(taskKeyOf(dc.stationUid, dc.itemSid), HAUL_FAIL_COOLDOWN);
-            continue;
-        }
+    const std::string itemRes = "item:" + r.itemKey + "@" + src->uid;
+    const std::string capRes = "cap:" + dst->uid;
+    const std::string wrkRes = "worker:" + hand(hauler).toString();
+    g_res.setPhysical(itemRes, srcUnits);
+    g_res.setPhysical(capRes, 1);
+    g_res.setPhysical(wrkRes, 1);
+    int batch = g_res.available(itemRes);
+    if (batch > r.plannedQty && r.plannedQty > 0) {
+        batch = r.plannedQty;
+    }
+    if (batch > HAUL_BATCH_MAX) {
+        batch = HAUL_BATCH_MAX;
+    }
+    if (batch <= 0 || g_res.available(capRes) <= 0) {
+        return DISPATCH_SKIPPED;   // taken by a trip already running
+    }
+    const std::string haulerName = hauler->getName();
 
-        // 3) Carregador: o DECLARADO disponivel mais perto da fonte (ocioso
-        // preferido). Sem trava de distancia: declarado atravessa a base.
-        Character* hauler = 0;
-        double bestScore = 0.0;
-        Ogre::Vector3 spos(src.x, src.y, src.z);
-        {
-            lektor<Character*>& chars = pl->playerCharacters;
-            uint32_t n = chars.size();
-            if (n > HAUL_MAX_CHARS) {
-                n = HAUL_MAX_CHARS;
-            }
-            for (uint32_t i = 0; i < n; ++i) {
-                Character* c = chars[i];
-                if (!porterAvailable(pl, c) || porterOnTrip(c)) {
-                    continue; // em viagem = tomado (multi-viagem)
-                }
-                double d2 = dist2(c->getPosition(), spos);
-                bool idle = false;
-                CharBody* body = c->getBody();
-                if (body != 0) {
-                    idle = body->isIdle();
-                }
-                double score = d2 + (idle ? 0.0 : 1.0e8); // ocioso ganha sempre
-                if (hauler == 0 || score < bestScore) {
-                    hauler = c;
-                    bestScore = score;
-                }
-            }
+    // "Observando": the trip is a proposal until the player says yes.
+    if (!acting && !forced) {
+        const core::Why why = r.priority >= ls::domain::RQ_PRIORITY_CRITICAL
+            ? core::Why(core::WHY_STATION_STARVED, r.quantity, 0)
+            : core::Why(core::WHY_STOCK_LOW, r.have, r.ceiling);
+        const core::ProposeResult pr = core::proposeHaul(
+            haulKey, haulerName,
+            r.itemName, batch, src->name, dst->name, why);
+        if (pr == core::PROPOSE_RECORDED) {
+            g_book.noteWaitingApproval(r.id);
+            return DISPATCH_PROPOSED;
         }
-        if (hauler == 0) {
-            pushDemandAt(core::porterCount() == 0
-                ? std::string("DECLARE CARREGADORES (aba do painel) p/ ")
-                    + dc.itemName
-                : std::string("SEM CARREGADOR livre p/ ") + dc.itemName
-                    + " -> " + dc.stationName,
-                core::DEMAND_NO_PORTER, dpos);
-            if (throttle) {
-                if (core::porterCount() == 0) {
-                    diag::milestone("HAUL: demanda pronta mas NENHUM carregador "
-                                    "DECLARADO -- abra o painel > Carregadores e "
-                                    "escolha quem transporta (janela de demandas).");
-                } else {
-                    // CENSO: quantos declarados o motor RECONHECE (isPorter) e,
-                    // dos reconhecidos, o motivo de cada um nao estar livre. Se
-                    // reconhecidos < declarados, sobrou identidade que nao casa
-                    // (char saiu do mundo) -- visivel aqui.
-                    int recognized = 0, detail = 0;
-                    std::ostringstream why;
-                    lektor<Character*>& cc = pl->playerCharacters;
-                    uint32_t nn = cc.size();
-                    if (nn > HAUL_MAX_CHARS) {
-                        nn = HAUL_MAX_CHARS;
-                    }
-                    for (uint32_t i = 0; i < nn; ++i) {
-                        Character* c = cc[i];
-                        if (c == 0 || !core::isPorter(c)) {
-                            continue;
-                        }
-                        ++recognized;
-                        const char* r = porterUnavailReason(pl, c);
-                        if (r[0] != '\0' && detail < 8) {
-                            why << (detail ? ", " : "") << "\"" << c->getName()
-                                << "\"=" << r;
-                            ++detail;
-                        }
-                    }
-                    std::ostringstream s;
-                    s << "HAUL: demanda pronta mas nenhum carregador livre. "
-                      << core::porterCount() << " declarado(s), " << recognized
-                      << " reconhecido(s); motivos: "
-                      << (why.str().empty() ? std::string("(todos livres?? anomalia)")
-                                            : why.str());
-                    diag::milestone(s.str());
-                }
-                g_lastLog = g_round;
-            }
-            if (results.stuff != 0) {
-                free(results.stuff);
-                results.stuff = 0; results.count = 0; results.maxSize = 0;
-            }
-            return false; // sem cooldown: gente livre muda a cada rodada
+        if (pr != core::PROPOSE_APPROVED) {
+            return DISPATCH_SKIPPED;   // refused in this session, or list full
         }
+    }
 
-        // 4) RESERVAS atomicas (REQ-LOG-002/003; ADR-015): item na fonte +
-        // capacidade do destino + o proprio carregador, tudo-ou-nada. O lote
-        // sai do DISPONIVEL (fisico - reservado por outras viagens ativas).
-        ++g_seq;
-        std::ostringstream ow;
-        ow << "haul:" << g_seq;
-        std::string owner = ow.str();
-        int batch = 0;
-        {
-            std::string itemRes = "item:" + dc.itemSid + "@" + src.uid;
-            std::string capRes = "cap:" + dst.uid;
-            // Chave do carregador pela IDENTIDADE (hand::toString; ADR-015):
-            // nome duplica em roster grande ("Hive 23" em dobro) e travaria o
-            // gemeo livre enquanto o xara viaja (achado de revisao 27/07).
-            std::string wrkRes = "worker:" + hand(hauler).toString();
-            g_res.setPhysical(itemRes, src.count);
-            g_res.setPhysical(capRes, 1);
-            g_res.setPhysical(wrkRes, 1);
-            int avail = g_res.available(itemRes);
-            batch = avail < HAUL_BATCH_MAX ? avail : HAUL_BATCH_MAX;
-            if (batch <= 0) {
-                --g_seq; // numero de viagem nao gasto em tentativa negada
-                setCooldown(taskKeyOf(dc.stationUid, dc.itemSid), HAUL_DONE_COOLDOWN);
-                continue; // tudo desta fonte ja reservado por outra viagem
+    // From here on it is a write the area may do ("Agindo") or the player
+    // approved.
+    adapters::ApprovedWrite approved;
+    if (hauler->getPermajobCount() > 0) {
+        // The carrier role is dedicated: the jobs go, so the native AI does
+        // not pull the carrier away in the middle of the trip.
+        int removed = 0;
+        while (hauler->getPermajobCount() > 0 && removed < 64) {
+            if (adapters::emitRemovePermajob(mode, fence, hauler, 0)
+                    != adapters::EMIT_OK) {
+                break;
             }
-            std::vector<ls::domain::ReservationRequest> reqs;
-            double expiry = now + HAUL_LEASE_HOURS;
-            reqs.push_back(ls::domain::ReservationRequest(itemRes, owner, batch, expiry));
-            reqs.push_back(ls::domain::ReservationRequest(capRes, owner, 1, expiry));
-            reqs.push_back(ls::domain::ReservationRequest(wrkRes, owner, 1, expiry));
-            if (!g_res.acquireAtomic(reqs, now)) {
-                --g_seq; // idem: negada nao gasta numero nem merece linha por
-                         // linha (dezenas de demandas disputam o mesmo tanque)
-                if (throttle) {
-                    diag::log("HAUL: reserva(s) negada(s) nesta rodada (recursos "
-                              "ja tomados por viagens ativas) -- normal com "
-                              "multi-viagem; seguindo as proximas demandas.");
-                    g_lastLog = g_round;
-                }
-                setCooldown(taskKeyOf(dc.stationUid, dc.itemSid), HAUL_DONE_COOLDOWN);
-                continue;
-            }
+            ++removed;
         }
-
-        // 5) ASSIGNED -> EXECUTING: rumo a fonte (verbo provado POC-011).
-        adapters::EmitResult r =
-            adapters::emitPreposition(mode, fence, hauler, spos);
-        if (r != adapters::EMIT_OK) {
-            g_res.releaseOwner(owner);
-            std::ostringstream s;
-            s << "HAUL: emissao bloqueada (" << adapters::emitResultName(r)
-              << ") -- re-tenta na proxima rodada.";
-            diag::log(s.str());
-            if (results.stuff != 0) {
-                free(results.stuff);
-                results.stuff = 0; results.count = 0; results.maxSize = 0;
-            }
-            return false;
-        }
-
-        g_plan.active = true;
-        g_plan.phase = HP_GO_SRC;
-        g_plan.itemSid = dc.itemSid;
-        g_plan.itemName = dc.itemName;
-        g_plan.srcUid = src.uid;   g_plan.srcName = src.name;
-        g_plan.dstUid = dst.uid;   g_plan.dstName = dst.name;
-        g_plan.demandUid = dc.stationUid;
-        g_plan.demandName = dc.stationName;
-        g_plan.haulerHand = hand(hauler);
-        g_plan.haulerName = hauler->getName();
-        g_plan.srcX = src.x; g_plan.srcY = src.y; g_plan.srcZ = src.z;
-        g_plan.dstX = dst.x; g_plan.dstY = dst.y; g_plan.dstZ = dst.z;
-        g_plan.batch = batch;
-        g_plan.pickedUp = 0;
-        g_plan.legStart = g_round;
-        g_plan.legBestDist2 = -1.0;
-        g_plan.legStall = 0;
-        g_plan.reEmits = 0;
-        g_plan.topup = dc.topup;
-        g_plan.seq = g_seq;
-        g_plan.owner = owner;
-
         std::ostringstream s;
-        s << "HAUL #" << g_seq << (dc.topup ? " (reposicao)" : "")
-          << " PLANEJADO: " << batch << "x \"" << dc.itemName
-          << "\" [" << dc.itemSid << "] de \"" << src.name << "\" (" << src.uid
-          << ", " << src.count << " disponiveis"
-          << (src.surplus ? ", EXCEDENTE declarado" : ", buffer de producao")
-          << ") -> deposito \"" << dst.name << "\" (" << dst.uid
-          << (dst.tier == 2 ? ", TIPADO p/ o item"
-                            : (dst.tier == 1 ? ", ja guarda o item"
-                                             : ", so tem espaco"))
-          << ") | demanda: \"" << dc.stationName
-          << "\" | carregador: \"" << g_plan.haulerName
-          << "\" | reservas OK; a caminho da fonte.";
+        s << "CARREGADOR dedicado: \"" << haulerName << "\" liberou " << removed
+          << " cargo(s) para fazer a viagem aprovada.";
         diag::milestone(s.str());
-        if (results.stuff != 0) {
-            free(results.stuff);
-            results.stuff = 0; results.count = 0; results.maxSize = 0;
+    }
+    ++g_seq;
+    std::ostringstream ow;
+    ow << "haul:" << g_seq;
+    const std::string owner = ow.str();
+    {
+        std::vector<ls::domain::ReservationRequest> reqs;
+        double expiry = now + HAUL_LEASE_HOURS;
+        reqs.push_back(ls::domain::ReservationRequest(itemRes, owner, batch, expiry));
+        reqs.push_back(ls::domain::ReservationRequest(capRes, owner, 1, expiry));
+        reqs.push_back(ls::domain::ReservationRequest(wrkRes, owner, 1, expiry));
+        if (!g_res.acquireAtomic(reqs, now)) {
+            --g_seq;
+            return DISPATCH_SKIPPED;
         }
-        return true;
+    }
+    adapters::EmitResult er = adapters::emitPreposition(mode, fence, hauler, src->pos);
+    if (er != adapters::EMIT_OK) {
+        g_res.releaseOwner(owner);
+        --g_seq;
+        std::ostringstream s;
+        s << "HAUL: emissao bloqueada (" << adapters::emitResultName(er)
+          << ") -- o pedido #" << r.id << " tenta de novo na proxima rodada.";
+        diag::log(s.str());
+        return DISPATCH_SKIPPED;
     }
 
-    if (results.stuff != 0) {
-        free(results.stuff);
-        results.stuff = 0; results.count = 0; results.maxSize = 0;
-    }
-    return false;
+    g_plan = HaulPlan();
+    g_plan.active = true;
+    g_plan.phase = HP_GO_SRC;
+    g_plan.itemSid = r.itemKey;
+    g_plan.itemName = r.itemName;
+    g_plan.srcUid = src->uid;   g_plan.srcName = src->name;
+    g_plan.dstUid = dst->uid;   g_plan.dstName = dst->name;
+    g_plan.demandUid = r.ownerKey;
+    g_plan.demandName = r.ownerName;
+    g_plan.haulerHand = hand(hauler);
+    g_plan.haulerName = haulerName;
+    g_plan.srcX = src->pos.x; g_plan.srcY = src->pos.y; g_plan.srcZ = src->pos.z;
+    g_plan.dstX = dst->pos.x; g_plan.dstY = dst->pos.y; g_plan.dstZ = dst->pos.z;
+    g_plan.batch = batch;
+    g_plan.legStart = g_round;
+    g_plan.topup = r.priority < ls::domain::RQ_PRIORITY_CRITICAL;
+    g_plan.seq = g_seq;
+    g_plan.owner = owner;
+    g_plan.requestId = r.id;
+
+    std::ostringstream s;
+    s << "HAUL #" << g_seq << (g_plan.topup ? " (reposicao)" : "")
+      << " PLANEJADO para o pedido #" << r.id << ": " << batch << "x \""
+      << r.itemName << "\" [" << r.itemKey << "] de \"" << src->name << "\" ("
+      << src->uid << ", " << srcUnits << " la) -> deposito \"" << dst->name
+      << "\" (" << dst->uid
+      << (dstTier == 2 ? ", feito para o item"
+                       : (dstTier == 1 ? ", ja guarda o item" : ", so tem espaco"))
+      << ") | quem pediu: \"" << r.ownerName << "\" | carregador: \""
+      << haulerName << "\" | reservas OK; a caminho da fonte.";
+    diag::milestone(s.str());
+    // Last: r may point into the book, and this changes that entry.
+    g_book.tripStarted(r.id, wrkRes, haulerName, dst->uid, dst->name, batch,
+                       g_round);
+    return DISPATCH_STARTED;
 }
 
-// ---- SAUDE DAS DECLARACOES (diretriz 20): o mod LEMBRA o que o jogador
-// declarou, mas o mundo carregado pode nao conter aquilo (dono nao salva;
-// predio do posto pode nem existir neste save). Quem detecta a divergencia
-// AVISA no quadro de demandas -- dizendo o que RESOLVE -- em vez de deixar
-// "as coisas se comportarem de forma estranha" (dono, 27/07). ----
-void pushDeclarationHealth(GameWorld* world, TownBase* town) {
-    // Carregadores declarados que nao existem neste mundo (pendencias).
-    int pend = core::pendingPorterCount();
-    if (pend > 0) {
-        std::vector<std::string> names;
-        core::pendingPorterNames(names, 3);
-        std::ostringstream s;
-        s << "AVISO: " << pend << " carregador(es) declarado(s) NAO existem "
-          << "neste mundo (";
-        for (size_t i = 0; i < names.size(); ++i) {
-            s << (i ? ", " : "") << names[i];
-        }
-        if (pend > static_cast<int>(names.size())) {
-            s << ", +" << (pend - static_cast<int>(names.size()));
-        }
-        s << ") -- aguardando existirem; ou re-declare na aba.";
-        pushDemandKind(s.str(), core::DEMAND_WARN);
-    }
-    // Postos orfaos: nenhum predio deste mundo casa com a chave/posicao.
-    const std::vector<core::PostEntry>& ps = core::posts();
-    if (ps.empty()) {
-        return;
-    }
-    Ogre::Vector3 center = town->getPosition();
-    float radius = LS_M0_RADIUS;
-    {
-        float tr = town->getRadius();
-        if (tr > radius) {
-            radius = tr;
-        }
-    }
-    lektor<RootObject*> results;
-    world->getObjectsWithinSphere(results, center, radius, BUILDING,
-                                  LS_M0_MAX_RESULTS, 0);
-    size_t np = ps.size();
-    if (np > 16) {
-        np = 16; // cap (postos sao poucos por natureza)
-    }
+// ---- Posts the player declared that this world does not have. The mod
+// remembers what was declared; the loaded world may not contain it. ----
+void checkPosts(BaseScan& scan) {
     g_orphanPosts.clear();
-    int orphanLines = 0, orphanTotal = 0; // linhas SAO capadas; o recompute nao
+    const std::vector<core::PostEntry> ps = core::posts();
+    size_t np = ps.size();
+    if (np > 32) {
+        np = 32;
+    }
+    int lines = 0;
     for (size_t pi = 0; pi < np; ++pi) {
         bool found = false;
         Ogre::Vector3 ppos(ps[pi].x, ps[pi].y, ps[pi].z);
-        for (uint32_t i = 0; i < results.size() && !found; ++i) {
-            RootObject* o = results[i];
+        for (uint32_t i = 0; i < scan.results.size() && !found; ++i) {
+            RootObject* o = scan.results[i];
             if (o == 0) {
                 continue;
             }
             Building* b = static_cast<Building*>(o);
-            // Casa por uid (chave) OU por posicao (~6m; predio nao anda).
+            // Same uid, or same place (~6 m; a building does not walk).
             if (uidOf(b) == ps[pi].key
                 || dist2(b->getPosition(), ppos) <= 36.0) {
                 found = true;
             }
         }
         if (!found) {
-            g_orphanPosts.insert(ps[pi].key); // recompute SEMPRE completo
-            ++orphanTotal;                     // (idle-return depende disso)
-            if (orphanLines < HAUL_ORPHAN_LINE_MAX) {
-                pushDemandAt("AVISO: posto \"" + ps[pi].name + "\" NAO existe "
-                             "neste mundo -- remova/re-declare (clique no predio); "
-                             "ninguem sera enviado para la.",
-                             core::DEMAND_WARN, ppos);
-                ++orphanLines;
+            g_orphanPosts.insert(ps[pi].key);
+            if (lines < HAUL_ORPHAN_LINE_MAX) {
+                addNotice(NOTICE_POST_MISSING, ps[pi].name, std::string(), 0);
+                ++lines;
             }
         }
     }
-    if (orphanTotal > orphanLines) {
-        std::ostringstream s;
-        s << "AVISO: +" << (orphanTotal - orphanLines)
-          << " posto(s) orfao(s) mais (nao mostrados) -- veja a aba Carregadores.";
-        pushDemandKind(s.str(), core::DEMAND_WARN);
-    }
-    if (results.stuff != 0) {
-        free(results.stuff);
-        results.stuff = 0;
-        results.count = 0;
-        results.maxSize = 0;
-    }
 }
 
-// ---- Produtores TRAVADOS por saida cheia (dir.20; caso Kairn, 28/07): a
-// bancada terminou o item mas nao ha deposito de saida com espaco -- o
-// produtor congela, e o Kenshi nativo nao usa mochila nem pede espaco. O mod
-// AVISA (a ACAO -- esvaziar o deposito -- e relief-haul, que depende da
-// entrega fechar / CONFIRM-HAUL). productionState (campo 0x468) so e lido com
-// as filas limpas (a worker thread o toca); o tick ja garante isso via
-// fence.threadsClear (retorno cedo la em cima). Clicavel: foca a bancada. ----
-void pushBlockedProducers(GameWorld* world, TownBase* town) {
-    Ogre::Vector3 center = town->getPosition();
-    float radius = LS_M0_RADIUS;
-    {
-        float tr = town->getRadius();
-        if (tr > radius) {
-            radius = tr;
-        }
-    }
-    lektor<RootObject*> results;
-    world->getObjectsWithinSphere(results, center, radius, BUILDING,
-                                  LS_M0_MAX_RESULTS, 0);
-    // Passo 1: TODAS as bancadas com saida ENTUPIDA agora (chave estavel).
-    // Coleta SEM teto p/ o debounce enxergar o conjunto inteiro (chave ausente
-    // e zerada -- a condicao precisa ser continua).
+// ---- Stations stopped with the output full: the station finished the item
+// and has nowhere to put it. PRODUCTION_FULL flickers, so only N rounds in a
+// row count. ----
+void checkBlockedProducers(BaseScan& scan) {
     std::vector<std::string> fullKeys;
-    std::vector<Building*> cand;
-    for (uint32_t i = 0; i < results.size(); ++i) {
-        RootObject* o = results[i];
-        if (o == 0) {
+    std::vector<std::string> fullNames;
+    for (size_t i = 0; i < scan.buildings.size(); ++i) {
+        const ScanBuilding& sb = scan.buildings[i];
+        if (sb.pb == 0
+            || sb.pb->productionState != ProductionBuilding::PRODUCTION_FULL) {
             continue;
         }
-        Building* b = static_cast<Building*>(o);
-        if (b->getTown() != town) {
-            continue;
-        }
-        ProductionBuilding* pb = b->getProductionBuilding();
-        if (pb == 0
-            || pb->productionState != ProductionBuilding::PRODUCTION_FULL) {
-            continue; // so a saida ENTUPIDA nos interessa aqui
-        }
-        std::string key = uidOf(b);
-        if (key.empty()) {
-            Ogre::Vector3 p = b->getPosition();
-            std::ostringstream k;
-            k << "bp:" << static_cast<int>(p.x) << ","
-              << static_cast<int>(p.z);
-            key = k.str();
-        }
-        fullKeys.push_back(key);
-        cand.push_back(b);
+        fullKeys.push_back(sb.uid);
+        fullNames.push_back(sb.name);
     }
-    // Passo 2: debounce -- so avisa quem esta FULL ha N rodadas SEGUIDAS
-    // (PRODUCTION_FULL oscila; producao sadia enche a saida por 1 ciclo e
-    // isso NAO e travamento). Cap na EMISSAO, nao na coleta.
     g_blockedDeb.observe(fullKeys);
     int emitted = 0;
-    for (size_t i = 0; i < cand.size() && emitted < HAUL_BLOCKED_MAX; ++i) {
+    for (size_t i = 0; i < fullKeys.size() && emitted < HAUL_BLOCKED_MAX; ++i) {
         if (!g_blockedDeb.isStable(fullKeys[i])) {
             continue;
         }
-        Ogre::Vector3 p = cand[i]->getPosition();
-        pushDemandAt(std::string("TRAVADO: ") + cand[i]->getName()
-                     + " -- saida cheia, producao parada (esvazie um deposito)",
-                     core::DEMAND_BLOCKED, p);
+        addNotice(NOTICE_OUTPUT_FULL, fullNames[i], std::string(), 0);
         ++emitted;
-    }
-    if (results.stuff != 0) {
-        free(results.stuff);
-        results.stuff = 0;
-        results.count = 0;
-        results.maxSize = 0;
     }
 }
 
@@ -1432,7 +1338,8 @@ void processPlan(GameWorld* world, PlayerInterface* pl, TownBase* town,
               << "\" -- recupere no corpo em (" << static_cast<int>(bp.x)
               << ", " << static_cast<int>(bp.z) << ") antes que suma.";
             diag::milestone(s.str());
-            pushDemandAt(s.str(), core::DEMAND_WARN, bp);
+            addNotice(NOTICE_CARGO_ON_BODY, g_plan.haulerName,
+                      g_plan.itemName, g_plan.pickedUp);
         }
         abortHaul(g_plan, "carregador indisponivel (sumiu/KO/morto)",
                   taskKeyOf(g_plan.demandUid, g_plan.itemSid));
@@ -1632,8 +1539,19 @@ void processPlan(GameWorld* world, PlayerInterface* pl, TownBase* town,
         }
         // Terminal: libera reservas; cooldown curto p/ o estoque assentar.
         g_res.releaseOwner(g_plan.owner);
-        setCooldown(taskKeyOf(g_plan.demandUid, g_plan.itemSid),
-                    HAUL_DONE_COOLDOWN);
+        if (g_plan.requestId != 0) {
+            if (inDst > 0) {
+                // The request waits a little, then the chain sees the
+                // units in the storage (glossary: Pedido).
+                g_book.tripDelivered(g_plan.requestId, inDst, g_round);
+            } else {
+                g_book.tripFailed(g_plan.requestId, g_round);
+            }
+        }
+        if (inDst > 0) {
+            core::addCounter(core::COUNTER_DELIVERIES, 1);
+            core::addCounter(core::COUNTER_ITEMS_DELIVERED, inDst);
+        }
         std::ostringstream s;
         if (moved > 0) {
             s << "HAUL #" << g_plan.seq << " COMPLETO: " << inDst << "x \""
@@ -1647,9 +1565,8 @@ void processPlan(GameWorld* world, PlayerInterface* pl, TownBase* town,
                 s << " | " << haulAfter << " unidade(s) FICARAM no inventario "
                   << "do carregador (deposito encheu no meio) -- descarregue "
                   << "manualmente (v2 tera descarga automatica).";
-                pushDemandAt("ATENCAO: " + g_plan.itemName + " x? com \""
-                             + g_plan.haulerName + "\" (deposito encheu -- "
-                             "descarregue)", core::DEMAND_WARN, w->getPosition());
+                addNotice(NOTICE_CARGO_WITH, g_plan.haulerName, g_plan.itemName,
+                          haulAfter);
             }
             diag::milestone(s.str());
         } else {
@@ -1659,36 +1576,199 @@ void processPlan(GameWorld* world, PlayerInterface* pl, TownBase* town,
               << g_plan.haulerName << "\" -- descarregue manualmente (v2 tera "
               << "descarga automatica); cooldown e re-derivacao.";
             diag::milestone(s.str());
-            pushDemandAt("ATENCAO: " + g_plan.itemName + " com \""
-                         + g_plan.haulerName + "\" (deposito cheio -- "
-                         "descarregue)", core::DEMAND_WARN, w->getPosition());
+            addNotice(NOTICE_CARGO_WITH, g_plan.haulerName, g_plan.itemName,
+                          haulAfter);
         }
         g_plan = HaulPlan();
         return;
     }
 }
 
+RequestLine lineOf(const ls::domain::Request& r, int depth) {
+    RequestLine l;
+    l.id = r.id;
+    l.depth = depth;
+    l.owner = r.ownerName;
+    l.item = r.itemName;
+    l.quantity = r.quantity;
+    l.have = r.have;
+    l.ceiling = r.ceiling;
+    l.critical = r.priority >= ls::domain::RQ_PRIORITY_CRITICAL;
+    l.state = r.state;
+    l.resolver = r.resolver;
+    l.reason = r.reason;
+    l.reasonA = r.reasonA;
+    l.source = r.sourceName;
+    l.dest = r.destName;
+    l.carrier = r.carrierName;
+    l.deliveredQty = r.deliveredQty;
+    return l;
+}
+
+void publishView(bool running) {
+    g_view.running = running;
+    g_view.disabled = g_disabled;
+    g_view.open.clear();
+    g_view.ended.clear();
+    g_view.needsYou = g_book.needsYouCount(true);
+    g_view.inTransit = g_book.countState(ls::domain::RQ_IN_TRANSIT);
+    g_view.waitingApproval = 0;
+    std::vector<ls::domain::RequestBook::Row> rows;
+    g_book.tree(rows);
+    const std::vector<ls::domain::Request>& open = g_book.open();
+    for (size_t i = 0; i < rows.size(); ++i) {
+        const ls::domain::Request& r = open[rows[i].index];
+        if (r.reason == ls::domain::RR_WAITING_APPROVAL) {
+            ++g_view.waitingApproval;
+        }
+        g_view.open.push_back(lineOf(r, rows[i].depth));
+    }
+    const std::vector<ls::domain::Request>& ended = g_book.ended();
+    for (size_t i = 0; i < ended.size(); ++i) {
+        g_view.ended.push_back(lineOf(ended[i], 0));
+    }
+    g_view.notices = g_notices;
+    if (g_disabled) {
+        LogisticsNotice x;
+        x.kind = NOTICE_HAULING_DISABLED;
+        g_view.notices.insert(g_view.notices.begin(), x);
+    }
+    ++g_view.revision;
+}
+
+void publishCarriers(PlayerInterface* pl, bool allowJobs) {
+    g_view.carriers.clear();
+    if (pl == 0) {
+        return;
+    }
+    lektor<Character*>& chars = pl->playerCharacters;
+    uint32_t n = chars.size();
+    if (n > HAUL_MAX_CHARS) {
+        n = HAUL_MAX_CHARS;
+    }
+    for (uint32_t i = 0; i < n && g_view.carriers.size() < 64; ++i) {
+        Character* c = chars[i];
+        if (!isCarrier(c)) {
+            continue;
+        }
+        CarrierLine l;
+        l.h = c->getHandle();
+        l.name = c->getName();
+        l.status = carrierStatusOf(pl, c, allowJobs);
+        l.postName = core::porterPostName(l.h);
+        for (int k = 0; k < HAUL_MAX_ACTIVE; ++k) {
+            if (g_plans[k].active && g_plans[k].haulerHand.isValid()
+                && g_plans[k].haulerHand.getCharacter() == c) {
+                l.tripItem = g_plans[k].itemName;
+                l.tripDest = g_plans[k].dstName;
+                l.tripQty = g_plans[k].batch;
+            }
+        }
+        g_view.carriers.push_back(l);
+    }
+}
+
+// The log tells every change of a request once: born, new state, ended.
+void logRequestChanges() {
+    const std::vector<ls::domain::Request>& open = g_book.open();
+    std::map<int, int> now;
+    for (size_t i = 0; i < open.size(); ++i) {
+        const ls::domain::Request& r = open[i];
+        const int stamp = r.state * 100 + r.reason;
+        now[r.id] = stamp;
+        std::map<int, int>::iterator it = g_loggedState.find(r.id);
+        if (it != g_loggedState.end() && it->second == stamp) {
+            continue;
+        }
+        std::ostringstream s;
+        s << "PEDIDO #" << r.id << (it == g_loggedState.end() ? " NOVO" : "")
+          << ": \"" << r.ownerName << "\" pede " << r.quantity << "x \""
+          << r.itemName << "\" (tem " << r.have << " de " << r.ceiling << "; "
+          << (r.critical ? "critico" : "reposicao")
+          << (r.priority >= ls::domain::RQ_PRIORITY_CRITICAL && !r.critical
+                  ? ", prioridade herdada do pedido-pai" : "")
+          << ") -> " << ls::domain::requestStateName(r.state)
+          << " [resolvedor=" << ls::domain::requestResolverName(r.resolver)
+          << " motivo=" << ls::domain::requestReasonName(r.reason)
+          << " n=" << r.reasonA << "]";
+        if (!r.sourceName.empty()) {
+            s << " origem=\"" << r.sourceName << "\"";
+        }
+        if (r.parentId != 0) {
+            s << " filho-de=#" << r.parentId;
+        }
+        diag::milestone(s.str());
+    }
+    g_loggedState.swap(now);
+    const unsigned long total = g_book.endedTotal();
+    if (total > g_loggedEnded) {
+        const std::vector<ls::domain::Request>& ended = g_book.ended();
+        unsigned long fresh = total - g_loggedEnded;
+        if (fresh > ended.size()) {
+            fresh = static_cast<unsigned long>(ended.size());
+        }
+        for (unsigned long i = fresh; i > 0; --i) {
+            const ls::domain::Request& r = ended[static_cast<size_t>(i - 1)];
+            std::ostringstream s;
+            s << "PEDIDO #" << r.id << " FIM: \"" << r.ownerName << "\" / \""
+              << r.itemName << "\" -> " << ls::domain::requestStateName(r.state)
+              << " [motivo=" << ls::domain::requestReasonName(r.reason)
+              << " n=" << r.reasonA << "; entregue pelo mod: "
+              << r.deliveredQty << "]";
+            diag::milestone(s.str());
+        }
+    }
+    g_loggedEnded = total;
+}
+
 } // namespace
 
+const LogisticsView& logisticsView() {
+    return g_view;
+}
+
+void logisticsForgetWorld() {
+    g_disabled = false;   // before the reset: it publishes the view
+    coldReset("outro mundo ou tela inicial");
+    g_regenSources.clear();
+    g_lastNow = -1.0;
+    g_view.carriers.clear();
+}
+
 void logisticsTick(GameWorld* world) {
-    if (world == 0 || g_disabled) {
+    if (world == 0) {
+        return;
+    }
+    bookInit();
+    if (g_disabled) {
+        publishView(false);
         return;
     }
     const core::RunSwitches& env = core::runSwitches();
-    // Viagem ATIVA sempre e processada (nunca deixar reserva/carga pendurada);
-    // ocioso, so age com o laco ligado ou 1 ciclo pedido no painel.
-    if (activePlanCount() == 0 && !env.haul && !env.haulOnce) {
-        // Republica um quadro ocioso SEM foco (nao so retorna): senao o quadro
-        // do save anterior sobrevive com coords de foco de outro mundo, e o
-        // clique focaria terreno de outro save (achado de revisao 28/07).
-        g_demandLines.clear();
-        pushDemandLine("(transporte auto desligado)");
-        core::demandsSet(g_demandLines);
+    const bool on = env.haul;   // the area is not "Desligado"
+    const bool acting = on
+        && core::areaState(core::AREA_LOGISTICS) == core::AREA_ACTING;
+    // A trip in flight is always finished (never leave a reservation or a
+    // load hanging); with nothing in flight and the area off, nothing runs.
+    if (activePlanCount() == 0 && !on && !env.haulOnce) {
+        if (!g_book.open().empty()) {
+            g_book.cancelAll(ls::domain::RR_TURNED_OFF, g_round);
+            logRequestChanges();
+            diag::milestone("PEDIDOS: a Logistica foi desligada -- pedidos "
+                            "abertos cancelados.");
+        }
+        g_notices.clear();
+        g_view.carriers.clear();
+        publishView(false);
         return;
     }
     core::CoordMode mode = core::evaluateLifecycle(world, true);
     if (mode != core::MODE_OBSERVE_AND_ACT) {
-        coldReset("lifecycle fora de OBSERVE_AND_ACT");
+        // Nothing is read or written now, and nothing is thrown away: the
+        // game raises its loading signal while it streams zones (11 times
+        // in 30 minutes of travel, play session of 2026-12-06). A real load
+        // arrives through logisticsForgetWorld() and through the clock
+        // going back (below).
         return;
     }
     PlayerInterface* pl = world->player;
@@ -1698,9 +1778,8 @@ void logisticsTick(GameWorld* world) {
     core::WriteFence fence = core::evaluateWriteFence(world);
     ++g_round;
     bool throttle = (g_round - g_lastLog) >= 6;
-    // Transferencia scriptada le e MUTA inventarios (worker thread os toca):
-    // a rodada inteira exige cerca aberta E filas limpas (inv.21). Adiar
-    // nao perde nada (idempotente).
+    // The scripted transfer reads AND changes inventories (worker threads
+    // touch them): the whole round needs the fence open and the queues clear.
     if (!core::writeGateOpen(mode, fence) || !fence.threadsClear) {
         return;
     }
@@ -1709,11 +1788,9 @@ void logisticsTick(GameWorld* world) {
     if (g_lastNow >= 0.0 && now + 0.001 < g_lastNow) {
         coldReset("relogio do jogo voltou (rollback/load)");
         g_lastNow = now;
-        return; // proxima rodada re-deriva do zero
+        return;
     }
     g_lastNow = now;
-    // RENOVA as reservas das viagens vivas ANTES de expirar orfaos: enquanto
-    // a tarefa avanca, a reserva nunca vence (caminhada longa nao mata haul).
     for (int i = 0; i < HAUL_MAX_ACTIVE; ++i) {
         if (g_plans[i].active) {
             g_res.touch(g_plans[i].owner, now + HAUL_LEASE_HOURS);
@@ -1727,7 +1804,6 @@ void logisticsTick(GameWorld* world) {
         }
     }
 
-    // Ancora da base (padrao das POCs).
     Character* anchor = 0;
     {
         lektor<Character*>& chars = pl->playerCharacters;
@@ -1750,106 +1826,135 @@ void logisticsTick(GameWorld* world) {
         return;
     }
 
-    // ---- Quadro de demandas desta rodada (a aba da GUI le o espelho) ----
-    g_demandLines.clear();
-    // Saude das declaracoes primeiro (dir.20): divergencia mod-vs-mundo e o
-    // aviso mais importante do quadro -- e o recalculo de g_orphanPosts tem
-    // que vir ANTES do idle-return (auditoria 27/07: a ordem antiga usava o
-    // veredito da rodada anterior e, na 1a rodada pos-load, mandava gente a
-    // posto que nao existe neste mundo).
-    pushDeclarationHealth(world, town);
+    g_notices.clear();
+    BaseScan scan;
+    openScan(world, town, scan);
+    // Posts first: who is sent back to a post depends on this round's answer.
+    checkPosts(scan);
 
-    // Dedicar carregadores e mandar ociosos ao posto -- tambem sob "1 ciclo"
-    // (auditoria 27/07: o botao do painel recrutava sem NUNCA dedicar).
-    if ((env.haul || env.haulOnce) && core::porterCount() > 0) {
-        dedicatePorters(world, pl, mode, fence);
-    }
-    if ((env.haul || env.haulOnce) && core::postCount() > 0) {
-        returnIdlePortersToPosts(world, pl, mode, fence);
-    }
-
-    // ---- Processa TODAS as viagens ativas (multi-viagem) ----
-    for (int i = 0; i < HAUL_MAX_ACTIVE; ++i) {
-        if (g_disabled) {
-            break; // conservacao violou no meio do laco: nada mais roda
+    {
+        // Trips in flight were started by "Agindo" or approved by the player:
+        // they are finished even when the area is only observing now.
+        adapters::ApprovedWrite approved;
+        if (acting || env.haulOnce) {
+            if (core::porterCount() > 0) {
+                dedicatePorters(world, pl, mode, fence);
+            }
+            if (core::postCount() > 0) {
+                returnIdlePortersToPosts(world, pl, mode, fence);
+            }
         }
-        if (g_plans[i].active) {
-            processPlan(world, pl, town, mode, fence, throttle, g_plans[i]);
-        }
-        if (g_plans[i].active) { // ainda ativa apos processar -> status no quadro
-            std::ostringstream s;
-            s << "EM TRANSPORTE: " << g_plans[i].batch << "x "
-              << g_plans[i].itemName
-              << (g_plans[i].topup ? " (reposicao)" : "")
-              << " -> " << g_plans[i].dstName << " [" << g_plans[i].haulerName
-              << ", " << (g_plans[i].phase == HP_GO_SRC ? "indo a fonte"
-                                                        : "levando ao deposito")
-              << "]";
-            Character* hc = g_plans[i].haulerHand.isValid()
-                          ? g_plans[i].haulerHand.getCharacter() : 0;
-            if (hc != 0) {
-                pushDemandAt(s.str(), core::DEMAND_TRANSIT, hc->getPosition());
-            } else {
-                pushDemandKind(s.str(), core::DEMAND_TRANSIT);
+        for (int i = 0; i < HAUL_MAX_ACTIVE; ++i) {
+            if (g_disabled) {
+                break;   // conservation was violated inside the loop
+            }
+            if (g_plans[i].active) {
+                processPlan(world, pl, town, mode, fence, throttle, g_plans[i]);
             }
         }
     }
+    if (g_disabled) {
+        closeScan(scan);
+        logRequestChanges();
+        publishView(false);
+        return;
+    }
 
-    // ---- Planeja ate UMA viagem nova por rodada (suave). NUNCA com a
-    // feicao desativada nesta mesma rodada (emitiria viagem orfa que
-    // nenhum tick futuro processaria -- achado de revisao 27/07). ----
-    int active = activePlanCount();
-    if (!g_disabled && active < HAUL_MAX_ACTIVE && (env.haul || env.haulOnce)) {
+    // ---- Needs -> requests -> the chain. Read AFTER the trips of this
+    // round moved their items, so the counts are the ones of now. ----
+    readScan(pl, town, !acting, scan);
+    {
+        // A trip the player refused is not offered again while the area
+        // only observes; "Agindo" (or the dev one-shot) does not ask.
+        const bool asks = !acting && !env.haulOnce;
+        const std::vector<ls::domain::Request>& open = g_book.open();
+        for (size_t i = 0; i < open.size(); ++i) {
+            g_book.setRefused(open[i].id, asks && core::haulRefused(
+                ls::domain::requestKey(open[i].ownerKey, open[i].itemKey)));
+        }
+    }
+    g_book.sync(scan.facts, g_round);
+
+    // ---- At most one new trip per round; critical requests first; one
+    // top-up trip at a time. ----
+    if (on || env.haulOnce) {
         bool topupActive = false;
-        int slot = -1;
         for (int i = 0; i < HAUL_MAX_ACTIVE; ++i) {
             if (g_plans[i].active && g_plans[i].topup) {
                 topupActive = true;
             }
-            if (!g_plans[i].active && slot < 0) {
-                slot = i;
+        }
+        std::vector<int> ready;
+        {
+            const std::vector<ls::domain::Request>& open = g_book.open();
+            for (size_t i = 0; i < open.size(); ++i) {
+                if (open[i].state == ls::domain::RQ_READY) {
+                    ready.push_back(open[i].id);
+                    // Still wanted and still possible: its proposal (approved
+                    // or not) stays on the board even when this round cannot
+                    // reach it (one trip per round, carrier on another trip).
+                    core::keepHaul(ls::domain::requestKey(open[i].ownerKey,
+                                                          open[i].itemKey));
+                }
             }
         }
-        if (slot >= 0) {
-            bool planned = planHaul(world, pl, town, mode, fence, now, throttle,
-                                    g_plans[slot], !topupActive);
-            if (planned && g_plans[slot].active) {
-                // Quadro reflete a viagem JA nesta rodada (senao a GUI diria
-                // "logistica em dia" com carregador recem-despachado).
-                std::ostringstream s;
-                s << "EM TRANSPORTE: " << g_plans[slot].batch << "x "
-                  << g_plans[slot].itemName
-                  << (g_plans[slot].topup ? " (reposicao)" : "")
-                  << " -> " << g_plans[slot].dstName << " ["
-                  << g_plans[slot].haulerName << ", indo a fonte]";
-                Character* hc = g_plans[slot].haulerHand.isValid()
-                              ? g_plans[slot].haulerHand.getCharacter() : 0;
-                if (hc != 0) {
-                    pushDemandAt(s.str(), core::DEMAND_TRANSIT, hc->getPosition());
-                } else {
-                    pushDemandKind(s.str(), core::DEMAND_TRANSIT);
+        bool started = false;
+        for (size_t i = 0; i < ready.size() && !started; ++i) {
+            int slot = -1;
+            for (int k = 0; k < HAUL_MAX_ACTIVE; ++k) {
+                if (!g_plans[k].active) {
+                    slot = k;
+                    break;
                 }
             }
-            if (env.haulOnce) {
-                core::runSwitchesMutable().haulOnce = false; // pedido do painel atendido
-                if (!planned) {
-                    diag::milestone("HAUL (1 ciclo): nenhuma viagem planejada nesta "
-                                    "rodada -- ver linhas HAUL acima pelo motivo.");
-                }
+            if (slot < 0) {
+                break;
+            }
+            const ls::domain::Request* r = g_book.find(ready[i]);
+            if (r == 0 || r->state != ls::domain::RQ_READY) {
+                continue;
+            }
+            if (topupActive && r->priority < ls::domain::RQ_PRIORITY_CRITICAL) {
+                continue;
+            }
+            // A copy: starting the trip changes the entry in the book.
+            const ls::domain::Request req = *r;
+            const DispatchResult dr = dispatchOne(pl, mode, fence, now, scan,
+                                                  req, acting, env.haulOnce,
+                                                  g_plans[slot]);
+            if (dr == DISPATCH_STARTED) {
+                started = true;
+            } else if (dr == DISPATCH_NO_CARRIER) {
+                break;
+            }
+        }
+        if (env.haulOnce) {
+            core::runSwitchesMutable().haulOnce = false;
+            if (!started) {
+                diag::milestone("HAUL (1 ciclo): nenhuma viagem saiu nesta "
+                                "rodada -- veja as linhas PEDIDO acima pelo "
+                                "motivo de cada pedido.");
             }
         }
     }
 
-    // Produtores travados por saida cheia (dir.20; caso Kairn): avisa DEPOIS
-    // das linhas de viagem/lacuna, p/ nao empurrar hauls em voo p/ fora das
-    // linhas visiveis (achado de revisao 28/07). Clicavel, foca a bancada.
-    pushBlockedProducers(world, town);
-
-    if (g_demandLines.empty()) {
-        pushDemandLine(env.haul ? "(sem demandas pendentes; logistica em dia)"
-                                : "(transporte auto desligado)");
+    checkBlockedProducers(scan);
+    logRequestChanges();
+    if (throttle) {
+        std::ostringstream s;
+        s << "PEDIDOS: " << g_book.open().size() << " aberto(s), "
+          << g_book.countState(ls::domain::RQ_IN_TRANSIT) << " a caminho, "
+          << g_book.needsYouCount(true) << " critico(s) que precisam de voce; "
+          << scan.facts.carriersFree << "/" << scan.facts.carriersTotal
+          << " carregador(es) livre(s); entregas desde o inicio do save: "
+          << core::counter(core::COUNTER_DELIVERIES) << " ("
+          << core::counter(core::COUNTER_ITEMS_DELIVERED) << " itens).";
+        diag::log(s.str());
+        g_lastLog = g_round;
     }
-    core::demandsSet(g_demandLines);
+    publishView(true);
+    publishCarriers(pl, !acting);
+    closeScan(scan);
 }
 
 } // namespace features

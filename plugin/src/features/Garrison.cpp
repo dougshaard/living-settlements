@@ -12,13 +12,14 @@
 // nao tem.
 #include "features/Garrison.h"
 #include "core/RunSwitches.h"
-#include "core/Porters.h"
+#include "core/Roster.h"
 #include "core/Diagnostics.h"
 #include "core/LifecycleGate.h"
 #include "core/LsConfig.h"
 #include "adapters/OrderEmitter.h"
+#include "adapters/BuildingKey.h"
 #include "core/SaveState.h"   // isResident (ADR-034)
-#include "core/Proposals.h"   // isProposalRefused (ADR-035)
+#include "core/JobLedger.h"   // isVetoed (ADR-036)
 
 #include <kenshi/GameWorld.h>
 #include <kenshi/PlayerInterface.h>
@@ -80,9 +81,10 @@ bool eligible(Character* c) {
         && c->canTakePlayerOrdersAtThisTime();
 }
 
+// uid, or the position when the game gave the building no uid
+// (adapters/BuildingKey.h).
 std::string uidOf(Building* b) {
-    InstanceID* iid = b->getInstanceID();
-    return (iid != 0) ? iid->uid : std::string();
+    return adapters::buildingKey(b);
 }
 
 // uid presente numa lista CSV (LS_GARRISON_ONLY/EXCLUDE)? Comparacao por
@@ -260,10 +262,10 @@ void garrisonTick(GameWorld* world) {
         }
         TurretSpot ts;
         ts.b = b;
-        ts.uid = uidOf(b);
-        if (ts.uid.empty()) {
-            continue; // em obra: sem uid, sem guarnicao ainda
+        if (!adapters::buildingComplete(b)) {
+            continue; // em obra: sem guarnicao ainda
         }
+        ts.uid = uidOf(b);
         if (!isDeclaredPost(ts.uid)) {
             continue; // o jogador declarou esta torre FORA da guarnicao
         }
@@ -302,11 +304,9 @@ void garrisonTick(GameWorld* world) {
             if (!eligible(c)) {
                 continue;
             }
-            if (!core::isResident(c)) {
-                continue; // ADR-034: the mod only gives jobs to residents
-            }
-            if (core::isPorter(c)) {
-                continue; // carregador declarado: pensamento isolado (17/07)
+            if (!core::mayWorkIn(c, core::AREA_DEFENSE)) {
+                continue; // ADR-034: only residents, and only the roles
+                          // Livre and Guarda (a hauler is never a guard)
             }
             bool ok = false;
             int tc = 0;
@@ -364,9 +364,9 @@ void garrisonTick(GameWorld* world) {
             if (candTurrets[w] > 0) {
                 continue; // v1: 1 torre por guarda
             }
-            // Observando (ADR-035): the player refused this guard for this
-            // turret; propose the next best one instead.
-            if (core::isProposalRefused(cand[w], ts.b, USE_TURRET)) {
+            // ADR-036: a veto forbids this guard at this turret (job
+            // removed by hand, or proposal refused): next best one.
+            if (core::isVetoed(cand[w], ts.b, USE_TURRET)) {
                 continue;
             }
             int sk = skillOf(cand[w], stat);
@@ -395,7 +395,8 @@ void garrisonTick(GameWorld* world) {
         }
         Ogre::Vector3 tp = ts.b->getPosition();
         adapters::EmitResult r =
-            adapters::emitAddPermajob(mode, fence, g, ts.b, dt, tp);
+            adapters::emitAddPermajob(mode, fence, g, ts.b, dt, tp,
+                core::Why(core::WHY_TURRET_UNMANNED, bestSkill, 0));
         if (r == adapters::EMIT_OK) {
             candTurrets[best] = 1; // consome o guarda nesta rodada
             ++emitted;
