@@ -1,4 +1,5 @@
-// Living Settlements -- pocs/Poc028_Guarnicao.cpp
+// Living Settlements -- features/Garrison.cpp
+// (formerly pocs/Poc028_Guarnicao.cpp; moved in step 0.3, logic unchanged)
 // GUARNICAO (1a fatia do reconciliador). ASCII-only. So simbolos verificados:
 //   Building::getBuildingClass()/BCTYPE_TURRET      Building.h:249/40
 //   UseableStuff::numOperatorsMax/isFreeSlot/getStatUsed/getDefaultTask
@@ -9,7 +10,7 @@
 // + checagem por chave ANTES de emitir; re-varre a cada rodada e recompoe
 // torre desguarnecida (morte/KO/remocao) sozinho -- o REBALANCEAR que o jogo
 // nao tem.
-#include "pocs/Poc028_Guarnicao.h"
+#include "features/Garrison.h"
 #include "core/PocEnv.h"
 #include "core/Porters.h"
 #include "core/Diagnostics.h"
@@ -39,7 +40,7 @@
 #include <sstream>
 
 namespace ls {
-namespace pocs {
+namespace features {
 
 namespace {
 
@@ -185,7 +186,7 @@ struct SpotOrder {
 
 } // namespace
 
-void poc028GuarnicaoTick(GameWorld* world) {
+void garrisonTick(GameWorld* world) {
     if (!core::pocEnv().garrison || world == 0) {
         return;
     }
@@ -415,5 +416,5 @@ void poc028GuarnicaoTick(GameWorld* world) {
     }
 }
 
-} // namespace pocs
+} // namespace features
 } // namespace ls

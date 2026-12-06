@@ -2,22 +2,22 @@
 #include "core/TickHost.h"
 #include "core/Diagnostics.h"
 #include "core/LsConfig.h"
-#include "pocs/Poc001_EnumerarPersonagens.h"
-#include "pocs/Poc002_EnumerarBase.h"
-#include "pocs/Poc003_DetectarAmeaca.h"
+#include "probes/PlayerCharactersProbe.h"
+#include "probes/SettlementProbe.h"
+#include "probes/ThreatProbe.h"
 #include "pocs/Poc011_EmitirOrdem.h"
-#include "pocs/Poc020_RetratoTrabalho.h"
-#include "pocs/Poc021_LifecycleProbe.h"
+#include "probes/WorkSnapshotProbe.h"
+#include "probes/LifecycleProbe.h"
 #include "pocs/Poc022_H11.h"
-#include "pocs/Poc023_AITaskProbe.h"
-#include "pocs/Poc025_Organizador.h"
+#include "probes/AiTaskProbe.h"
+#include "features/Staffing.h"
 #include "pocs/Poc026_Medico.h"
 #include "pocs/Poc027_Torre.h"
-#include "pocs/Poc028_Guarnicao.h"
-#include "pocs/Poc029_Carregador.h"
-#include "pocs/Poc030_LimparCargos.h"
-#include "pocs/Poc031_Medicos.h"
-#include "pocs/Poc032_TerritoryProbe.h"
+#include "features/Garrison.h"
+#include "features/Logistics.h"
+#include "features/ClearJobs.h"
+#include "features/Medics.h"
+#include "core/Territory.h"
 #include "ui/BuildingPanel.h"
 #include "ui/ControlPanel.h"
 #include "core/PocEnv.h"
@@ -118,36 +118,36 @@ void runPocRound(GameWorld* world, float accumulated) {
     // etc). NÃO captura access violation do jogo (isso exigiria /EHa);
     // um AV aqui é sinal de premissa errada sobre a API e DEVE derrubar
     // cedo na prova técnica, não ser engolido (PRINC-006).
-    if (LS_ENABLE_POC001) {
+    if (LS_PROBE_PLAYER_CHARACTERS) {
         try {
-            pocs::poc001Run(world);
+            probes::playerCharactersProbe(world);
         } catch (...) {
             diag::error("POC-001 lancou excecao C++ -- POC-001 abortada; "
                         "seguindo para a proxima POC");
         }
     }
-    if (LS_ENABLE_POC002) {
+    if (LS_PROBE_SETTLEMENT) {
         try {
-            pocs::poc002Run(world);
+            probes::settlementProbe(world);
         } catch (...) {
             diag::error("POC-002 lancou excecao C++ -- POC-002 abortada");
         }
     }
-    if (LS_ENABLE_POC003) {
+    if (LS_PROBE_THREAT) {
         try {
-            pocs::poc003Run(world);
+            probes::threatProbe(world);
         } catch (...) {
             diag::error("POC-003 lancou excecao C++ -- POC-003 abortada");
         }
     }
     // Step 0.1: territory probe (read only). Runs every round, before
     // anything that writes, so step 0.2 can gate on its answer.
-    pocs::TerritoryStatus territory;
+    core::TerritoryStatus territory;
     territory.known = false;
     territory.playerBaseCount = 0;
     territory.referenceInPlayerBase = false;
     try {
-        territory = pocs::poc032TerritoryProbe(world);
+        territory = core::readTerritory(world);
     } catch (...) {
         territory.known = false;
         diag::error("TERRITORIO (sonda) lancou excecao C++ -- abortada");
@@ -170,9 +170,9 @@ void runPocRound(GameWorld* world, float accumulated) {
         g_gateLogged = true;
         g_gateOpen = gateOpen;
     }
-    if (LS_ENABLE_POC020) {
+    if (LS_PROBE_WORK_SNAPSHOT) {
         try {
-            pocs::poc020Run(world);
+            probes::workSnapshotProbe(world);
         } catch (...) {
             diag::error("POC-020 (Marco 0) lancou excecao C++ -- abortada");
         }
@@ -186,7 +186,7 @@ void runPocRound(GameWorld* world, float accumulated) {
     }
     if (LS_ENABLE_AIPROBE) {
         try {
-            pocs::poc023AiProbeTick(world);
+            probes::aiTaskProbe(world);
         } catch (...) {
             diag::error("AIPROBE (read-only) lancou excecao C++ -- abortada");
         }
@@ -195,7 +195,7 @@ void runPocRound(GameWorld* world, float accumulated) {
     // roster ja e a rodada que comeca a recompor a cidade (1 clique).
     if (pocEnv().clearJobs) {
         try {
-            pocs::poc030LimparCargosTick(world);
+            features::clearJobsTick(world);
         } catch (...) {
             diag::error("LIMPEZA de cargos lancou excecao C++ -- abortada");
         }
@@ -211,7 +211,7 @@ void runPocRound(GameWorld* world, float accumulated) {
     // bloco, o ultimo bloco presente no log aponta o culpado.
     if (gateOpen && pocEnv().medicRole && !pocEnv().clearJobs) {
         try {
-            pocs::poc031MedicosTick(world);
+            features::medicsTick(world);
         } catch (...) {
             diag::error("MEDICOS lancou excecao C++ -- abortado");
         }
@@ -220,7 +220,7 @@ void runPocRound(GameWorld* world, float accumulated) {
     if (gateOpen && (LS_ENABLE_ORGANIZER || pocEnv().orchestrator)
         && !pocEnv().clearJobs) {
         try {
-            pocs::poc025OrganizadorTick(world);
+            features::staffingTick(world);
         } catch (...) {
             diag::error("ORGANIZADOR lancou excecao C++ -- abortado");
         }
@@ -228,7 +228,7 @@ void runPocRound(GameWorld* world, float accumulated) {
     }
     if (gateOpen && pocEnv().garrison && !pocEnv().clearJobs) {
         try {
-            pocs::poc028GuarnicaoTick(world);
+            features::garrisonTick(world);
         } catch (...) {
             diag::error("GUARNICAO lancou excecao C++ -- abortada");
         }
@@ -239,7 +239,7 @@ void runPocRound(GameWorld* world, float accumulated) {
     // Territory gate: the call is unconditional only INSIDE a player base.
     if (gateOpen) {
         try {
-            pocs::poc029CarregadorTick(world);
+            features::logisticsTick(world);
         } catch (...) {
             diag::error("CARREGADOR lancou excecao C++ -- abortado");
         }
@@ -295,9 +295,9 @@ void mainLoopHook(GameWorld* thisptr, float time) {
     // throttle -- e o unico jeito de observar os sinais durante um save/
     // load/reset (que podem nao coincidir com uma rodada de POC). So le
     // flags primitivos e edge-loga; nunca pode derrubar o tick.
-    if (LS_ENABLE_POC021 && thisptr != 0) {
+    if (LS_PROBE_LIFECYCLE && thisptr != 0) {
         try {
-            pocs::poc021Probe(thisptr);
+            probes::lifecycleProbe(thisptr);
         } catch (...) {
             diag::error("POC-021 (probe M2) lancou excecao C++ -- ignorada");
         }

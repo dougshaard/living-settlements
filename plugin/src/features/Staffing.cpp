@@ -1,4 +1,5 @@
-// Living Settlements -- pocs/Poc025_Organizador.cpp
+// Living Settlements -- features/Staffing.cpp
+// (formerly pocs/Poc025_Organizador.cpp; moved in step 0.3, logic unchanged)
 // ASCII-only. So API verificada. Escreve APENAS via OrderEmitter, atras da cerca.
 // GUARDRAILS: nenhum laco sobre contagem nativa sem cap duro (o hang e pior que o crash).
 //
@@ -15,7 +16,7 @@
 //                      mineiro sem forca.
 // Limitacao honesta: a escolha e gulosa por-estacao (nao uma atribuicao global otima);
 // e uma melhora clara sobre o v1, nao o otimo teorico. Ver docs/design/cerebro-declarativo.md sec.7.
-#include "pocs/Poc025_Organizador.h"
+#include "features/Staffing.h"
 #include "core/LsConfig.h"
 #include "core/PocEnv.h"
 #include "core/Porters.h"
@@ -48,7 +49,7 @@
 #include <sstream>
 
 namespace ls {
-namespace pocs {
+namespace features {
 
 namespace {
 
@@ -197,7 +198,7 @@ void clearAllJobs(PlayerInterface* pl, core::CoordMode mode,
 
 } // namespace
 
-void poc025OrganizadorTick(GameWorld* world) {
+void staffingTick(GameWorld* world) {
     // MODO CONTINUO (LS_ORCHESTRATOR=1, produto): roda TODA rodada, NUNCA
     // limpa cargos existentes -- so cobre vaga com ocioso-livre (0 cargos),
     // por necessidade e skill. O modo experimento antigo (LS_ENABLE_ORGANIZER,
@@ -491,9 +492,9 @@ void poc025OrganizadorTick(GameWorld* world) {
     }
 }
 
-void poc025ResetAssignments() {
+void resetStaffingAssignments() {
     g_assignedTo.clear();
 }
 
-} // namespace pocs
+} // namespace features
 } // namespace ls

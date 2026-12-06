@@ -1,5 +1,6 @@
-﻿// Living Settlements — pocs/Poc001_EnumerarPersonagens.cpp
-#include "pocs/Poc001_EnumerarPersonagens.h"
+﻿// Living Settlements — probes/PlayerCharactersProbe.cpp
+// (formerly pocs/Poc001_EnumerarPersonagens.cpp; moved in step 0.3, logic unchanged)
+#include "probes/PlayerCharactersProbe.h"
 #include "core/Diagnostics.h"
 
 #include <kenshi/GameWorld.h>
@@ -14,9 +15,9 @@
 #include <sstream>
 
 namespace ls {
-namespace pocs {
+namespace probes {
 
-void poc001Run(GameWorld* world) {
+void playerCharactersProbe(GameWorld* world) {
     if (world == 0 || world->player == 0) {
         diag::log("POC-001: player interface indisponivel neste tick");
         return;
@@ -86,5 +87,5 @@ void poc001Run(GameWorld* world) {
     }
 }
 
-} // namespace pocs
+} // namespace probes
 } // namespace ls

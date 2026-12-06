@@ -44,10 +44,10 @@
     <ClCompile Include="src\domain\ReservationManager.cpp">
       <Filter>Source Files\domain</Filter>
     </ClCompile>
-    <ClCompile Include="src\pocs\Poc001_EnumerarPersonagens.cpp">
+    <ClCompile Include="src\probes\PlayerCharactersProbe.cpp">
       <Filter>Source Files\pocs</Filter>
     </ClCompile>
-    <ClCompile Include="src\pocs\Poc002_EnumerarBase.cpp">
+    <ClCompile Include="src\probes\SettlementProbe.cpp">
       <Filter>Source Files\pocs</Filter>
     </ClCompile>
     <ClCompile Include="src\pocs\Poc011_EmitirOrdem.cpp">
@@ -70,10 +70,10 @@
     <ClInclude Include="src\domain\ReservationManager.h">
       <Filter>Header Files\domain</Filter>
     </ClInclude>
-    <ClInclude Include="src\pocs\Poc001_EnumerarPersonagens.h">
+    <ClInclude Include="src\probes\PlayerCharactersProbe.h">
       <Filter>Header Files\pocs</Filter>
     </ClInclude>
-    <ClInclude Include="src\pocs\Poc002_EnumerarBase.h">
+    <ClInclude Include="src\probes\SettlementProbe.h">
       <Filter>Header Files\pocs</Filter>
     </ClInclude>
     <ClInclude Include="src\pocs\Poc011_EmitirOrdem.h">

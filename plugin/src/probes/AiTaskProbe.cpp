@@ -1,10 +1,11 @@
-// Living Settlements -- pocs/Poc023_AITaskProbe.cpp
+// Living Settlements -- probes/AiTaskProbe.cpp
+// (formerly pocs/Poc023_AITaskProbe.cpp; moved in step 0.3, logic unchanged)
 // READ-ONLY. ASCII-only. So simbolos verificados nos headers (sec.0.2).
 // Despeja os PERMAJOBS do personagem selecionado (via a API do proprio Character,
 // mesma que Poc020/022 ja compilam) -> quando o jogador atribui um job de mina
 // pelo painel NATIVO do Kenshi, a gente ve o cargo aparecer e QUAL TaskType e.
 // (Evita AI/AI.h + AITaskSystem.h: eles redefinem taskPriority/CharacterMessage.)
-#include "pocs/Poc023_AITaskProbe.h"
+#include "probes/AiTaskProbe.h"
 #include "core/LsConfig.h"
 #include "core/Diagnostics.h"
 #include "core/LifecycleGate.h"
@@ -25,7 +26,7 @@
 #include <sstream>
 
 namespace ls {
-namespace pocs {
+namespace probes {
 
 namespace {
 
@@ -94,7 +95,7 @@ std::string subjectUid(const Tasker* t) {
 
 } // namespace
 
-void poc023AiProbeTick(GameWorld* world) {
+void aiTaskProbe(GameWorld* world) {
     if (!LS_ENABLE_AIPROBE || world == 0) {
         return;
     }
@@ -205,5 +206,5 @@ void poc023AiProbeTick(GameWorld* world) {
     }
 }
 
-} // namespace pocs
+} // namespace probes
 } // namespace ls

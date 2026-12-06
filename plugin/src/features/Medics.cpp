@@ -1,4 +1,5 @@
-// Living Settlements -- pocs/Poc031_Medicos.cpp
+// Living Settlements -- features/Medics.cpp
+// (formerly pocs/Poc031_Medicos.cpp; moved in step 0.3, logic unchanged)
 // Papel MEDICO reconciliado. ASCII-only. So simbolos verificados:
 //   Character::addJob/getPermajob*/removePermajob      Character.h (H3/H11)
 //   MedicalSystem::needsFirstAidScoreTotal_*           MedicalSystem.h:223-224
@@ -6,7 +7,7 @@
 //   CharStats::getStat(STAT_MEDIC)                     Enums.h:657 (padrao Poc028)
 //   Tasker::subject (hand) -> getBuilding              Tasker.h/hand.h (padrao F8)
 // Escrita APENAS via OrderEmitter atras de writeGateOpen. Caps duros.
-#include "pocs/Poc031_Medicos.h"
+#include "features/Medics.h"
 #include "core/PocEnv.h"
 #include "core/Porters.h"
 #include "core/Diagnostics.h"
@@ -32,7 +33,7 @@
 #include <sstream>
 
 namespace ls {
-namespace pocs {
+namespace features {
 
 namespace {
 
@@ -188,7 +189,7 @@ bool rebuildWithMedicFirst(core::CoordMode mode, const core::WriteFence& fence,
 
 } // namespace
 
-void poc031MedicosTick(GameWorld* world) {
+void medicsTick(GameWorld* world) {
     if (!core::pocEnv().medicRole || world == 0) {
         return;
     }
@@ -351,5 +352,5 @@ void poc031MedicosTick(GameWorld* world) {
     }
 }
 
-} // namespace pocs
+} // namespace features
 } // namespace ls

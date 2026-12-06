@@ -20,10 +20,11 @@ static const float LS_POC_INTERVAL_SECONDS = 10.0f;
 static const float LS_POC002_RADIUS = 64.0f;
 static const int   LS_POC002_MAX_RESULTS = 256;
 
-// Toggles das provas técnicas
-static const bool LS_ENABLE_POC001 = true;  // enumerar personagens do jogador
-static const bool LS_ENABLE_POC002 = true;  // enumerar entidades da base
-static const bool LS_ENABLE_POC003 = true;  // detectar ameaca / identificar atacante
+// Probes (step 0.3): observation only, OFF by default. They read the game
+// and write to the log; turn one on here while developing.
+static const bool LS_PROBE_PLAYER_CHARACTERS = false; // probes/PlayerCharactersProbe (was POC-001)
+static const bool LS_PROBE_SETTLEMENT = false;        // probes/SettlementProbe (was POC-002)
+static const bool LS_PROBE_THREAT = false;            // probes/ThreatProbe (was POC-003)
 
 // POC-003: raio de varredura de personagens ao redor da base e teto de
 // resultados. A identificacao do atacante (getAllAttackers) INDEPENDE do
@@ -44,7 +45,7 @@ static const float LS_POC011_OFFSET_METERS = 4.0f; // deslocamento pedido
 // Retrato do trabalho + dominio em SOMBRA (reserva 5.1, debounce, ledger,
 // assignment). ZERO escrita. Fonte: docs/design/nucleo-de-trabalho.md.
 // -----------------------------------------------------------------
-static const bool  LS_ENABLE_POC020 = true;
+static const bool  LS_PROBE_WORK_SNAPSHOT = false; // probes/WorkSnapshotProbe (was POC-020)
 
 // GATE MESTRE DE ESCRITA. Fica false ate H1/H2 serem provados in-game
 // (Marco 2). Com false, o LifecycleGate nunca retorna OBSERVE_AND_ACT e
@@ -73,7 +74,10 @@ static const char* const LS_M0_TRACK_WORKER = "";
 // Marco 2 -- probe de ciclo de vida (prova H1/H2). Edge-loga os sinais
 // isLoadingFromASaveGame/gameResetting/isPaused/allThreadQueuesAreClear
 // ao longo de save/quit/new-game. So leitura.
-static const bool   LS_ENABLE_POC021 = true;
+// Kept ON on purpose: it logs only on a change (pause, load, save) and those
+// lines are the breadcrumbs used to read a crash (see
+// docs/refatoracao-2026-12/10-causa-do-travamento.md).
+static const bool   LS_PROBE_LIFECYCLE = true; // probes/LifecycleProbe (was POC-021)
 // allThreadQueuesAreClear alterna MUITO rapido (dezenas de vezes/s): nao
 // edge-logar; resumir a taxa de "filas limpas" a cada N ticks.
 static const int    LS_M2_SUMMARY_TICKS = 1800;

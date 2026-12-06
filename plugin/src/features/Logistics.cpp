@@ -1,4 +1,5 @@
-// Living Settlements -- pocs/Poc029_Carregador.cpp
+// Living Settlements -- features/Logistics.cpp
+// (formerly pocs/Poc029_Carregador.cpp; moved in step 0.3, logic unchanged)
 // CARREGADOR DIRIGIDO. ASCII-only. So simbolos verificados no header sweep:
 //   Character::setDestination (via OrderEmitter::emitPreposition, POC-011)
 //   Character::getInventory/getTotalCarryWeight        Character.h
@@ -21,7 +22,7 @@
 //   CONFIRM-HAUL-4 (degradacao): sem fonte transportavel -> linha de demanda
 //     ("e preciso PRODUZIR X") e nenhuma escrita; falha de perna -> aborta,
 //     libera reservas, cooldown (task_lifecycle FAILED).
-#include "pocs/Poc029_Carregador.h"
+#include "features/Logistics.h"
 #include "core/PocEnv.h"
 #include "core/Porters.h"
 #include "core/Demands.h"
@@ -61,7 +62,7 @@
 #include <sstream>
 
 namespace ls {
-namespace pocs {
+namespace features {
 
 namespace {
 
@@ -1659,7 +1660,7 @@ void processPlan(GameWorld* world, PlayerInterface* pl, TownBase* town,
 
 } // namespace
 
-void poc029CarregadorTick(GameWorld* world) {
+void logisticsTick(GameWorld* world) {
     if (world == 0 || g_disabled) {
         return;
     }
@@ -1841,5 +1842,5 @@ void poc029CarregadorTick(GameWorld* world) {
     core::demandsSet(g_demandLines);
 }
 
-} // namespace pocs
+} // namespace features
 } // namespace ls

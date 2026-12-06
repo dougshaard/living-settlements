@@ -1,7 +1,10 @@
-// Living Settlements -- pocs/Poc032_TerritoryProbe.h
-// Step 0.1 (docs/refatoracao-2026-12/16-plano-consolidado.md): read-only
-// territory probe. Every POC round it logs how many player bases exist and
-// the name of each one, plus where the reference character is standing.
+// Living Settlements -- core/Territory.h
+// (formerly pocs/Poc032_TerritoryProbe.h; moved in step 0.3, logic unchanged)
+// Read-only reading of the player's territory (steps 0.1 and 0.2 of
+// docs/refatoracao-2026-12/16-plano-consolidado.md). Every round it logs how
+// many player bases exist and the name of each one, plus where the reference
+// character is standing. The territory gate in TickHost decides on its answer,
+// which is why it lives in core/ and is always on, unlike the probes.
 //
 // Glossary (vision document, section 24):
 //   territory           -- place where the mod is allowed to act
@@ -9,13 +12,13 @@
 //   reference character -- first player character able to take orders
 //
 // READ ONLY: no job, order, item or state of the game is changed here.
-#ifndef LS_POCS_POC032_TERRITORYPROBE_H
-#define LS_POCS_POC032_TERRITORYPROBE_H
+#ifndef LS_CORE_TERRITORY_H
+#define LS_CORE_TERRITORY_H
 
 class GameWorld;
 
 namespace ls {
-namespace pocs {
+namespace core {
 
 struct TerritoryStatus {
     // false when the world could not be read this round (no player, no
@@ -28,9 +31,9 @@ struct TerritoryStatus {
 };
 
 // Call once per POC round, main thread only (ADR-014).
-TerritoryStatus poc032TerritoryProbe(GameWorld* world);
+TerritoryStatus readTerritory(GameWorld* world);
 
-} // namespace pocs
+} // namespace core
 } // namespace ls
 
-#endif // LS_POCS_POC032_TERRITORYPROBE_H
+#endif // LS_CORE_TERRITORY_H

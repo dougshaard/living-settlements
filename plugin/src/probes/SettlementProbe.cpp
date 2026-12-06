@@ -1,5 +1,6 @@
-﻿// Living Settlements — pocs/Poc002_EnumerarBase.cpp
-#include "pocs/Poc002_EnumerarBase.h"
+﻿// Living Settlements — probes/SettlementProbe.cpp
+// (formerly pocs/Poc002_EnumerarBase.cpp; moved in step 0.3, logic unchanged)
+#include "probes/SettlementProbe.h"
 #include "core/Diagnostics.h"
 #include "core/LsConfig.h"
 
@@ -18,7 +19,7 @@
 #include <cstdlib> // free() — cleanup do buffer do lektor (padrao oficial)
 
 namespace ls {
-namespace pocs {
+namespace probes {
 
 namespace {
 
@@ -64,7 +65,7 @@ Character* firstValidPlayerCharacter(GameWorld* world) {
 
 } // namespace
 
-void poc002Run(GameWorld* world) {
+void settlementProbe(GameWorld* world) {
     Character* anchor = firstValidPlayerCharacter(world);
     if (anchor == 0) {
         diag::log("POC-002: nenhum personagem do jogador disponivel");
@@ -189,5 +190,5 @@ void poc002Run(GameWorld* world) {
     }
 }
 
-} // namespace pocs
+} // namespace probes
 } // namespace ls

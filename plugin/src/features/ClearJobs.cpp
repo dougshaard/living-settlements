@@ -1,10 +1,11 @@
-// Living Settlements -- pocs/Poc030_LimparCargos.cpp
+// Living Settlements -- features/ClearJobs.cpp
+// (formerly pocs/Poc030_LimparCargos.cpp; moved in step 0.3, logic unchanged)
 // Limpeza total de permajobs do roster. ASCII-only. So simbolos verificados:
 //   Character::getPermajobCount/getPermajob/getPermajobName  Character.h
 //   remocao via adapters::emitRemovePermajob (choke unico, cerca de escrita)
 // Caps duros: orcamento de remocoes por rodada + guarda por personagem.
-#include "pocs/Poc030_LimparCargos.h"
-#include "pocs/Poc025_Organizador.h" // reset do ledger do organizador
+#include "features/ClearJobs.h"
+#include "features/Staffing.h" // reset do ledger do organizador
 #include "core/PocEnv.h"
 #include "core/Diagnostics.h"
 #include "core/LifecycleGate.h"
@@ -19,7 +20,7 @@
 #include <sstream>
 
 namespace ls {
-namespace pocs {
+namespace features {
 
 namespace {
 
@@ -33,7 +34,7 @@ int g_rounds = 0;
 
 } // namespace
 
-void poc030LimparCargosTick(GameWorld* world) {
+void clearJobsTick(GameWorld* world) {
     const core::PocEnvState& env = core::pocEnv();
     if (!env.clearJobs || world == 0) {
         return;
@@ -115,7 +116,7 @@ void poc030LimparCargosTick(GameWorld* world) {
     // Zera o ledger do organizador: sem isto, as estacoes que ele encheu
     // nesta sessao ficariam "cheias" para sempre (auditoria 27/07) e o
     // "recompoe a cidade" abaixo seria falso.
-    poc025ResetAssignments();
+    resetStaffingAssignments();
     std::ostringstream s;
     s << "LIMPEZA CONCLUIDA: " << g_totalRemoved << " cargo(s) removido(s) em "
       << g_rounds << " rodada(s); roster ZERADO. Orquestrador e Guarnicao "
@@ -126,5 +127,5 @@ void poc030LimparCargosTick(GameWorld* world) {
     core::pocEnvMutable().clearJobs = false; // desarma: acao unica por clique
 }
 
-} // namespace pocs
+} // namespace features
 } // namespace ls

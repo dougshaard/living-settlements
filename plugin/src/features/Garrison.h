@@ -1,4 +1,5 @@
-// Living Settlements -- pocs/Poc028_Guarnicao.h
+// Living Settlements -- features/Garrison.h
+// (formerly pocs/Poc028_Guarnicao.h; moved in step 0.3, logic unchanged)
 // GUARNICAO: primeira fatia do reconciliador de papeis (Fase B) construida
 // SO com primitivos provados in-game (POC-TUR-1/H11/Poc025). O que o jogo
 // nao faz sozinho: ESCOLHER, DISTRIBUIR e REBALANCEAR guardas de torre.
@@ -13,17 +14,17 @@
 //
 // Toggle: LS_GARRISON=1 no poc.txt (default OFF). Escrita SO via
 // OrderEmitter atras de writeGateOpen; cap de emissoes por rodada.
-#ifndef LS_POCS_POC028_GUARNICAO_H
-#define LS_POCS_POC028_GUARNICAO_H
+#ifndef LS_FEATURES_GARRISON_H
+#define LS_FEATURES_GARRISON_H
 
 class GameWorld;
 
 namespace ls {
-namespace pocs {
+namespace features {
 
-void poc028GuarnicaoTick(GameWorld* world);
+void garrisonTick(GameWorld* world);
 
-} // namespace pocs
+} // namespace features
 } // namespace ls
 
-#endif // LS_POCS_POC028_GUARNICAO_H
+#endif // LS_FEATURES_GARRISON_H

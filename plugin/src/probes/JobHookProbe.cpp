@@ -1,4 +1,5 @@
-// Living Settlements -- pocs/Poc024_JobHook.cpp
+// Living Settlements -- probes/JobHookProbe.cpp
+// (formerly pocs/Poc024_JobHook.cpp; moved in step 0.3, logic unchanged)
 // READ-ONLY em efeito: cada detour LOGA os argumentos e chama o original
 // (sem mudar comportamento). ASCII-only. So simbolos verificados (sec.0.2).
 // Objetivo: quando o jogador atribui uma mina pela UI, ver EXATAMENTE qual
@@ -6,7 +7,7 @@
 // Padrao de hook de metodo copiado do RE_Kenshi (Bugs.cpp: LoadingWindow::hide):
 //   AddHook(GetRealAddress(&Class::method), detour, &orig); detour tem `this`
 //   como 1o parametro (ABI x64: rcx=this). So funcoes NAO-virtuais (estas sao).
-#include "pocs/Poc024_JobHook.h"
+#include "probes/JobHookProbe.h"
 #include "core/LsConfig.h"
 #include "core/Diagnostics.h"
 
@@ -24,7 +25,7 @@
 #include <sstream>
 
 namespace ls {
-namespace pocs {
+namespace probes {
 
 namespace {
 
@@ -103,5 +104,5 @@ bool installJobHooks() {
     return ok;
 }
 
-} // namespace pocs
+} // namespace probes
 } // namespace ls

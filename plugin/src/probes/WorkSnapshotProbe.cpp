@@ -1,6 +1,7 @@
-// Living Settlements -- pocs/Poc020_RetratoTrabalho.cpp
+// Living Settlements -- probes/WorkSnapshotProbe.cpp
+// (formerly pocs/Poc020_RetratoTrabalho.cpp; moved in step 0.3, logic unchanged)
 // Marco 0: leitura OBSERVE_ONLY + dominio em SOMBRA. ASCII-only.
-#include "pocs/Poc020_RetratoTrabalho.h"
+#include "probes/WorkSnapshotProbe.h"
 #include "core/Diagnostics.h"
 #include "core/LsConfig.h"
 #include "core/LifecycleGate.h"
@@ -24,7 +25,7 @@
 #include <cmath>
 
 namespace ls {
-namespace pocs {
+namespace probes {
 
 namespace {
 
@@ -51,7 +52,7 @@ const char* prodName(int p) {
 
 } // namespace
 
-void poc020Run(GameWorld* world) {
+void workSnapshotProbe(GameWorld* world) {
     ++g_round;
 
     // (1) Gate de LEITURA fail-closed (antes de qualquer enumeracao; 5.2).
@@ -322,5 +323,5 @@ void poc020Run(GameWorld* world) {
     }
 }
 
-} // namespace pocs
+} // namespace probes
 } // namespace ls

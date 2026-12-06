@@ -1,4 +1,5 @@
-// Living Settlements -- pocs/Poc031_Medicos.h
+// Living Settlements -- features/Medics.h
+// (formerly pocs/Poc031_Medicos.h; moved in step 0.3, logic unchanged)
 // -----------------------------------------------------------------
 // MEDICOS COMO PAPEL RECONCILIADO (pedido do dono, 17/07: "76 feridos
 // no chao e nao estamos fazendo nada"). A POC-026 e observacao
@@ -24,20 +25,20 @@
 // - toda escrita via OrderEmitter atras da cerca; caps duros; nunca
 //   remove medicos excedentes (aditivo; sem ferido o cargo cede).
 // -----------------------------------------------------------------
-#ifndef LS_POCS_POC031_MEDICOS_H
-#define LS_POCS_POC031_MEDICOS_H
+#ifndef LS_FEATURES_MEDICS_H
+#define LS_FEATURES_MEDICS_H
 
 class GameWorld;
 
 namespace ls {
-namespace pocs {
+namespace features {
 
 // Chamar toda rodada (main thread), ANTES do Orquestrador: o papel de
 // medico reivindica os melhores candidatos antes da producao consumir
 // os livres. Age quando pocEnv().medicRole esta ligado.
-void poc031MedicosTick(GameWorld* world);
+void medicsTick(GameWorld* world);
 
-} // namespace pocs
+} // namespace features
 } // namespace ls
 
-#endif // LS_POCS_POC031_MEDICOS_H
+#endif // LS_FEATURES_MEDICS_H

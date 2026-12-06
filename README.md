@@ -87,7 +87,9 @@ Organização do código:
 plugin/src/core/      tick, diagnóstico, checagem de versão, gate de ciclo de vida
 plugin/src/domain/    o núcleo puro e testável (sem nenhuma dependência do KenshiLib)
 plugin/src/adapters/  a ponte entre o jogo e o núcleo (leitura e escrita)
-plugin/src/pocs/      provas de leitura e de escrita rodadas no jogo
+plugin/src/features/  o produto: logística, trabalho, guarnição, médicos, limpeza de cargos
+plugin/src/probes/    sondas de observação (só leem e escrevem no log; desligadas por padrão)
+plugin/src/pocs/      experimentos antigos de escrita, desligados (011, 022, 026, 027)
 tests/unit/           testes do núcleo
 plugin/package/       arquivos de distribuição do mod
 ```

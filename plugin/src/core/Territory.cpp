@@ -1,5 +1,6 @@
-// Living Settlements -- pocs/Poc032_TerritoryProbe.cpp
-#include "pocs/Poc032_TerritoryProbe.h"
+// Living Settlements -- core/Territory.cpp
+// (formerly pocs/Poc032_TerritoryProbe.cpp; moved in step 0.3, logic unchanged)
+#include "core/Territory.h"
 #include "core/Diagnostics.h"
 
 #include <kenshi/Globals.h>         // shou (Globals.h:36)
@@ -12,12 +13,12 @@
 #include <kenshi/util/lektor.h>
 
 #include <cstdint>
-#include <cstdlib> // free() -- same lektor cleanup as Poc002_EnumerarBase.cpp
+#include <cstdlib> // free() -- same lektor cleanup as probes/SettlementProbe.cpp
 #include <sstream>
 #include <string>
 
 namespace ls {
-namespace pocs {
+namespace core {
 
 namespace {
 
@@ -42,8 +43,8 @@ const char* townTypeName(int t) {
 }
 
 // Same rule the orchestrator, garrison and hauler already use for their
-// anchor (Poc025_Organizador.cpp:100, Poc028_Guarnicao.cpp:75,
-// Poc029_Carregador.cpp:168), so the probe looks at the same character.
+// anchor (eligible() in features/Staffing.cpp, Garrison.cpp and
+// Logistics.cpp), so the gate looks at the same character.
 bool eligible(Character* c) {
     return c != 0 && c->isAnimal() == 0 && !c->isDead() && !c->isUnconcious()
         && c->canTakePlayerOrdersAtThisTime();
@@ -65,7 +66,7 @@ Character* referenceCharacter(PlayerInterface* pl) {
 
 } // namespace
 
-TerritoryStatus poc032TerritoryProbe(GameWorld* world) {
+TerritoryStatus readTerritory(GameWorld* world) {
     TerritoryStatus st;
     st.known = false;
     st.playerBaseCount = 0;
@@ -167,7 +168,7 @@ TerritoryStatus poc032TerritoryProbe(GameWorld* world) {
     }
 
     // lektor has no destructor (lektor.h): release the buffer the game
-    // allocated, as Poc002_EnumerarBase.cpp does after getObjectsWithinSphere.
+    // allocated, as probes/SettlementProbe.cpp does after getObjectsWithinSphere.
     if (bases.stuff != 0) {
         free(bases.stuff);
         bases.stuff = 0;
@@ -177,5 +178,5 @@ TerritoryStatus poc032TerritoryProbe(GameWorld* world) {
     return st;
 }
 
-} // namespace pocs
+} // namespace core
 } // namespace ls

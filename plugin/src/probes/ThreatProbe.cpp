@@ -1,4 +1,5 @@
-// Living Settlements -- pocs/Poc003_DetectarAmeaca.cpp
+// Living Settlements -- probes/ThreatProbe.cpp
+// (formerly pocs/Poc003_DetectarAmeaca.cpp; moved in step 0.3, logic unchanged)
 // POC-003: deteccao de ameaca e identificacao do atacante (LEITURA).
 //
 // Motivacao (achado do 1o run in-game): as POCs 001/002 so olhavam
@@ -18,7 +19,7 @@
 //
 // Tudo LEITURA; nenhuma escrita. Identidade sempre por hand/nome, nunca por
 // indice (achado do 1o run: a lista reordena).
-#include "pocs/Poc003_DetectarAmeaca.h"
+#include "probes/ThreatProbe.h"
 #include "core/Diagnostics.h"
 #include "core/LsConfig.h"
 
@@ -38,7 +39,7 @@
 #include <cstdlib> // free() -- cleanup do buffer preenchido pelo jogo
 
 namespace ls {
-namespace pocs {
+namespace probes {
 
 namespace {
 
@@ -64,7 +65,7 @@ std::string factionNameOf(Character* c) {
 
 } // namespace
 
-void poc003Run(GameWorld* world) {
+void threatProbe(GameWorld* world) {
     Character* anchor = firstValidPlayerCharacter(world);
     if (anchor == 0) {
         diag::log("POC-003: nenhum personagem do jogador disponivel");
@@ -219,5 +220,5 @@ void poc003Run(GameWorld* world) {
     }
 }
 
-} // namespace pocs
+} // namespace probes
 } // namespace ls

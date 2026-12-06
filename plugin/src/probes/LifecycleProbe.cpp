@@ -1,4 +1,5 @@
-// Living Settlements -- pocs/Poc021_LifecycleProbe.cpp
+// Living Settlements -- probes/LifecycleProbe.cpp
+// (formerly pocs/Poc021_LifecycleProbe.cpp; moved in step 0.3, logic unchanged)
 // Marco 2: edge-log dos sinais de EVENTO (load/reset/paused) + resumo da
 // taxa de filas-limpas. ASCII-only.
 //
@@ -6,7 +7,7 @@
 // carga (com o jogo pausado) e volta a 0 ao entrar no jogo -> sinal limpo.
 // Ja allThreadQueuesAreClear alterna dezenas de vezes/s -> NAO edge-logar
 // (floodava o log e custava frame-time); vira um resumo por janela.
-#include "pocs/Poc021_LifecycleProbe.h"
+#include "probes/LifecycleProbe.h"
 #include "core/Diagnostics.h"
 #include "core/LsConfig.h"
 #include "core/LifecycleGate.h"
@@ -18,7 +19,7 @@
 #include <sstream>
 
 namespace ls {
-namespace pocs {
+namespace probes {
 
 namespace {
 
@@ -49,7 +50,7 @@ unsigned long g_wfBlockUnavail = 0;  // singleton ausente (-1): nem save nem fil
 
 } // namespace
 
-void poc021Probe(GameWorld* world) {
+void lifecycleProbe(GameWorld* world) {
     if (world == 0) {
         return;
     }
@@ -171,5 +172,5 @@ void poc021Probe(GameWorld* world) {
     }
 }
 
-} // namespace pocs
+} // namespace probes
 } // namespace ls

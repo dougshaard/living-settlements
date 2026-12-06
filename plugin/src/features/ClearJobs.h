@@ -1,4 +1,5 @@
-// Living Settlements -- pocs/Poc030_LimparCargos.h
+// Living Settlements -- features/ClearJobs.h
+// (formerly pocs/Poc030_LimparCargos.h; moved in step 0.3, logic unchanged)
 // -----------------------------------------------------------------
 // LIMPEZA TOTAL DE CARGOS (pedido do dono, 16/07): um botao no painel
 // remove TODOS os permajobs do roster para o Orquestrador/Guarnicao
@@ -13,21 +14,21 @@
 // zerar; (d) idempotente: cerca fechou no meio = continua na proxima
 // rodada, sem perder nem repetir nada.
 // -----------------------------------------------------------------
-#ifndef LS_POCS_POC030_LIMPARCARGOS_H
-#define LS_POCS_POC030_LIMPARCARGOS_H
+#ifndef LS_FEATURES_CLEARJOBS_H
+#define LS_FEATURES_CLEARJOBS_H
 
 class GameWorld;
 
 namespace ls {
-namespace pocs {
+namespace features {
 
 // Chamar toda rodada (main thread), ANTES do Orquestrador/Guarnicao:
 // assim a mesma rodada que termina a limpeza ja recompoe a cidade.
 // So age quando pocEnv().clearJobs esta armado (botao do painel);
 // desarma sozinho ao concluir.
-void poc030LimparCargosTick(GameWorld* world);
+void clearJobsTick(GameWorld* world);
 
-} // namespace pocs
+} // namespace features
 } // namespace ls
 
-#endif // LS_POCS_POC030_LIMPARCARGOS_H
+#endif // LS_FEATURES_CLEARJOBS_H
