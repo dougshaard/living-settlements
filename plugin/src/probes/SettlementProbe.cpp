@@ -72,13 +72,15 @@ void settlementProbe(GameWorld* world) {
         return;
     }
 
-    // Assentamento corrente (FACT-012: TownBase é o assentamento nativo;
-    // base do jogador = TOWN_OUTPOST).
+    // Assentamento corrente (FACT-012: TownBase é o assentamento nativo).
+    // isOutpost() NAO significa "base do jogador": em 06/12/2026 devolveu
+    // true para "O Centro" e "Posto Intermediário", cidades de NPC. Quem
+    // responde "e do jogador?" e core/Territory (TownList::getAllTownsOf).
     TownBase* town = anchor->getCurrentTownLocation();
     if (town != 0) {
         std::ostringstream tline;
         tline << "POC-002: assentamento \"" << town->getKnownName() << "\""
-              << (town->isOutpost() ? " (outpost do jogador)" : "")
+              << (town->isOutpost() ? " (isOutpost=1)" : "")
               << " alarme=" << alarmName(static_cast<int>(town->getAlarmState()));
         diag::log(tline.str());
     } else {
