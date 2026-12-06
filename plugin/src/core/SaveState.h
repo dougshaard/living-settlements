@@ -1,28 +1,38 @@
 // Living Settlements -- core/SaveState.h
-// The mod state, kept INSIDE the save (ADR-032). Started as the POC of step
-// 0.4; step 0.5 added the area states, the base confirmation and the menu
-// language (docs/refatoracao-2026-12/16-plano-consolidado.md).
+// The state of the mod, kept INSIDE the save (ADR-032). Since ADR-029 this is
+// the only place where the configuration of a colony lives: nothing is read
+// from poc.txt or declaracoes.txt any more.
 //
-// What is kept (schema 2):
-//   residents       -- "Morador" (ADR-034), as the text of each character's
-//                      hand (ADR-024 is still a proposal; this is its POC);
-//   area states     -- Desligado / Observando / Agindo for each area (ADR-035);
-//   base confirmed  -- the player pressed "Confirmar e comecar" in the menu;
-//   language        -- menu language chosen in Ajustes (ADR-037);
-//   save counter    -- how many times this save was written.
+// What one world remembers (schema 3):
+//   - residents: who the player marked (ADR-034), the role of each one and
+//     the hauler post of each one;
+//   - the hauler posts (buildings the player declared);
+//   - the state of each area: Desligado / Observando / Agindo (ADR-035);
+//   - whether the player confirmed the base;
+//   - the jobs the mod gave (so they can be given back, and so a job removed
+//     by hand is noticed: ADR-036);
+//   - the vetoes (ADR-036) and the refused proposals;
+//   - counters shown in the menu (deliveries, jobs given).
+// The menu language is kept too, but it is not per world: the last one set
+// or loaded stays for the session.
 //
-// How (pattern of the official WorldStates example):
-//   save -> hook on FactionManager::saveGameState: one GameData record of our
-//           own type is created in the save container;
-//   load -> hook on GameWorld::loadAllPlatoons: the record is read back from
-//           GameWorld::savedata.
+// How it is stored, following the official example
+// KenshiLib_Examples/WorldStates/WorldStates.cpp:214-251:
+//   save : hook on FactionManager::saveGameState (kenshi/Faction.h:176) adds
+//          one GameData record of our own type to the save container;
+//   load : hook on GameWorld::loadAllPlatoons (kenshi/GameWorld.h:231) reads
+//          the record back from GameWorld::savedata (kenshi/GameWorld.h:99).
+// Characters and buildings are identified by hand::toString() (ADR-024).
 //
-// Threading: the two hooks may run outside the main thread, so they never log
-// and never touch the game beyond their own record; they hand results to the
-// main thread, which logs them in saveStateFrame(). Every other function here
-// is main thread only.
+// Threading: the two hooks may run outside the main thread. They touch only
+// the state below, under a lock, and never write to the log. They leave a
+// report for the main thread, which logs it in saveStateFrame(). Every other
+// function here is main thread only.
 #ifndef LS_CORE_SAVESTATE_H
 #define LS_CORE_SAVESTATE_H
+
+#include <string>
+#include <vector>
 
 class GameWorld;
 class Character;
@@ -31,7 +41,7 @@ class hand;
 namespace ls {
 namespace core {
 
-// Glossary (vision document, section 24): Area, Desligado, Observando, Agindo.
+// The areas of the mod (glossary, section 24 of the vision document: Area).
 enum Area {
     AREA_WORK = 0,
     AREA_LOGISTICS = 1,
@@ -40,25 +50,79 @@ enum Area {
     AREA_COUNT = 4
 };
 
+// ADR-035. Values are stored in the save: do not renumber.
 enum AreaState {
-    AREA_OFF = 0,        // Desligado: does not run
-    AREA_OBSERVING = 1,  // Observando: must not change the game
-    AREA_ACTING = 2      // Agindo: acts on its own
+    AREA_OFF = 0,        // Desligado: the area does nothing
+    AREA_OBSERVING = 1,  // Observando: proposes and waits for the player
+    AREA_ACTING = 2      // Agindo: acts by itself
 };
 
+// Role of a resident (glossary: Papel). Stored in the save: do not renumber.
+enum Role {
+    ROLE_FREE = 0,       // Livre: Work, Defense and Health may use the person
+    ROLE_WORKER = 1,     // Trabalhador: only Work
+    ROLE_CARRIER = 2,    // Carregador: only Logistics (dedicated hauler)
+    ROLE_GUARD = 3,      // Guarda: only Defense
+    ROLE_MEDIC = 4,      // Medico: only Health
+    ROLE_OUTSIDE = 5,    // Fora do mod: lives here, the mod never touches
+    ROLE_COUNT = 6
+};
+
+// ADR-037. Stored in the save: do not renumber.
 enum LanguageSetting {
     LANG_FOLLOW_GAME = 0,
     LANG_PT_BR = 1,
     LANG_EN = 2
 };
 
-// Installs the save and load hooks. Call once in startPlugin. A failure does
-// not stop the plugin: the mod just does not persist anything.
-bool installSaveStateHooks();
+// A building the player declared as a hauler post. key = uid of the building,
+// or "pos:x,y,z" when the building has no uid.
+struct PostRecord {
+    std::string key;
+    std::string name;
+    float       x, y, z;
+    PostRecord() : x(0), y(0), z(0) {}
+};
 
-// The state every area starts in when a world has no record of the mod.
-// Call once in startPlugin, before any world exists.
-void setAreaDefaults(const AreaState defaults[AREA_COUNT]);
+// One permanent job the mod gave (glossary: Cargo do mod).
+struct JobRecord {
+    std::string worker;      // hand::toString() of the person
+    std::string subject;     // hand::toString() of the place; "" = none
+    int         emitTask;    // TaskType the feature asked for
+    int         storedTask;  // TaskType the game keeps in the permajob list
+    int         area;        // Area that gave it
+    std::string workerName;
+    std::string subjectName;
+    JobRecord() : emitTask(0), storedTask(0), area(0) {}
+};
+
+// Why a veto exists. Stored in the save: do not renumber.
+enum VetoKind {
+    VETO_REMOVED_BY_HAND = 0,  // the player removed a job the mod gave (ADR-036)
+    VETO_REFUSED = 1           // the player refused the proposal in the menu
+};
+
+// "Never put this person on this job at this place" (glossary: Veto).
+struct VetoRecord {
+    std::string worker;
+    std::string subject;     // "" = none
+    int         task;        // TaskType the feature asks for
+    int         kind;        // VetoKind
+    std::string workerName;
+    std::string subjectName;
+    VetoRecord() : task(0), kind(0) {}
+};
+
+// Counters shown in the menu. Stored in the save: do not renumber.
+enum Counter {
+    COUNTER_DELIVERIES = 0,       // hauls that ended with the items delivered
+    COUNTER_ITEMS_DELIVERED = 1,  // units delivered by those hauls
+    COUNTER_JOBS_GIVEN = 2,       // permanent jobs the mod gave
+    COUNTER_COUNT = 3
+};
+
+// ---------------- lifecycle ----------------
+bool installSaveStateHooks();
 
 // Every frame (cheap): logs what the hooks did since the last frame.
 // Returns true when another world just became the current one (a save was
@@ -70,35 +134,68 @@ bool saveStateFrame(GameWorld* world);
 // and logs the result (the ADR-024 evidence).
 void saveStateRound(GameWorld* world);
 
-// The title screen is up: no world is loaded, so the state of the previous
-// world is dropped. The language choice is kept (it belongs to the player,
-// not to a world).
+// Title screen: no world is loaded, so the state of the previous world is
+// dropped (each save carries its own). The language setting is kept.
 void resetStateForTitle();
 
-// ---- residents (ADR-034) ----
-// Marks or unmarks; returns true when the character is a resident afterwards.
+// ---------------- residents and roles (ADR-034) ----------------
+// Flips "resident" for a character. Returns the new value. A new resident
+// starts with the role Livre.
 bool toggleResident(Character* c);
 bool toggleResidentHand(const hand& h, const char* nameForLog);
 bool isResident(Character* c);
 bool isResidentHand(const hand& h);
 int  residentCount();
 
-// ---- areas (ADR-035) ----
-AreaState areaState(Area a);
-void setAreaState(Area a, AreaState s);
+Role roleOfHand(const hand& h);          // ROLE_OUTSIDE when not a resident
+void setRoleHand(const hand& h, Role r, const char* nameForLog);
+int  roleCount(Role r);
+// True when the area may give work to this character: a resident whose role
+// allows it. This is the one filter every feature applies.
+bool mayWorkIn(Character* c, Area a);
+bool roleAllowsArea(Role r, Area a);
+const char* roleLogName(Role r);
+
+// ---------------- hauler posts ----------------
+std::vector<PostRecord> postRecords();
+void declarePostRecord(const PostRecord& p);    // idempotent by key
+void undeclarePostRecord(const std::string& key);
+// The post of a hauler ("" = none).
+std::string postOfHand(const hand& h);
+void setPostOfHand(const hand& h, const std::string& postKey);
+
+// ---------------- areas (ADR-035) ----------------
+AreaState   areaState(Area a);
+void        setAreaState(Area a, AreaState s);
 const char* areaLogName(Area a);
 const char* areaStateLogName(AreaState s);
 
-// ---- base confirmation ----
+// ---------------- base ----------------
 bool baseConfirmed();
 void setBaseConfirmed(bool confirmed);
 
-// ---- menu language (ADR-037) ----
-LanguageSetting languageSetting();
-void setLanguageSetting(LanguageSetting l);
+// ---------------- jobs the mod gave, vetoes ----------------
+// Plain storage; the rules live in core/JobLedger.
+std::vector<JobRecord> jobRecords();
+void replaceJobRecords(const std::vector<JobRecord>& jobs);
+void addJobRecord(const JobRecord& j);
+std::vector<VetoRecord> vetoRecords();
+int  vetoCount();
+bool addVetoRecord(const VetoRecord& v);        // false when already there or full
+void removeVetoRecord(const std::string& worker, const std::string& subject,
+                      int task);
+bool hasVetoRecord(const std::string& worker, const std::string& subject,
+                   int task);
 
-// Grows by one on every change of the state (clicks, load, reset). The menu
-// repaints when it sees a new value.
+// ---------------- counters ----------------
+int  counter(Counter c);
+void addCounter(Counter c, int n);
+
+// ---------------- language (ADR-037) ----------------
+LanguageSetting languageSetting();
+void            setLanguageSetting(LanguageSetting l);
+
+// Changes every time something above changes (the menu repaints on it).
 unsigned int stateRevision();
 
 } // namespace core

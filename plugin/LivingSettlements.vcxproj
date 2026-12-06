@@ -92,10 +92,11 @@
     <ClCompile Include="src\core\VersionGate.cpp" />
     <ClCompile Include="src\core\LifecycleGate.cpp" />
     <ClCompile Include="src\core\RunSwitches.cpp" />
-    <ClCompile Include="src\core\Porters.cpp" />
+    <ClCompile Include="src\core\Roster.cpp" />
     <ClCompile Include="src\core\Demands.cpp" />
     <ClCompile Include="src\core\SaveState.cpp" />
     <ClCompile Include="src\core\Proposals.cpp" />
+    <ClCompile Include="src\core\JobLedger.cpp" />
     <ClCompile Include="src\domain\ReservationManager.cpp" />
     <ClCompile Include="src\domain\WorkModel.cpp" />
     <ClCompile Include="src\domain\OperatorReconciler.cpp" />
@@ -105,6 +106,8 @@
     <ClCompile Include="src\domain\IntentLedger.cpp" />
     <ClCompile Include="src\domain\Assignment.cpp" />
     <ClCompile Include="src\domain\StockPolicy.cpp" />
+    <ClCompile Include="src\domain\Requests.cpp" />
+    <ClCompile Include="src\features\BaseSurvey.cpp" />
     <ClCompile Include="src\adapters\SnapshotBuilder.cpp" />
     <ClCompile Include="src\adapters\OrderEmitter.cpp" />
     <ClCompile Include="src\probes\PlayerCharactersProbe.cpp" />
@@ -132,10 +135,11 @@
     <ClInclude Include="src\core\VersionGate.h" />
     <ClInclude Include="src\core\LifecycleGate.h" />
     <ClInclude Include="src\core\RunSwitches.h" />
-    <ClInclude Include="src\core\Porters.h" />
+    <ClInclude Include="src\core\Roster.h" />
     <ClInclude Include="src\core\Demands.h" />
     <ClInclude Include="src\core\SaveState.h" />
     <ClInclude Include="src\core\Proposals.h" />
+    <ClInclude Include="src\core\JobLedger.h" />
     <ClInclude Include="src\domain\ReservationManager.h" />
     <ClInclude Include="src\domain\WorkModel.h" />
     <ClInclude Include="src\domain\OperatorReconciler.h" />
@@ -145,6 +149,9 @@
     <ClInclude Include="src\domain\IntentLedger.h" />
     <ClInclude Include="src\domain\Assignment.h" />
     <ClInclude Include="src\domain\StockPolicy.h" />
+    <ClInclude Include="src\adapters\BuildingKey.h" />
+    <ClInclude Include="src\domain\Requests.h" />
+    <ClInclude Include="src\features\BaseSurvey.h" />
     <ClInclude Include="src\adapters\SnapshotBuilder.h" />
     <ClInclude Include="src\adapters\OrderEmitter.h" />
     <ClInclude Include="src\probes\PlayerCharactersProbe.h" />

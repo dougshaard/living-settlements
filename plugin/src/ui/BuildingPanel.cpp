@@ -8,7 +8,8 @@
 // servem de LINHAS DE TEXTO (renderizam legenda; nenhum StaticText a adivinhar).
 #include "ui/BuildingPanel.h"
 #include "core/Diagnostics.h"
-#include "core/Porters.h"
+#include "core/Roster.h"
+#include "adapters/BuildingKey.h"
 
 #include <kenshi/GameWorld.h>
 #include <kenshi/PlayerInterface.h>
@@ -48,19 +49,7 @@ bool           g_curPostOK = false; // predio corrente serve de posto (casa/abri
 // Chave estavel do predio: uid quando ha; senao a POSICAO (predios
 // estruturais nao tem uid). Mesma regra em todo lugar que identifica predio.
 std::string buildingKey(Building* b) {
-    std::string key;
-    InstanceID* iid = b->getInstanceID();
-    if (iid != 0) {
-        key = iid->uid;
-    }
-    if (key.empty()) {
-        Ogre::Vector3 p = b->getPosition();
-        std::ostringstream k;
-        k << "pos:" << static_cast<int>(p.x) << "," << static_cast<int>(p.y)
-          << "," << static_cast<int>(p.z);
-        key = k.str();
-    }
-    return key;
+    return adapters::buildingKey(b);
 }
 
 // DICIONARIO RIGIDO (dono, 28/07: "dicionario mais rigido... do que ir por
@@ -154,7 +143,8 @@ std::string fingerprint(Building* b) {
       << " prod=" << (b->getProductionBuilding() != 0 ? 1 : 0)
       << " armazem=" << (b->getFunctionStuff() != 0 ? 1 : 0)
       << " desig=" << static_cast<int>(b->getBuildingDesignation())
-      << " porta=" << (b->isDoor() ? 1 : 0);
+      << " porta=" << (b->isDoor() ? 1 : 0)
+      << " pronto=" << (adapters::buildingComplete(b) ? 1 : 0);
     Building* par = b->doorParentBuilding();
     if (par != 0 && par != b) {
         s << " PAI[" << classLabel(par->getBuildingClass())
@@ -207,12 +197,26 @@ void onWindowButton(MyGUI::Window* sender, const std::string& button) {
 // Cria a janela UMA vez (lazy; a UI do jogo tem que estar de pe). Retorna
 // se esta pronta.
 bool ensureBuilt() {
-    if (g_built) {
-        return g_win != 0;
-    }
     MyGUI::Gui* gui = MyGUI::Gui::getInstancePtr();
     if (gui == 0) {
         return false; // ainda sem GUI (title screen nao construiu)
+    }
+    if (g_built) {
+        // The game destroys its UI when it goes back to the title screen:
+        // a window built in the previous session is a dead pointer. Ask
+        // MyGUI whether it still exists (MyGUI_Gui.h:104) before using it.
+        if (g_win != 0 && gui->findWidgetT("LSBuildingPanel", false) != 0) {
+            return true;
+        }
+        g_built = false;
+        g_win = 0;
+        for (int i = 0; i < PB_ROWS; ++i) {
+            g_row[i] = 0;
+        }
+        g_postBtn = 0;
+        g_closedKey.clear();
+        diag::log("PAINEL-PREDIO: a janela da sessao anterior nao existe "
+                  "mais -- criada de novo");
     }
     g_win = gui->createWidgetReal<MyGUI::Window>(
         "Kenshi_WindowCX", 0.40f, 0.32f, 0.23f, 0.30f,
@@ -282,7 +286,7 @@ void showFor(Building* b) {
         g_row[0]->setCaption(s.str());
     }
     {
-        std::ostringstream s; s << "UID: " << (uid.empty() ? "(em obra?)" : uid);
+        std::ostringstream s; s << "UID: " << (uid.empty() ? "(o jogo nao deu uid)" : uid);
         g_row[1]->setCaption(s.str());
     }
     {

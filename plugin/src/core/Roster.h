@@ -1,23 +1,21 @@
-// Living Settlements -- core/Porters.h
-// -----------------------------------------------------------------
-// REGISTRO DE CARREGADORES DECLARADOS (decisao do dono, 17/07): quem
-// transporta e DECLARACAO DO JOGADOR (diretriz 11), via aba do painel
-// -- nao permajob (nao existe permajob p/ 300 baus; o transporte e
-// dirigido pelo mod). O Organizador ganha uma secao de pensamento
-// ISOLADA: carregador declarado sai do pool de producao, da guarnicao
-// e do plantao medico; o carregador (Poc029) recruta SO daqui, sem
-// filtro de distancia (carregador atravessa a base).
+// Living Settlements -- core/Roster.h
+// (formerly core/Porters.h. The declarations it kept in a sidecar file,
+// declaracoes.txt, now live in the save: core/SaveState, ADR-029/032.)
 //
-// Identidade por HAND (index+serial; ADR-015) -- nome nao identifica
-// (roster grande duplica nomes; bug real de 17/07). Estado de SESSAO
-// (runtime-only); persistencia das declaracoes e a pergunta aberta
-// dir.15d (sidecar), fora deste modulo.
+// Two things the features and the menu ask about the player's people:
+//   - haulers and their posts. A hauler is a resident with the role
+//     Carregador (core::ROLE_CARRIER); a post is a building the player
+//     declared, where idle haulers wait;
+//   - the roster mirror: a cheap copy of the player's characters, refreshed
+//     by the tick, so the menu NEVER reads the world.
+// Characters are identified by hand::toString() (ADR-024); hand::operator==
+// does not match in game (bug of 2026-07-17).
 //
-// Threading: main thread only (GUI e POCs rodam ambas nela; ADR-014).
-// A GUI so mexe NESTE estado (nenhuma escrita de jogo no clique).
-// -----------------------------------------------------------------
-#ifndef LS_CORE_PORTERS_H
-#define LS_CORE_PORTERS_H
+// Main thread only.
+#ifndef LS_CORE_ROSTER_H
+#define LS_CORE_ROSTER_H
+
+#include "core/SaveState.h"   // Role, PostRecord
 
 #include <kenshi/util/hand.h>
 
@@ -30,70 +28,44 @@ class Character;
 namespace ls {
 namespace core {
 
-// POSTO DE CARREGADOR (decisao do dono 17/07): um PREDIO declarado onde
-// carregadores esperam tarefas. Chave = uid do predio, ou "pos:x,y,z" quando
-// o predio estrutural nao tem uid (achado in-game). O carregador ocioso volta
-// ao posto -> fica pre-posicionado; "livre mais perto da fonte" ja escolhe o
-// posto certo. E o 1o edificio ESPECIAL declarado (molde de quartel/hospital).
-struct PostEntry {
-    std::string key;
-    std::string name;
-    float       x, y, z;
-    PostEntry() : x(0), y(0), z(0) {}
-};
+typedef PostRecord PostEntry;
 
-// Uma linha do roster p/ a GUI (snapshot barato refrescado pelo tick;
-// a GUI NUNCA le o mundo diretamente -- so este espelho).
+// One line of the roster for the menu.
 struct RosterEntry {
     hand        h;
     std::string name;
-    bool        porter;
-    std::string postKey;  // posto atribuido ("" = sem posto)
-    std::string postName; // nome do posto (p/ a GUI)
-    RosterEntry() : porter(false) {}
+    bool        resident;
+    Role        role;       // ROLE_OUTSIDE when not a resident
+    bool        porter;     // role == ROLE_CARRIER
+    std::string postKey;    // post of a hauler ("" = none)
+    std::string postName;
+    RosterEntry() : resident(false), role(ROLE_OUTSIDE), porter(false) {}
 };
 
-// O char esta declarado carregador? (comparacao por hand)
+// Is the character a hauler (resident with the role Carregador)?
 bool isPorter(Character* c);
+int  porterCount();
 
-// Alterna a declaracao (chamado pelo clique da GUI; so estado do mod).
-void togglePorter(const hand& h);
-
-int porterCount();
-
-// ---- Saude das declaracoes (diretriz 20: o mod AVISA o que precisa) ----
-// Carregadores declarados em sessao anterior que AINDA nao casaram com um
-// personagem deste mundo (podem nao existir no save carregado). A GUI/quadro
-// de demandas mostra para o jogador decidir (esperar/limpar).
-int  pendingPorterCount();
-void pendingPorterNames(std::vector<std::string>& out, int maxNames);
-
-// ---- Postos ----
-// Declara/remove um predio como posto (idempotente; chave = uid ou pos).
+// ---- posts ----
 void declarePost(const std::string& key, const std::string& name,
                  float x, float y, float z);
 void undeclarePost(const std::string& key);
 bool isPost(const std::string& key);
 int  postCount();
-const std::vector<PostEntry>& posts();
+std::vector<PostEntry> posts();
 
-// ---- Atribuicao carregador -> posto (manual; decisao do dono) ----
-// Cicla o carregador pelos postos declarados: sem-posto -> posto1 -> ... ->
-// sem-posto. Picker manual simples (poucos postos). No-op se h invalido.
+// ---- hauler -> post (manual) ----
+// Cycles the hauler through the declared posts: none -> post 1 -> ... -> none.
 void cyclePorterPost(const hand& h);
-// Chave/nome do posto do carregador ("" se nenhum).
 std::string porterPostKey(const hand& h);
 std::string porterPostName(const hand& h);
-// Posicao do posto do carregador; false se sem posto/posto sumiu.
+// Position of the hauler's post; false when it has none or the post is gone.
 bool porterPostPos(const hand& h, float& x, float& y, float& z);
 
-// Refresca o espelho do roster (tick, main thread; cap duro; ignora
-// animais). Nao-op se o mundo/roster nao esta de pe.
+// ---- roster mirror ----
+// Refreshes the mirror (tick, main thread; hard cap; animals are skipped).
 void refreshRoster(GameWorld* world);
-
-// Espelho corrente (ordenado como o roster do jogo).
 const std::vector<RosterEntry>& roster();
-
 // Empties the mirror (title screen, another save loaded): the hands in it
 // belong to the previous world. The next round fills it again.
 void clearRoster();
@@ -101,4 +73,4 @@ void clearRoster();
 } // namespace core
 } // namespace ls
 
-#endif // LS_CORE_PORTERS_H
+#endif // LS_CORE_ROSTER_H

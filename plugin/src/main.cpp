@@ -27,7 +27,8 @@
 
 __declspec(dllexport) void startPlugin() {
     std::string banner = std::string(ls::LS_NAME) + " " + ls::LS_VERSION
-        + " (Etapa 0 -- prova tecnica, POC-001/002/010)";
+        + " (Etapa 0, passo 0.6: menu, moradores e papeis, pedidos de "
+          "transporte)";
     ls::diag::init(banner);
 
     if (!ls::core::versionGateAllowsHooks()) {
@@ -48,13 +49,8 @@ __declspec(dllexport) void startPlugin() {
     // Step 0.4: mod state inside the save. A failure here does not stop
     // the plugin; the mod just does not persist anything.
     if (ls::LS_ENABLE_SAVE_STATE) {
-        // ADR-028: in a world without a record of the mod, every area
-        // starts in Observando. ADR-029: nothing is read from poc.txt.
-        ls::core::AreaState defaults[ls::core::AREA_COUNT];
-        for (int a = 0; a < ls::core::AREA_COUNT; ++a) {
-            defaults[a] = ls::core::AREA_OBSERVING;
-        }
-        ls::core::setAreaDefaults(defaults);
+        // ADR-028: in a world without a record of the mod every area starts
+        // in Observando. ADR-029: nothing is read from poc.txt.
         ls::core::installSaveStateHooks();
         ls::core::applyAreaStates();
     }

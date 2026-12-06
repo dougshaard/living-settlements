@@ -26,8 +26,6 @@ void refreshControlPanelCaptions();
 // (Ajustes). The two logistics windows are also opened from the menu.
 void setDevToolsVisible(bool visible);
 bool devToolsVisible();
-void togglePorterWindow();
-void toggleDemandWindow();
 
 } // namespace ui
 } // namespace ls

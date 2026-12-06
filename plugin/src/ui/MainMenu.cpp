@@ -1,35 +1,35 @@
 // Living Settlements -- ui/MainMenu.cpp
 // ASCII-only source: every text shown comes from ui/Texts (ADR-037).
+// The menu is the only place where the player configures the mod (ADR-029)
+// and it never reads the world: it shows what core and the features publish.
 //
 // Skins and templates used, all defined by the game in
 // data/gui/templates/kenshi_templates.xml:
 //   Kenshi_WindowCX                  (:348)  window with caption and close
-//   Kenshi_Button1                   (:3)    button (already used by the panel)
+//   Kenshi_Button1                   (:3)    button
 //   Kenshi_Button2                   (:11)   same button, standard font: rows
-//                                            with long text
 //   Kenshi_TickButton1               (:19)   button with a "checked" look
 //   Kenshi_TextboxStandardText       (:484)  one line of text
 //   Kenshi_TextboxStandardText_Large (:505)  one line, large font
 //   Kenshi_WordWrapEmpty             (:556)  paragraph that wraps
 // and two skins: PanelEmpty (data/gui/skins/common_skins.xml:3), an
 // invisible container, and Kenshi_GenericTextBoxSkin (data/gui/skins/
-// kenshi_skins.xml:771), the light "paper" the game puts behind its dark
-// standard text.
-//
-// Colours: the body of a Kenshi window is dark (Kenshi_UI.png, region of
-// Kenshi_GenericWindowSkin: about rgb 42,38,36) and the standard text is
-// almost black (kenshi_templates.xml:486). So the pages sit on the paper
-// (about rgb 124,111,100) and the two header lines, which sit on the dark
-// body, get a light colour.
+// kenshi_skins.xml:771), the light "paper" behind the dark standard text.
+// The body of a Kenshi window is dark, so the pages sit on the paper and the
+// two header lines, which sit on the dark body, get a light colour.
 #include "ui/MainMenu.h"
 #include "ui/ControlPanel.h"
 #include "ui/Texts.h"
 #include "core/Diagnostics.h"
+#include "core/JobLedger.h"
 #include "core/LsConfig.h"
-#include "core/Porters.h"
+#include "core/Roster.h"
 #include "core/Proposals.h"
 #include "core/SaveState.h"
 #include "core/TickHost.h"
+#include "domain/Requests.h"
+#include "features/BaseSurvey.h"
+#include "features/Logistics.h"
 
 #include <kenshi/Enums.h>            // JOB_MEDIC, USE_TURRET
 #include <kenshi/util/hand.h>
@@ -72,6 +72,16 @@ static const TextId AREA_DESC[core::AREA_COUNT] = {
     T_WORK_DESC, T_LOGISTICS_DESC, T_DEFENSE_DESC, T_HEALTH_DESC
 };
 
+static const TextId ROLE_TEXT[core::ROLE_COUNT] = {
+    T_ROLE_FREE, T_ROLE_WORKER, T_ROLE_CARRIER, T_ROLE_GUARD, T_ROLE_MEDIC,
+    T_ROLE_OUTSIDE
+};
+
+static const TextId TYPE_TEXT[features::ST_COUNT] = {
+    T_TYPE_PRODUCTION, T_TYPE_STORAGE, T_TYPE_POWER, T_TYPE_TURRET,
+    T_TYPE_BED, T_TYPE_TRAINING, T_TYPE_HOUSE, T_TYPE_WALL, T_TYPE_OTHER
+};
+
 static const char* const SKIN_BUTTON = "Kenshi_Button1";
 static const char* const SKIN_ROW    = "Kenshi_Button2";
 static const char* const SKIN_TOGGLE = "Kenshi_TickButton1";
@@ -93,7 +103,11 @@ struct ProposalRow {
 
 static const int COLONY_PROPOSAL_ROWS = 4;
 static const int AREA_PROPOSAL_ROWS = 3;
-static const int RESIDENT_ROWS = 10;
+static const int LOGISTICS_PROPOSAL_ROWS = 2;
+static const int RESIDENT_ROWS = 9;
+static const int CARRIER_ROWS = 3;
+static const int STATION_LINES = 9;
+static const int REQUEST_LINES = 5;
 
 // ---- window, header, navigation ----
 MyGUI::Button*  g_launcher = 0;
@@ -136,45 +150,55 @@ ProposalRow     g_colRows[COLONY_PROPOSAL_ROWS];
 MyGUI::TextBox* g_colMore = 0;
 MyGUI::TextBox* g_colAreasTitle = 0;
 MyGUI::Button*  g_colAreaRow[core::AREA_COUNT] = { 0 };
-MyGUI::TextBox* g_colResidents = 0;
-MyGUI::EditBox* g_colAway = 0;
+MyGUI::TextBox* g_colCounters = 0;
+MyGUI::EditBox* g_colNotes = 0;
 
 // ---- Territorio ----
 MyGUI::TextBox* g_terTitle = 0;
 MyGUI::EditBox* g_terList = 0;
 MyGUI::TextBox* g_terRef = 0;
+MyGUI::EditBox* g_terBuildings = 0;
 MyGUI::EditBox* g_terNote = 0;
 MyGUI::EditBox* g_terMulti = 0;
 MyGUI::Button*  g_terRescan = 0;
 MyGUI::TextBox* g_terLast = 0;
 
-// ---- Moradores ----
+// ---- Moradores (two views: people with their roles, and the vetoes) ----
 MyGUI::TextBox* g_resTitle = 0;
 MyGUI::EditBox* g_resHint = 0;
-MyGUI::Button*  g_resRow[RESIDENT_ROWS] = { 0 };
+MyGUI::TextBox* g_resName[RESIDENT_ROWS] = { 0 };
+MyGUI::TextBox* g_resVetoText[RESIDENT_ROWS] = { 0 };
+MyGUI::Button*  g_resRole[RESIDENT_ROWS] = { 0 };
+MyGUI::Button*  g_resGive[RESIDENT_ROWS] = { 0 };
 hand            g_resRowHand[RESIDENT_ROWS];
 std::string     g_resRowName[RESIDENT_ROWS];
+core::VetoRecord g_resRowVeto[RESIDENT_ROWS];
+bool            g_resRowHasVeto[RESIDENT_ROWS] = { false };
 MyGUI::Button*  g_resPrev = 0;
 MyGUI::Button*  g_resNext = 0;
 MyGUI::TextBox* g_resPageLabel = 0;
 MyGUI::Button*  g_resAll = 0;
 MyGUI::Button*  g_resNone = 0;
+MyGUI::Button*  g_resView = 0;
 int             g_resPage = 0;
+bool            g_resVetoView = false;
 
 // ---- the four area pages ----
 struct AreaPage {
     MyGUI::TextBox* title;
-    MyGUI::EditBox* desc;
-    MyGUI::TextBox* stateLabel;
     MyGUI::Button*  state[3];      // index = core::AreaState
-    MyGUI::EditBox* obsNote;
-    MyGUI::EditBox* sleepNote;
+    MyGUI::EditBox* note;
+    MyGUI::EditBox* content;
     MyGUI::TextBox* propsLabel;
     ProposalRow     rows[AREA_PROPOSAL_ROWS];
-    MyGUI::Button*  openPorters;   // logistics only
-    MyGUI::Button*  openDemands;   // logistics only
+    int             rowCount;
 };
 AreaPage g_area[core::AREA_COUNT];
+// Logistics only: who carries, and the post of each one.
+MyGUI::Button*  g_carLabel = 0;
+MyGUI::Button*  g_carRow[CARRIER_ROWS] = { 0 };
+hand            g_carRowHand[CARRIER_ROWS];
+int             g_carPage = 0;
 
 // ---- Diario ----
 MyGUI::TextBox* g_jouTitle = 0;
@@ -184,10 +208,12 @@ MyGUI::EditBox* g_jouLines = 0;
 // ---- Ajustes ----
 MyGUI::Button*  g_setLang = 0;
 MyGUI::Button*  g_setPause = 0;
+MyGUI::Button*  g_setGiveBack = 0;
 MyGUI::Button*  g_setDevTools = 0;
 MyGUI::Button*  g_setUnconfirm = 0;
 MyGUI::EditBox* g_setSaveNote = 0;
 MyGUI::TextBox* g_setVersion = 0;
+bool            g_giveBackArmed = false;   // first click done, waiting the second
 
 void repaint();
 
@@ -241,6 +267,12 @@ void setChoice(MyGUI::Button* b, const std::string& caption, bool chosen) {
     b->setStateSelected(chosen);
 }
 
+void setCaption(MyGUI::Button* b, const std::string& s) {
+    if (b != 0) {
+        b->setCaption(s);
+    }
+}
+
 void setText(MyGUI::TextBox* t, const std::string& s) {
     if (t != 0) {
         t->setCaption(s);
@@ -257,6 +289,13 @@ void show(MyGUI::Widget* w, bool visible) {
     if (w != 0 && w->getVisible() != visible) {
         w->setVisible(visible);
     }
+}
+
+void addLine(std::string& text, const std::string& line) {
+    if (!text.empty()) {
+        text += "\n";
+    }
+    text += line;
 }
 
 // ------------------------------------------------------------------
@@ -287,14 +326,55 @@ std::string firstBaseName(const core::GateView& g) {
     return plain(g.baseNames[0]);
 }
 
+std::string qtyItem(int qty, const std::string& item) {
+    return trf(T_QTY_ITEM, num(qty), plain(item));
+}
+
+// "Por que?" of a proposal: the reason the area recorded with it.
+std::string whyText(const core::Why& w) {
+    switch (w.code) {
+        case core::WHY_STATION_VACANT:
+            return w.a >= 0 ? trf(T_WHY_VACANT_SKILL, num(w.a))
+                            : std::string(tr(T_WHY_VACANT));
+        case core::WHY_TURRET_UNMANNED:
+            return trf(T_WHY_TURRET, num(w.a));
+        case core::WHY_MEDIC_SHORT:
+            return trf(T_WHY_MEDIC, num(w.a), tr(w.b != 0 ? T_YES : T_NO));
+        case core::WHY_STATION_STARVED:
+            return trf(T_WHY_STARVED, num(w.a));
+        case core::WHY_STOCK_LOW:
+            return trf(T_WHY_STOCK, num(w.a), num(w.b));
+        default:
+            return std::string();
+    }
+}
+
+std::string jobText(int task, const std::string& subjectName) {
+    if (task == static_cast<int>(JOB_MEDIC)) {
+        return tr(T_JOB_MEDIC);
+    }
+    if (task == static_cast<int>(USE_TURRET)
+        || task == static_cast<int>(MAN_A_TURRET_PLAYER_JOB)) {
+        return trf(T_JOB_TURRET, plain(subjectName));
+    }
+    return trf(T_JOB_WORK, plain(subjectName));
+}
+
 std::string proposalText(const core::ProposalView& p) {
     std::string s;
-    if (p.task == static_cast<int>(JOB_MEDIC)) {
+    if (p.kind == core::PROPOSAL_HAUL) {
+        s = trf(T_PROP_HAUL, plain(p.workerName), qtyItem(p.quantity, p.itemName))
+            + " " + trf(T_PROP_ROUTE, plain(p.fromName), plain(p.subjectName));
+    } else if (p.task == static_cast<int>(JOB_MEDIC)) {
         s = trf(T_PROP_MEDIC, plain(p.workerName));
     } else if (p.task == static_cast<int>(USE_TURRET)) {
         s = trf(T_PROP_TURRET, plain(p.workerName), plain(p.subjectName));
     } else {
         s = trf(T_PROP_WORK, plain(p.workerName), plain(p.subjectName));
+    }
+    const std::string why = whyText(p.why);
+    if (!why.empty()) {
+        s = trf(T_PROP_WHY, s, why);
     }
     if (p.approved) {
         s += std::string(" ") + tr(T_PROP_APPROVED);
@@ -310,10 +390,248 @@ std::string areaStatus(core::Area a) {
     if (st == core::AREA_ACTING) {
         return tr(T_AREA_STATUS_ACT);
     }
-    if (a == core::AREA_LOGISTICS) {
-        return tr(T_AREA_STATUS_LOG_OBS);
-    }
     return trf(T_AREA_STATUS_OBS, num(core::proposalCount(a)));
+}
+
+// What a request is waiting for, in the player's words.
+std::string requestStateText(const features::RequestLine& r) {
+    using namespace ls::domain;
+    const std::string src = plain(r.source);
+    switch (r.state) {
+        case RQ_WAITING_STORAGE:
+            return trf(T_RQ_IN_STORAGE, num(r.reasonA));
+        case RQ_READY:
+            if (r.reason == RR_WAITING_APPROVAL) {
+                return tr(T_RQ_APPROVAL);
+            }
+            return trf(r.reason == RR_CARRIERS_BUSY ? T_RQ_BUSY : T_RQ_READY, src);
+        case RQ_IN_TRANSIT:
+            return trf(T_RQ_ON_WAY, plain(r.carrier), plain(r.dest));
+        case RQ_WAITING_CRAFT:
+        case RQ_WAITING_GATHER:
+            if (r.reason == RR_PRODUCER_STARVED) {
+                return trf(T_RQ_STARVED, src);
+            }
+            if (r.reason == RR_PRODUCER_UNSTAFFED) {
+                return trf(T_RQ_UNSTAFFED, src);
+            }
+            return trf(T_RQ_WORKING, src);
+        case RQ_NEEDS_YOU:
+            if (r.reason == RR_NO_STORAGE_ROOM) {
+                return trf(T_RQ_NO_ROOM, src);
+            }
+            if (r.reason == RR_NO_CARRIER) {
+                return trf(T_RQ_NO_CARRIER, src);
+            }
+            if (r.reason == RR_CYCLE) {
+                return tr(T_RQ_CYCLE);
+            }
+            if (r.reason == RR_STUCK_IN_STORAGE) {
+                return trf(T_RQ_STUCK, num(r.reasonA));
+            }
+            return tr(T_RQ_NOBODY);
+        case RQ_DELIVERED:
+            return trf(T_RQ_E_MET, num(r.deliveredQty));
+        case RQ_CANCELLED:
+            if (r.reason == RR_GAVE_WAY) {
+                return tr(T_RQ_E_GAVE_WAY);
+            }
+            return tr(r.reason == RR_OWNER_GONE ? T_RQ_E_OWNER_GONE : T_RQ_E_OFF);
+        case RQ_IMPOSSIBLE:
+            return trf(T_RQ_E_FAILED, num(r.reasonA));
+        default:
+            if (r.reason == RR_RETRY_LATER) {
+                return trf(T_RQ_RETRY, num(r.reasonA));
+            }
+            if (r.reason == RR_REFUSED) {
+                return tr(T_RQ_REFUSED);
+            }
+            return tr(T_RQ_OPEN);
+    }
+}
+
+std::string requestLineText(const features::RequestLine& r) {
+    std::string s;
+    for (int d = 0; d < r.depth && d < 4; ++d) {
+        s += "    ";
+    }
+    if (r.depth > 0) {
+        s += "> ";
+    } else if (r.critical) {
+        s += "! ";
+    }
+    s += trf(T_LOG_REQ_STATE,
+             trf(T_LOG_REQ, plain(r.owner), qtyItem(r.quantity, r.item)),
+             requestStateText(r));
+    return s;
+}
+
+std::string noticeText(const features::LogisticsNotice& n) {
+    switch (n.kind) {
+        case features::NOTICE_POST_MISSING:
+            return trf(T_NOTICE_POST, plain(n.a));
+        case features::NOTICE_OUTPUT_FULL:
+            return trf(T_NOTICE_FULL, plain(n.a));
+        case features::NOTICE_CARGO_WITH:
+            return trf(T_NOTICE_CARGO, plain(n.a), qtyItem(n.n, n.b));
+        case features::NOTICE_CARGO_ON_BODY:
+            return trf(T_NOTICE_BODY, plain(n.a), qtyItem(n.n, n.b));
+        default:
+            return tr(T_NOTICE_DISABLED);
+    }
+}
+
+std::string logisticsContent() {
+    const features::LogisticsView& v = features::logisticsView();
+    std::string text;
+    addLine(text, trf(T_LOG_SUMMARY, num(static_cast<int>(v.open.size())),
+                      num(v.inTransit))
+                  + "  |  "
+                  + trf(T_COL_DELIVERIES,
+                        num(core::counter(core::COUNTER_DELIVERIES)),
+                        num(core::counter(core::COUNTER_ITEMS_DELIVERED))));
+    for (size_t i = 0; i < v.notices.size() && i < 2; ++i) {
+        addLine(text, noticeText(v.notices[i]));
+    }
+    if (!v.running && v.open.empty()) {
+        addLine(text, tr(T_LOG_NOT_RUNNING));
+    } else if (v.open.empty()) {
+        addLine(text, tr(T_LOG_NO_REQUESTS));
+    }
+    const int n = static_cast<int>(v.open.size());
+    for (int i = 0; i < n && i < REQUEST_LINES; ++i) {
+        addLine(text, requestLineText(v.open[i]));
+    }
+    if (n > REQUEST_LINES) {
+        addLine(text, trf(T_MORE_LINES, num(n - REQUEST_LINES)));
+    }
+    if (!v.ended.empty()) {
+        addLine(text, std::string(tr(T_LOG_ENDED)) + " "
+                      + requestLineText(v.ended[0]));
+    }
+    return text;
+}
+
+std::string workContent() {
+    const features::BaseSurveyView& v = features::baseSurvey();
+    if (!v.known) {
+        return tr(T_AREA_NOT_READ);
+    }
+    std::string text;
+    addLine(text, trf(T_WORK_SUMMARY, num(static_cast<int>(v.stations.size())))
+                  + "  |  "
+                  + trf(T_WORK_SLOTS, num(v.stationSlotsFilled),
+                        num(v.stationSlots)));
+    // Stations that need attention first (a free slot, or stopped).
+    int shown = 0;
+    const int n = static_cast<int>(v.stations.size());
+    for (int pass = 0; pass < 2; ++pass) {
+        for (int i = 0; i < n && shown < STATION_LINES; ++i) {
+            const features::StationLine& s = v.stations[i];
+            const bool attention = s.operators < s.operatorsMax
+                || s.state == features::STATION_STARVED
+                || s.state == features::STATION_FULL || s.broken;
+            if (attention != (pass == 0)) {
+                continue;
+            }
+            std::string line = trf(T_WORK_LINE, plain(s.name),
+                s.operatorNames.empty() ? std::string(tr(T_WORK_NOBODY))
+                                        : plain(s.operatorNames));
+            line += trf(T_WORK_COUNT, num(s.operators), num(s.operatorsMax));
+            if (!s.produces.empty()) {
+                line += trf(T_WORK_MAKES, plain(s.produces));
+            }
+            if (s.broken) {
+                line += tr(T_WORK_BROKEN);
+            } else if (s.state == features::STATION_STARVED) {
+                line += tr(T_WORK_STARVED);
+            } else if (s.state == features::STATION_FULL) {
+                line += tr(T_WORK_FULL);
+            }
+            addLine(text, line);
+            ++shown;
+        }
+    }
+    if (n > shown) {
+        addLine(text, trf(T_MORE_LINES, num(n - shown)));
+    }
+    return text;
+}
+
+std::string defenseContent() {
+    const features::BaseSurveyView& v = features::baseSurvey();
+    if (!v.known) {
+        return tr(T_AREA_NOT_READ);
+    }
+    std::string text;
+    addLine(text, trf(T_DEF_SUMMARY, num(static_cast<int>(v.turrets.size())),
+                      num(v.turretsManned)));
+    int shown = 0;
+    const int n = static_cast<int>(v.turrets.size());
+    for (int pass = 0; pass < 2; ++pass) {   // empty turrets first
+        for (int i = 0; i < n && shown < 7; ++i) {
+            const features::TurretLine& t = v.turrets[i];
+            if (t.gunner.empty() != (pass == 0)) {
+                continue;
+            }
+            std::string line = trf(T_WORK_LINE, plain(t.name),
+                t.gunner.empty() ? std::string(tr(T_DEF_EMPTY))
+                                 : plain(t.gunner));
+            if (t.broken) {
+                line += tr(T_WORK_BROKEN);
+            }
+            addLine(text, line);
+            ++shown;
+        }
+    }
+    if (n > shown) {
+        addLine(text, trf(T_MORE_LINES, num(n - shown)));
+    }
+    if (v.guards.empty()) {
+        addLine(text, tr(T_DEF_NO_GUARDS));
+    } else {
+        std::string names;
+        for (size_t i = 0; i < v.guards.size() && i < 8; ++i) {
+            if (i > 0) {
+                names += ", ";
+            }
+            names += trf(T_DEF_GUARD_ITEM, plain(v.guards[i].name),
+                         num(v.guards[i].turretJobs));
+        }
+        if (v.guards.size() > 8) {
+            names += " " + trf(T_MORE_LINES,
+                               num(static_cast<int>(v.guards.size()) - 8));
+        }
+        addLine(text, trf(T_DEF_GUARDS, names));
+    }
+    return text;
+}
+
+std::string healthContent() {
+    const features::BaseSurveyView& v = features::baseSurvey();
+    if (!v.known) {
+        return tr(T_AREA_NOT_READ);
+    }
+    std::string text;
+    addLine(text, trf(T_HEA_SUMMARY, num(v.wounded), num(v.medicsOnDuty)));
+    addLine(text, trf(T_HEA_KITS, num(v.medicsWithKit)));
+    if (v.medics.empty()) {
+        addLine(text, tr(T_HEA_NONE));
+    }
+    const int n = static_cast<int>(v.medics.size());
+    for (int i = 0; i < n && i < 7; ++i) {
+        const features::MedicLine& m = v.medics[i];
+        std::string what = tr(m.hasJob ? T_HEA_ON_DUTY : T_HEA_ROLE_ONLY);
+        what += std::string(", ") + tr(m.kit ? T_HEA_KIT_YES : T_HEA_KIT_NO);
+        if (m.skill >= 0) {
+            what += ", " + trf(T_HEA_SKILL, num(m.skill));
+        }
+        addLine(text, trf(T_WORK_LINE, plain(m.name), what));
+    }
+    if (n > 7) {
+        addLine(text, trf(T_MORE_LINES, num(n - 7)));
+    }
+    return text;
 }
 
 // ------------------------------------------------------------------
@@ -344,12 +662,8 @@ void paintProposalRow(ProposalRow& row, const core::ProposalView* p) {
     // An approved proposal only waits for the next round: no buttons.
     show(row.approve, !p->approved);
     show(row.refuse, !p->approved);
-    if (row.approve != 0) {
-        row.approve->setCaption(tr(T_BTN_APPROVE));
-    }
-    if (row.refuse != 0) {
-        row.refuse->setCaption(tr(T_BTN_REFUSE));
-    }
+    setCaption(row.approve, tr(T_BTN_APPROVE));
+    setCaption(row.refuse, tr(T_BTN_REFUSE));
 }
 
 // After any click that changes the state of the mod.
@@ -360,7 +674,7 @@ void afterChange() {
 }
 
 bool proposalClickIn(ProposalRow& row, MyGUI::Widget* sender) {
-    if (row.id == 0) {
+    if (row.id == 0 || sender == 0) {
         return false;
     }
     if (sender == row.approve) {
@@ -380,7 +694,7 @@ void onProposalClick(MyGUI::Widget* sender) {
         handled = proposalClickIn(g_colRows[i], sender);
     }
     for (int a = 0; a < core::AREA_COUNT && !handled; ++a) {
-        for (int i = 0; i < AREA_PROPOSAL_ROWS && !handled; ++i) {
+        for (int i = 0; i < g_area[a].rowCount && !handled; ++i) {
             handled = proposalClickIn(g_area[a].rows[i], sender);
         }
     }
@@ -414,6 +728,7 @@ void onNav(MyGUI::Widget* sender) {
             break;
         }
     }
+    g_giveBackArmed = false;   // a confirmation does not survive leaving
     repaint();
 }
 
@@ -451,23 +766,64 @@ void onAreaState(MyGUI::Widget* sender) {
     }
 }
 
-void onOpenPorters(MyGUI::Widget* /*sender*/) {
-    togglePorterWindow();
-}
-
-void onOpenDemands(MyGUI::Widget* /*sender*/) {
-    toggleDemandWindow();
-}
-
-void onResidentRow(MyGUI::Widget* sender) {
+// The six roles in a ring. "Fora do mod" is not being a resident at all:
+// the mod does not touch that person (ADR-034).
+void onResidentRole(MyGUI::Widget* sender) {
     for (int i = 0; i < RESIDENT_ROWS; ++i) {
-        if (sender == g_resRow[i]) {
-            if (g_resRowHand[i].isValid()) {
-                core::toggleResidentHand(g_resRowHand[i],
-                                         g_resRowName[i].c_str());
+        if (sender != g_resRole[i]) {
+            continue;
+        }
+        const hand h = g_resRowHand[i];
+        if (!h.isValid()) {
+            break;
+        }
+        const char* name = g_resRowName[i].c_str();
+        if (!core::isResidentHand(h)) {
+            core::setRoleHand(h, core::ROLE_FREE, name);
+            break;
+        }
+        switch (core::roleOfHand(h)) {
+            case core::ROLE_FREE:
+                core::setRoleHand(h, core::ROLE_WORKER, name); break;
+            case core::ROLE_WORKER:
+                core::setRoleHand(h, core::ROLE_CARRIER, name); break;
+            case core::ROLE_CARRIER:
+                core::setRoleHand(h, core::ROLE_GUARD, name); break;
+            case core::ROLE_GUARD:
+                core::setRoleHand(h, core::ROLE_MEDIC, name); break;
+            default:
+                core::toggleResidentHand(h, name);   // out of the mod
+                break;
+        }
+        break;
+    }
+    afterChange();
+}
+
+// People view: give back the jobs the mod gave to this person and take the
+// person out of the mod, so no area gives them again. Veto view: undo.
+void onResidentGive(MyGUI::Widget* sender) {
+    for (int i = 0; i < RESIDENT_ROWS; ++i) {
+        if (sender != g_resGive[i]) {
+            continue;
+        }
+        if (g_resVetoView) {
+            if (g_resRowHasVeto[i]) {
+                const core::VetoRecord& v = g_resRowVeto[i];
+                core::removeVetoRecord(v.worker, v.subject, v.task);
+                diag::milestone("VETO desfeito pelo jogador: \"" + v.workerName
+                                + "\" / \"" + v.subjectName + "\"");
             }
             break;
         }
+        const hand h = g_resRowHand[i];
+        if (h.isValid()) {
+            core::requestGiveBackOf(h, g_resRowName[i].c_str());
+            if (core::isResidentHand(h)) {
+                core::toggleResidentHand(h, g_resRowName[i].c_str());
+            }
+        }
+        break;
     }
     afterChange();
 }
@@ -481,22 +837,45 @@ void onResidentNav(MyGUI::Widget* sender) {
     repaint();
 }
 
-void markEveryone(bool resident) {
+void onResidentView(MyGUI::Widget* /*sender*/) {
+    g_resVetoView = !g_resVetoView;
+    g_resPage = 0;
+    repaint();
+}
+
+void onResidentAll(MyGUI::Widget* /*sender*/) {
     const std::vector<core::RosterEntry>& r = core::roster();
     for (size_t i = 0; i < r.size(); ++i) {
-        if (r[i].h.isValid() && core::isResidentHand(r[i].h) != resident) {
+        if (r[i].h.isValid() && !core::isResidentHand(r[i].h)) {
+            core::setRoleHand(r[i].h, core::ROLE_FREE, r[i].name.c_str());
+        }
+    }
+    afterChange();
+}
+
+void onResidentNone(MyGUI::Widget* /*sender*/) {
+    const std::vector<core::RosterEntry>& r = core::roster();
+    for (size_t i = 0; i < r.size(); ++i) {
+        if (r[i].h.isValid() && core::isResidentHand(r[i].h)) {
             core::toggleResidentHand(r[i].h, r[i].name.c_str());
         }
     }
     afterChange();
 }
 
-void onResidentAll(MyGUI::Widget* /*sender*/) {
-    markEveryone(true);
-}
-
-void onResidentNone(MyGUI::Widget* /*sender*/) {
-    markEveryone(false);
+void onCarrierRow(MyGUI::Widget* sender) {
+    if (sender == g_carLabel) {
+        ++g_carPage;       // repaint wraps it
+        repaint();
+        return;
+    }
+    for (int i = 0; i < CARRIER_ROWS; ++i) {
+        if (sender == g_carRow[i] && g_carRowHand[i].isValid()) {
+            core::cyclePorterPost(g_carRowHand[i]);
+            break;
+        }
+    }
+    afterChange();
 }
 
 void onLanguage(MyGUI::Widget* /*sender*/) {
@@ -520,6 +899,21 @@ void onPauseAll(MyGUI::Widget* /*sender*/) {
             core::setAreaState(static_cast<core::Area>(a), core::AREA_OBSERVING);
         }
     }
+    afterChange();
+}
+
+// Two clicks: the first one asks, the second one does it.
+void onGiveBackAll(MyGUI::Widget* /*sender*/) {
+    if (core::giveBackPending()) {
+        return;
+    }
+    if (!g_giveBackArmed) {
+        g_giveBackArmed = true;
+        repaint();
+        return;
+    }
+    g_giveBackArmed = false;
+    core::requestGiveBackAll();
     afterChange();
 }
 
@@ -567,76 +961,87 @@ void buildColony(MyGUI::Widget* page) {
         makeProposalRow(g_colRun, 0.06f + 0.072f * i, g_colRows[i]);
     }
     g_colMore = makeLine(g_colRun, 0.0f, 0.352f, 1.0f, 0.05f, false);
-    g_colAreasTitle = makeLine(g_colRun, 0.0f, 0.42f, 1.0f, 0.055f, false);
+    g_colAreasTitle = makeLine(g_colRun, 0.0f, 0.41f, 1.0f, 0.055f, false);
     for (int a = 0; a < core::AREA_COUNT; ++a) {
         g_colAreaRow[a] = makeButton(g_colRun, SKIN_ROW, 0.0f,
-                                     0.48f + 0.078f * a, 1.0f, 0.07f,
+                                     0.47f + 0.075f * a, 1.0f, 0.068f,
                                      onColonyAreaRow);
     }
-    g_colResidents = makeLine(g_colRun, 0.0f, 0.80f, 1.0f, 0.055f, false);
-    g_colAway = makeParagraph(g_colRun, 0.0f, 0.86f, 1.0f, 0.13f);
+    g_colCounters = makeLine(g_colRun, 0.0f, 0.775f, 1.0f, 0.055f, false);
+    g_colNotes = makeParagraph(g_colRun, 0.0f, 0.835f, 1.0f, 0.16f);
 }
 
 void buildTerritory(MyGUI::Widget* page) {
-    g_terTitle = makeLine(page, 0.0f, 0.00f, 1.0f, 0.08f, true);
-    g_terList = makeParagraph(page, 0.0f, 0.09f, 1.0f, 0.30f);
-    g_terRef = makeLine(page, 0.0f, 0.41f, 1.0f, 0.055f, false);
-    g_terNote = makeParagraph(page, 0.0f, 0.48f, 1.0f, 0.17f);
-    g_terMulti = makeParagraph(page, 0.0f, 0.66f, 1.0f, 0.13f);
-    g_terRescan = makeButton(page, SKIN_BUTTON, 0.0f, 0.84f, 0.34f, 0.085f,
+    g_terTitle = makeLine(page, 0.0f, 0.00f, 1.0f, 0.07f, true);
+    g_terList = makeParagraph(page, 0.0f, 0.08f, 1.0f, 0.13f);
+    g_terRef = makeLine(page, 0.0f, 0.22f, 1.0f, 0.055f, false);
+    g_terBuildings = makeParagraph(page, 0.0f, 0.28f, 1.0f, 0.38f);
+    g_terNote = makeParagraph(page, 0.0f, 0.67f, 1.0f, 0.11f);
+    g_terMulti = makeParagraph(page, 0.0f, 0.78f, 1.0f, 0.09f);
+    g_terRescan = makeButton(page, SKIN_BUTTON, 0.0f, 0.89f, 0.34f, 0.08f,
                              onRescan);
-    g_terLast = makeLine(page, 0.36f, 0.855f, 0.64f, 0.055f, false);
+    g_terLast = makeLine(page, 0.36f, 0.90f, 0.64f, 0.055f, false);
 }
 
 void buildResidents(MyGUI::Widget* page) {
     g_resTitle = makeLine(page, 0.0f, 0.00f, 1.0f, 0.07f, true);
-    g_resHint = makeParagraph(page, 0.0f, 0.07f, 1.0f, 0.08f);
+    g_resHint = makeParagraph(page, 0.0f, 0.07f, 1.0f, 0.10f);
     for (int i = 0; i < RESIDENT_ROWS; ++i) {
-        g_resRow[i] = makeButton(page, SKIN_ROW, 0.0f,
-                                 0.16f + 0.064f * i, 1.0f, 0.058f,
-                                 onResidentRow);
+        const float y = 0.18f + 0.066f * i;
+        g_resName[i] = makeLine(page, 0.0f, y + 0.006f, 0.50f, 0.052f, false);
+        g_resVetoText[i] = makeLine(page, 0.0f, y + 0.006f, 0.78f, 0.052f, false);
+        g_resRole[i] = makeButton(page, SKIN_ROW, 0.51f, y, 0.27f, 0.058f,
+                                  onResidentRole);
+        g_resGive[i] = makeButton(page, SKIN_ROW, 0.79f, y, 0.21f, 0.058f,
+                                  onResidentGive);
         g_resRowHand[i] = hand();
+        g_resRowHasVeto[i] = false;
     }
-    g_resPrev = makeButton(page, SKIN_BUTTON, 0.00f, 0.82f, 0.24f, 0.07f,
+    g_resPrev = makeButton(page, SKIN_BUTTON, 0.00f, 0.79f, 0.22f, 0.065f,
                            onResidentNav);
-    g_resNext = makeButton(page, SKIN_BUTTON, 0.26f, 0.82f, 0.24f, 0.07f,
+    g_resNext = makeButton(page, SKIN_BUTTON, 0.23f, 0.79f, 0.22f, 0.065f,
                            onResidentNav);
-    g_resPageLabel = makeLine(page, 0.53f, 0.83f, 0.47f, 0.055f, false);
-    g_resAll = makeButton(page, SKIN_BUTTON, 0.00f, 0.91f, 0.33f, 0.07f,
+    g_resPageLabel = makeLine(page, 0.48f, 0.80f, 0.52f, 0.055f, false);
+    g_resAll = makeButton(page, SKIN_BUTTON, 0.00f, 0.89f, 0.25f, 0.07f,
                           onResidentAll);
-    g_resNone = makeButton(page, SKIN_BUTTON, 0.35f, 0.91f, 0.33f, 0.07f,
+    g_resNone = makeButton(page, SKIN_BUTTON, 0.26f, 0.89f, 0.30f, 0.07f,
                            onResidentNone);
+    g_resView = makeButton(page, SKIN_BUTTON, 0.62f, 0.89f, 0.38f, 0.07f,
+                           onResidentView);
 }
 
 void buildArea(MyGUI::Widget* page, int a) {
     AreaPage& p = g_area[a];
-    p.title = makeLine(page, 0.0f, 0.00f, 1.0f, 0.08f, true);
-    p.desc = makeParagraph(page, 0.0f, 0.09f, 1.0f, 0.17f);
-    p.stateLabel = makeLine(page, 0.0f, 0.27f, 1.0f, 0.055f, false);
+    const bool logistics = (a == core::AREA_LOGISTICS);
+    p.title = makeLine(page, 0.0f, 0.00f, 1.0f, 0.07f, true);
     for (int s = 0; s < 3; ++s) {
-        p.state[s] = makeButton(page, SKIN_TOGGLE, 0.34f * s, 0.33f, 0.32f,
-                                0.08f, onAreaState);
+        p.state[s] = makeButton(page, SKIN_TOGGLE, 0.34f * s, 0.08f, 0.32f,
+                                0.07f, onAreaState);
     }
-    p.obsNote = makeParagraph(page, 0.0f, 0.43f, 1.0f, 0.11f);
-    p.sleepNote = makeParagraph(page, 0.0f, 0.55f, 1.0f, 0.10f);
-    p.propsLabel = makeLine(page, 0.0f, 0.66f, 1.0f, 0.055f, false);
-    p.openPorters = 0;
-    p.openDemands = 0;
-    if (a == core::AREA_LOGISTICS) {
-        // Logistics has no proposals yet; it keeps its two working windows.
-        for (int i = 0; i < AREA_PROPOSAL_ROWS; ++i) {
+    p.note = makeParagraph(page, 0.0f, 0.16f, 1.0f, 0.085f);
+    p.content = makeParagraph(page, 0.0f, 0.25f, 1.0f, logistics ? 0.30f : 0.45f);
+    if (logistics) {
+        g_carLabel = makeButton(page, SKIN_ROW, 0.0f, 0.555f, 1.0f, 0.052f,
+                                onCarrierRow);
+        for (int i = 0; i < CARRIER_ROWS; ++i) {
+            g_carRow[i] = makeButton(page, SKIN_ROW, 0.03f,
+                                     0.612f + 0.057f * i, 0.97f, 0.052f,
+                                     onCarrierRow);
+            g_carRowHand[i] = hand();
+        }
+    }
+    p.propsLabel = makeLine(page, 0.0f, logistics ? 0.79f : 0.71f, 1.0f,
+                            0.05f, false);
+    p.rowCount = logistics ? LOGISTICS_PROPOSAL_ROWS : AREA_PROPOSAL_ROWS;
+    for (int i = 0; i < AREA_PROPOSAL_ROWS; ++i) {
+        if (i < p.rowCount) {
+            makeProposalRow(page, (logistics ? 0.845f : 0.765f) + 0.072f * i,
+                            p.rows[i]);
+        } else {
             p.rows[i].text = 0;
             p.rows[i].approve = 0;
             p.rows[i].refuse = 0;
             p.rows[i].id = 0;
-        }
-        p.openPorters = makeButton(page, SKIN_BUTTON, 0.00f, 0.72f, 0.40f,
-                                   0.085f, onOpenPorters);
-        p.openDemands = makeButton(page, SKIN_BUTTON, 0.42f, 0.72f, 0.40f,
-                                   0.085f, onOpenDemands);
-    } else {
-        for (int i = 0; i < AREA_PROPOSAL_ROWS; ++i) {
-            makeProposalRow(page, 0.72f + 0.072f * i, p.rows[i]);
         }
     }
 }
@@ -648,15 +1053,17 @@ void buildJournal(MyGUI::Widget* page) {
 }
 
 void buildSettings(MyGUI::Widget* page) {
-    g_setLang = makeButton(page, SKIN_ROW, 0.0f, 0.00f, 0.72f, 0.085f,
+    g_setLang = makeButton(page, SKIN_ROW, 0.0f, 0.00f, 0.86f, 0.08f,
                            onLanguage);
-    g_setPause = makeButton(page, SKIN_ROW, 0.0f, 0.11f, 0.72f, 0.085f,
+    g_setPause = makeButton(page, SKIN_ROW, 0.0f, 0.10f, 0.86f, 0.08f,
                             onPauseAll);
-    g_setUnconfirm = makeButton(page, SKIN_ROW, 0.0f, 0.22f, 0.72f, 0.085f,
+    g_setGiveBack = makeButton(page, SKIN_ROW, 0.0f, 0.20f, 0.86f, 0.08f,
+                               onGiveBackAll);
+    g_setUnconfirm = makeButton(page, SKIN_ROW, 0.0f, 0.30f, 0.86f, 0.08f,
                                 onUnconfirm);
-    g_setDevTools = makeButton(page, SKIN_ROW, 0.0f, 0.33f, 0.72f, 0.085f,
+    g_setDevTools = makeButton(page, SKIN_ROW, 0.0f, 0.40f, 0.86f, 0.08f,
                                onDevTools);
-    g_setSaveNote = makeParagraph(page, 0.0f, 0.47f, 1.0f, 0.16f);
+    g_setSaveNote = makeParagraph(page, 0.0f, 0.53f, 1.0f, 0.18f);
     g_setVersion = makeLine(page, 0.0f, 0.92f, 1.0f, 0.055f, false);
 }
 
@@ -679,9 +1086,7 @@ void paintColony(const core::GateView& g) {
     setPara(g_colSleepWake, tr(T_COL_SLEEP_WAKE));
     setPara(g_colSleepHouse, tr(T_COL_SLEEP_HOUSE));
     setPara(g_colSleepNext, tr(T_COL_SLEEP_NEXT));
-    if (g_colSleepRescan != 0) {
-        g_colSleepRescan->setCaption(tr(T_COL_SLEEP_RESCAN));
-    }
+    setCaption(g_colSleepRescan, tr(T_COL_SLEEP_RESCAN));
     setPara(g_colSleepRescanNote,
             std::string(tr(T_COL_SLEEP_RESCAN_NOTE)) + " "
             + trf(T_TER_LAST, num(static_cast<int>(g.round))));
@@ -691,14 +1096,28 @@ void paintColony(const core::GateView& g) {
     setPara(g_colFoundStep1, trf(T_COL_FOUND_STEP1, num(core::residentCount())));
     setPara(g_colFoundStep2, tr(T_COL_FOUND_STEP2));
     setPara(g_colFoundStep3, tr(T_COL_FOUND_STEP3));
-    if (g_colFoundConfirm != 0) {
-        g_colFoundConfirm->setCaption(tr(T_COL_FOUND_CONFIRM));
-    }
+    setCaption(g_colFoundConfirm, tr(T_COL_FOUND_CONFIRM));
 
+    const features::LogisticsView& lv = features::logisticsView();
     const std::vector<core::ProposalView>& props = core::proposalViews();
     const int total = static_cast<int>(props.size());
-    setText(g_colNeeds, total > 0 ? trf(T_COL_NEEDS_YOU, num(total))
-                                  : std::string(tr(T_COL_NO_PROPOSALS)));
+    int unanswered = 0;
+    for (size_t i = 0; i < props.size(); ++i) {
+        if (!props[i].approved) {
+            ++unanswered;
+        }
+    }
+    const int waiting = unanswered + lv.needsYou;
+    // With nobody marked as resident the mod gives no job to anybody: that
+    // is the first thing the player has to know (play session of
+    // 2026-12-06: two areas Acting, zero residents, nothing happened).
+    const bool noResidents = core::residentCount() == 0;
+    if (noResidents) {
+        setText(g_colNeeds, tr(T_COL_NO_RESIDENTS));
+    } else {
+        setText(g_colNeeds, waiting > 0 ? trf(T_COL_NEEDS_YOU, num(waiting))
+                                        : std::string(tr(T_COL_NO_PROPOSALS)));
+    }
     for (int i = 0; i < COLONY_PROPOSAL_ROWS; ++i) {
         paintProposalRow(g_colRows[i], i < total ? &props[i] : 0);
     }
@@ -711,22 +1130,37 @@ void paintColony(const core::GateView& g) {
     }
     setText(g_colAreasTitle, tr(T_COL_AREAS_TITLE));
     for (int a = 0; a < core::AREA_COUNT; ++a) {
-        if (g_colAreaRow[a] == 0) {
-            continue;
-        }
         const core::Area area = static_cast<core::Area>(a);
         const std::string left =
             std::string(tr(NAV_TEXT[PAGE_WORK + a])) + " - "
             + tr(stateText(core::areaState(area)));
-        g_colAreaRow[a]->setCaption(trf(T_AREA_ROW, left, areaStatus(area)));
+        setCaption(g_colAreaRow[a], trf(T_AREA_ROW, left, areaStatus(area)));
     }
-    setText(g_colResidents, trf(T_COL_RESIDENTS, num(core::residentCount())));
+    setText(g_colCounters,
+            trf(T_COL_RESIDENTS, num(core::residentCount())) + "  |  "
+            + trf(T_COL_JOBS_GIVEN,
+                  num(static_cast<int>(core::jobRecords().size())))
+            + "  |  "
+            + trf(T_COL_DELIVERIES,
+                  num(core::counter(core::COUNTER_DELIVERIES)),
+                  num(core::counter(core::COUNTER_ITEMS_DELIVERED))));
+    std::string notes;
+    if (noResidents) {
+        addLine(notes, tr(T_COL_NO_RESIDENTS_NOTE));
+    }
     if (g.phase == core::PHASE_AWAY) {
-        setPara(g_colAway, trf(T_COL_AWAY_NOTE, plain(g.referenceName)));
-        show(g_colAway, true);
-    } else {
-        show(g_colAway, false);
+        addLine(notes, trf(T_COL_AWAY_NOTE, plain(g.referenceName)));
     }
+    if (lv.needsYou > 0) {
+        addLine(notes, trf(T_COL_LOG_NEEDS, num(lv.needsYou)));
+    }
+    for (size_t i = 0; i < lv.notices.size() && i < 2; ++i) {
+        addLine(notes, noticeText(lv.notices[i]));
+    }
+    if (core::vetoCount() > 0) {
+        addLine(notes, trf(T_COL_VETOES, num(core::vetoCount())));
+    }
+    setPara(g_colNotes, notes);
 }
 
 void paintTerritory(const core::GateView& g) {
@@ -736,9 +1170,7 @@ void paintTerritory(const core::GateView& g) {
         list = tr(T_TER_NONE);
     } else {
         for (size_t i = 0; i < g.baseNames.size(); ++i) {
-            if (i > 0) {
-                list += "\n";
-            }
+            list += (i > 0 ? ", " : "");
             list += plain(g.baseNames[i]);
         }
     }
@@ -751,16 +1183,46 @@ void paintTerritory(const core::GateView& g) {
                                   ? std::string(tr(T_TER_REF_NOWHERE))
                                   : plain(g.referenceTown)));
     }
+    const features::BaseSurveyView& v = features::baseSurvey();
+    std::string b;
+    if (!v.known) {
+        b = tr(T_TER_NOT_READ);
+    } else {
+        addLine(b, trf(T_TER_BUILDINGS, num(v.buildings)));
+        if (v.unfinished > 0) {
+            addLine(b, std::string("  ")
+                       + trf(T_TER_UNFINISHED, num(v.unfinished)));
+        }
+        for (int t = 0; t < features::ST_COUNT; ++t) {
+            if (v.typeCount[t] > 0) {
+                addLine(b, std::string("  ")
+                           + trf(T_TYPE_LINE, tr(TYPE_TEXT[t]),
+                                 num(v.typeCount[t])));
+            }
+        }
+    }
+    setPara(g_terBuildings, b);
     setPara(g_terNote, tr(T_TER_NOTE));
     setPara(g_terMulti, tr(T_TER_MULTI));
     show(g_terMulti, g.playerBaseCount > 1);
-    if (g_terRescan != 0) {
-        g_terRescan->setCaption(tr(T_TER_RESCAN));
-    }
+    setCaption(g_terRescan, tr(T_TER_RESCAN));
     setText(g_terLast, trf(T_TER_LAST, num(static_cast<int>(g.round))));
 }
 
-void paintResidents() {
+void clampPage(int& page, int items, int perPage, int& pages) {
+    pages = (items + perPage - 1) / perPage;
+    if (pages < 1) {
+        pages = 1;
+    }
+    if (page >= pages) {
+        page = pages - 1;
+    }
+    if (page < 0) {
+        page = 0;
+    }
+}
+
+void paintResidentsPeople() {
     const std::vector<core::RosterEntry>& r = core::roster();
     const int n = static_cast<int>(r.size());
     int residents = 0;
@@ -769,56 +1231,166 @@ void paintResidents() {
             ++residents;
         }
     }
-    int pages = (n + RESIDENT_ROWS - 1) / RESIDENT_ROWS;
-    if (pages < 1) {
-        pages = 1;
-    }
-    if (g_resPage >= pages) {
-        g_resPage = pages - 1;
-    }
-    if (g_resPage < 0) {
-        g_resPage = 0;
-    }
+    int pages = 1;
+    clampPage(g_resPage, n, RESIDENT_ROWS, pages);
     setText(g_resTitle, trf(T_RES_TITLE, num(residents), num(n)));
     setPara(g_resHint, tr(T_RES_HINT));
     for (int i = 0; i < RESIDENT_ROWS; ++i) {
-        if (g_resRow[i] == 0) {
-            continue;
-        }
         const int idx = g_resPage * RESIDENT_ROWS + i;
-        if (idx < n) {
-            g_resRowHand[i] = r[idx].h;
-            g_resRowName[i] = r[idx].name;
-            const bool res = core::isResidentHand(r[idx].h);
-            g_resRow[i]->setCaption(
-                std::string(tr(res ? T_RES_MARK_RES : T_RES_MARK_VIS)) + "  "
-                + plain(r[idx].name));
-            g_resRow[i]->setStateSelected(res);
-            show(g_resRow[i], true);
-        } else {
+        show(g_resVetoText[i], false);
+        g_resRowHasVeto[i] = false;
+        if (idx >= n) {
             g_resRowHand[i] = hand();
             g_resRowName[i].clear();
+            show(g_resRole[i], false);
+            show(g_resGive[i], false);
             if (n == 0 && i == 0) {
-                g_resRow[i]->setCaption(tr(T_RES_EMPTY));
-                g_resRow[i]->setStateSelected(false);
-                show(g_resRow[i], true);
+                setText(g_resName[i], tr(T_RES_EMPTY));
+                show(g_resName[i], true);
             } else {
-                show(g_resRow[i], false);
+                show(g_resName[i], false);
             }
+            continue;
         }
-    }
-    if (g_resPrev != 0) {
-        g_resPrev->setCaption(tr(T_RES_PREV));
-    }
-    if (g_resNext != 0) {
-        g_resNext->setCaption(tr(T_RES_NEXT));
+        g_resRowHand[i] = r[idx].h;
+        g_resRowName[i] = r[idx].name;
+        const bool res = core::isResidentHand(r[idx].h);
+        const int jobs = core::modJobCountOf(r[idx].h);
+        setText(g_resName[i], jobs > 0
+                    ? trf(T_RES_JOBS, plain(r[idx].name), num(jobs))
+                    : plain(r[idx].name));
+        show(g_resName[i], true);
+        core::Role role = res ? core::roleOfHand(r[idx].h) : core::ROLE_OUTSIDE;
+        if (role < 0 || role >= core::ROLE_COUNT) {
+            role = core::ROLE_OUTSIDE;
+        }
+        if (g_resRole[i] != 0) {
+            g_resRole[i]->setCaption(tr(ROLE_TEXT[role]));
+            g_resRole[i]->setStateSelected(res && role != core::ROLE_OUTSIDE);
+        }
+        show(g_resRole[i], true);
+        setCaption(g_resGive[i], tr(T_RES_GIVEBACK));
+        show(g_resGive[i], jobs > 0);
     }
     setText(g_resPageLabel, trf(T_RES_PAGE, num(g_resPage + 1), num(pages)));
-    if (g_resAll != 0) {
-        g_resAll->setCaption(tr(T_RES_ALL));
+    show(g_resAll, true);
+    show(g_resNone, true);
+    setCaption(g_resView, trf(T_RES_SHOW_VETOES, num(core::vetoCount())));
+}
+
+void paintResidentsVetoes() {
+    const std::vector<core::VetoRecord> v = core::vetoRecords();
+    const int n = static_cast<int>(v.size());
+    int pages = 1;
+    clampPage(g_resPage, n, RESIDENT_ROWS, pages);
+    setText(g_resTitle, trf(T_VETO_TITLE, num(n)));
+    setPara(g_resHint, tr(T_VETO_HINT));
+    for (int i = 0; i < RESIDENT_ROWS; ++i) {
+        const int idx = g_resPage * RESIDENT_ROWS + i;
+        show(g_resName[i], false);
+        show(g_resRole[i], false);
+        g_resRowHand[i] = hand();
+        if (idx >= n) {
+            g_resRowHasVeto[i] = false;
+            show(g_resGive[i], false);
+            if (n == 0 && i == 0) {
+                setText(g_resVetoText[i], tr(T_VETO_NONE));
+                show(g_resVetoText[i], true);
+            } else {
+                show(g_resVetoText[i], false);
+            }
+            continue;
+        }
+        g_resRowVeto[i] = v[idx];
+        g_resRowHasVeto[i] = true;
+        setText(g_resVetoText[i],
+                trf(v[idx].kind == core::VETO_REFUSED ? T_VETO_REFUSED
+                                                      : T_VETO_REMOVED,
+                    plain(v[idx].workerName),
+                    jobText(v[idx].task, v[idx].subjectName)));
+        show(g_resVetoText[i], true);
+        setCaption(g_resGive[i], tr(T_VETO_UNDO));
+        show(g_resGive[i], true);
     }
-    if (g_resNone != 0) {
-        g_resNone->setCaption(tr(T_RES_NONE));
+    setText(g_resPageLabel, trf(T_RES_PAGE, num(g_resPage + 1), num(pages)));
+    show(g_resAll, false);
+    show(g_resNone, false);
+    setCaption(g_resView, tr(T_RES_SHOW_PEOPLE));
+}
+
+void paintResidents() {
+    setCaption(g_resPrev, tr(T_RES_PREV));
+    setCaption(g_resNext, tr(T_RES_NEXT));
+    setCaption(g_resAll, tr(T_RES_ALL));
+    setCaption(g_resNone, tr(T_RES_NONE));
+    if (g_resVetoView) {
+        paintResidentsVetoes();
+    } else {
+        paintResidentsPeople();
+    }
+}
+
+TextId carrierStatusText(int status) {
+    switch (status) {
+        case features::CARRIER_FREE:     return T_CAR_FREE;
+        case features::CARRIER_HAS_JOBS: return T_CAR_JOBS;
+        case features::CARRIER_SELECTED: return T_CAR_SELECTED;
+        case features::CARRIER_ORDERED:  return T_CAR_ORDERED;
+        case features::CARRIER_HUNGRY:   return T_CAR_HUNGRY;
+        default:                         return T_CAR_DOWN;
+    }
+}
+
+// The carriers come from the roster (so the list exists even with the area
+// off); what each one is doing comes from the last round of Logistics.
+void paintCarriers() {
+    // Role and post are read from the state at paint time, not from the
+    // roster mirror (refreshed once per round, never while paused): a click
+    // shows its effect at once.
+    const std::vector<core::RosterEntry>& r = core::roster();
+    std::vector<size_t> who;
+    for (size_t i = 0; i < r.size(); ++i) {
+        if (r[i].h.isValid()
+            && core::roleOfHand(r[i].h) == core::ROLE_CARRIER) {
+            who.push_back(i);
+        }
+    }
+    const int n = static_cast<int>(who.size());
+    int pages = 1;
+    if (g_carPage * CARRIER_ROWS >= n) {
+        g_carPage = 0;   // the label click walks the pages in a ring
+    }
+    clampPage(g_carPage, n, CARRIER_ROWS, pages);
+    setCaption(g_carLabel, n > 0 ? trf(T_LOG_CARRIERS, num(n))
+                                 : std::string(tr(T_LOG_NO_CARRIERS)));
+    const features::LogisticsView& lv = features::logisticsView();
+    for (int i = 0; i < CARRIER_ROWS; ++i) {
+        const int idx = g_carPage * CARRIER_ROWS + i;
+        if (idx >= n) {
+            g_carRowHand[i] = hand();
+            show(g_carRow[i], false);
+            continue;
+        }
+        const core::RosterEntry& e = r[who[idx]];
+        g_carRowHand[i] = e.h;
+        std::string status = tr(T_CAR_UNKNOWN);
+        const std::string key = e.h.toString();
+        for (size_t k = 0; k < lv.carriers.size(); ++k) {
+            const features::CarrierLine& c = lv.carriers[k];
+            if (c.h.toString() != key) {
+                continue;
+            }
+            status = c.status == features::CARRIER_ON_TRIP
+                ? trf(T_CAR_TRIP, qtyItem(c.tripQty, c.tripItem))
+                : std::string(tr(carrierStatusText(c.status)));
+            break;
+        }
+        std::string cap = trf(T_CAR_ROW, plain(e.name), status);
+        const std::string postName = core::porterPostName(e.h);
+        cap += postName.empty() ? std::string(tr(T_CAR_NO_POST))
+                                : trf(T_CAR_POST, plain(postName));
+        setCaption(g_carRow[i], cap);
+        show(g_carRow[i], true);
     }
 }
 
@@ -827,29 +1399,25 @@ void paintArea(int a, const core::GateView& g) {
     const core::Area area = static_cast<core::Area>(a);
     const core::AreaState st = core::areaState(area);
     setText(p.title, tr(NAV_TEXT[PAGE_WORK + a]));
-    setPara(p.desc, tr(AREA_DESC[a]));
-    setText(p.stateLabel, tr(T_AREA_STATE_LABEL));
     for (int s = 0; s < 3; ++s) {
         setChoice(p.state[s], tr(stateText(static_cast<core::AreaState>(s))),
                   static_cast<int>(st) == s);
     }
-    setPara(p.obsNote, tr(T_AREA_OBS_NOTE));
-    show(p.obsNote, a != core::AREA_LOGISTICS && st == core::AREA_OBSERVING);
     if (g.phase != core::PHASE_OPERATING) {
-        setPara(p.sleepNote, trf(T_AREA_SLEEP_NOTE, tr(phaseText(g.phase))));
-        show(p.sleepNote, true);
+        setPara(p.note, trf(T_AREA_SLEEP_NOTE, tr(phaseText(g.phase))));
+    } else if (st == core::AREA_OBSERVING) {
+        setPara(p.note, tr(T_AREA_OBS_NOTE));
     } else {
-        show(p.sleepNote, false);
+        setPara(p.note, tr(AREA_DESC[a]));
     }
-    if (a == core::AREA_LOGISTICS) {
-        show(p.propsLabel, false);
-        if (p.openPorters != 0) {
-            p.openPorters->setCaption(tr(T_LOG_OPEN_PORTERS));
-        }
-        if (p.openDemands != 0) {
-            p.openDemands->setCaption(tr(T_LOG_OPEN_DEMANDS));
-        }
-        return;
+    switch (area) {
+        case core::AREA_WORK:      setPara(p.content, workContent()); break;
+        case core::AREA_LOGISTICS: setPara(p.content, logisticsContent()); break;
+        case core::AREA_DEFENSE:   setPara(p.content, defenseContent()); break;
+        default:                   setPara(p.content, healthContent()); break;
+    }
+    if (area == core::AREA_LOGISTICS) {
+        paintCarriers();
     }
     const std::vector<core::ProposalView>& props = core::proposalViews();
     int shown = 0, total = 0;
@@ -858,12 +1426,12 @@ void paintArea(int a, const core::GateView& g) {
             continue;
         }
         ++total;
-        if (shown < AREA_PROPOSAL_ROWS) {
+        if (shown < p.rowCount) {
             paintProposalRow(p.rows[shown], &props[i]);
             ++shown;
         }
     }
-    for (int i = shown; i < AREA_PROPOSAL_ROWS; ++i) {
+    for (int i = shown; i < p.rowCount; ++i) {
         paintProposalRow(p.rows[i], 0);
     }
     if (st == core::AREA_OBSERVING || total > 0) {
@@ -885,10 +1453,7 @@ void paintJournal() {
         text = tr(T_JOU_EMPTY);
     } else {
         for (size_t i = 0; i < lines.size(); ++i) {
-            if (i > 0) {
-                text += "\n";
-            }
-            text += plain(lines[i]);
+            addLine(text, plain(lines[i]));
         }
     }
     setPara(g_jouLines, text);
@@ -901,21 +1466,21 @@ void paintSettings(const core::GateView& g) {
         case core::LANG_EN:    lang = T_LANG_EN; break;
         default:               lang = T_LANG_GAME; break;
     }
-    if (g_setLang != 0) {
-        g_setLang->setCaption(trf(T_SET_LANG, tr(lang)));
+    setCaption(g_setLang, trf(T_SET_LANG, tr(lang)));
+    setCaption(g_setPause, tr(T_SET_PAUSE));
+    const std::string jobs = num(static_cast<int>(core::jobRecords().size()));
+    if (core::giveBackPending()) {
+        setCaption(g_setGiveBack, tr(T_SET_GIVEBACK_RUNNING));
+    } else if (g_giveBackArmed) {
+        setCaption(g_setGiveBack, trf(T_SET_GIVEBACK_CONFIRM, jobs));
+    } else {
+        setCaption(g_setGiveBack, trf(T_SET_GIVEBACK, jobs));
     }
-    if (g_setPause != 0) {
-        g_setPause->setCaption(tr(T_SET_PAUSE));
-    }
-    if (g_setUnconfirm != 0) {
-        g_setUnconfirm->setCaption(tr(T_SET_UNCONFIRM));
-        show(g_setUnconfirm, g.phase == core::PHASE_AWAY
-                             || g.phase == core::PHASE_OPERATING);
-    }
-    if (g_setDevTools != 0) {
-        g_setDevTools->setCaption(tr(devToolsVisible() ? T_SET_DEVTOOLS_HIDE
-                                                       : T_SET_DEVTOOLS_SHOW));
-    }
+    setCaption(g_setUnconfirm, tr(T_SET_UNCONFIRM));
+    show(g_setUnconfirm, g.phase == core::PHASE_AWAY
+                         || g.phase == core::PHASE_OPERATING);
+    setCaption(g_setDevTools, tr(devToolsVisible() ? T_SET_DEVTOOLS_HIDE
+                                                   : T_SET_DEVTOOLS_SHOW));
     setPara(g_setSaveNote, tr(T_SET_SAVE_NOTE));
     setText(g_setVersion, trf(T_SET_VERSION, LS_VERSION));
 }
@@ -924,15 +1489,25 @@ void repaint() {
     if (g_win == 0) {
         return;
     }
+    {
+        // Same guard as the dev tools window: never touch a window the game
+        // already destroyed. The next title screen creates it again.
+        MyGUI::Gui* gui = MyGUI::Gui::getInstancePtr();
+        if (gui == 0 || gui->findWidgetT("LSMainMenu", false) == 0) {
+            g_win = 0;
+            return;
+        }
+    }
     const core::GateView g = core::gateView();
 
-    if (g_launcher != 0) {
-        g_launcher->setCaption(trf(T_LAUNCHER, tr(phaseText(g.phase))));
-    }
+    setCaption(g_launcher, trf(T_LAUNCHER, tr(phaseText(g.phase))));
     // A base was just found in this world: show the menu on "Colonia" once,
     // so the player sees "Base encontrada" (design: "um aviso aparece").
+    // Also right after a load (the phase before was "no world"): a save
+    // with a base that was never confirmed says so by itself.
     if (g.phase == core::PHASE_BASE_FOUND
-        && g_lastPhase == core::PHASE_NO_BASE) {
+        && (g_lastPhase == core::PHASE_NO_BASE
+            || g_lastPhase == core::PHASE_NO_WORLD)) {
         g_current = PAGE_COLONY;
         g_win->setVisible(true);
     }
@@ -983,7 +1558,7 @@ void createMainMenu(MyGUI::Gui* gui) {
     g_launcher->eventMouseButtonClick += MyGUI::newDelegate(onLauncher);
 
     g_win = gui->createWidgetReal<MyGUI::Window>(
-        "Kenshi_WindowCX", 0.20f, 0.10f, 0.60f, 0.76f, MyGUI::Align::Default,
+        "Kenshi_WindowCX", 0.18f, 0.08f, 0.64f, 0.80f, MyGUI::Align::Default,
         "Window", "LSMainMenu");
     g_win->eventWindowButtonPressed += MyGUI::newDelegate(onWindowButton);
     MyGUI::Widget* c = g_win->getClientWidget();
@@ -1014,6 +1589,9 @@ void createMainMenu(MyGUI::Gui* gui) {
 
     g_current = PAGE_COLONY;
     g_resPage = 0;
+    g_carPage = 0;
+    g_resVetoView = false;
+    g_giveBackArmed = false;
     g_lastPhase = core::PHASE_NO_WORLD;
     // Painted once while visible so every widget has its text, then hidden:
     // the menu opens from the launcher.

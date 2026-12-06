@@ -5,7 +5,7 @@
 #include <kenshi/GameWorld.h>       // savedata (:99), isLoadingFromASaveGame (:136),
                                     // loadAllPlatoons (:231)
 #include <kenshi/GameDataManager.h> // GameDataContainer::createNewData (:26), getData (:27)
-#include <kenshi/GameData.h>        // add(int) / addString, idata / sdata
+#include <kenshi/GameData.h>        // add(int) (:114), addString (:108), idata / sdata
 #include <kenshi/Faction.h>         // FactionManager::saveGameState (Faction.h:176)
 #include <kenshi/Character.h>
 #include <kenshi/RootObjectBase.h>  // getHandle (:63), getName (:32)
@@ -34,16 +34,32 @@ namespace {
 static const int   SAVE_ITEM_TYPE = 47301;
 static const char* SAVE_SID       = "LS_STATE";
 static const char* SAVE_NAME      = "LivingSettlements state";
-static const int   SAVE_SCHEMA    = 2;   // 1 = residents only (step 0.4)
+// 1 = residents only (step 0.4); 2 = + areas, base, language (step 0.5);
+// 3 = + roles, posts, jobs of the mod, vetoes, counters.
+static const int   SAVE_SCHEMA    = 3;
 static const int   MAX_RESIDENTS  = 256;
+static const int   MAX_POSTS      = 32;
+static const int   MAX_JOBS       = 512;
+static const int   MAX_VETOES     = 256;
 
 void (*g_saveOrig)(FactionManager* thisptr, GameDataContainer* container) = 0;
 void (*g_loadOrig)(GameWorld* thisptr) = 0;
 
+struct ResidentRec {
+    std::string hand;   // hand::toString()
+    int         role;   // Role
+    std::string post;   // post key of a hauler; "" = none
+    ResidentRec() : role(ROLE_FREE) {}
+};
+
 // Everything the mod remembers about one world.
 struct ModState {
-    std::vector<std::string> residents; // hand::toString() of each resident
+    std::vector<ResidentRec> residents;
+    std::vector<PostRecord>  posts;
+    std::vector<JobRecord>   jobs;
+    std::vector<VetoRecord>  vetoes;
     int  area[AREA_COUNT];              // AreaState
+    int  counters[COUNTER_COUNT];
     bool confirmed;                     // base confirmed in the menu
     int  saveCount;                     // how many times this save was written
 };
@@ -59,8 +75,6 @@ struct Lock {
 
 ModState g_state;
 int  g_language = LANG_FOLLOW_GAME;   // kept across worlds in one session
-int  g_defaults[AREA_COUNT] = { AREA_OBSERVING, AREA_OBSERVING,
-                                AREA_OBSERVING, AREA_OBSERVING };
 unsigned int g_revision = 0;
 
 // Reports from the hooks, read and cleared by saveStateFrame().
@@ -74,54 +88,227 @@ int  g_evLoadResidents = 0;
 int  g_evLoadDeclared = 0;
 int  g_evLoadNumber = 0;
 int  g_evLoadSchema = 0;
+int  g_evLoadPosts = 0;
+int  g_evLoadJobs = 0;
+int  g_evLoadVetoes = 0;
 bool g_loadHookFired = false;         // since loading last ended
 bool g_resolvePending = false;
 // ---- end of shared state ----
 
 bool g_wasLoading = false;            // main thread only
 
+void resetState(ModState& st) {
+    st.residents.clear();
+    st.posts.clear();
+    st.jobs.clear();
+    st.vetoes.clear();
+    for (int i = 0; i < AREA_COUNT; ++i) {
+        st.area[i] = AREA_OBSERVING;    // ADR-028
+    }
+    for (int i = 0; i < COUNTER_COUNT; ++i) {
+        st.counters[i] = 0;
+    }
+    st.confirmed = false;
+    st.saveCount = 0;
+}
+
 // Call with the lock held.
 void resetWorldStateLocked() {
-    g_state.residents.clear();
-    for (int i = 0; i < AREA_COUNT; ++i) {
-        g_state.area[i] = g_defaults[i];
-    }
-    g_state.confirmed = false;
-    g_state.saveCount = 0;
+    resetState(g_state);
     ++g_revision;
 }
 
 // Call with the lock held.
 bool worldStateIsDefaultLocked() {
-    if (!g_state.residents.empty() || g_state.confirmed
-        || g_state.saveCount != 0) {
+    if (!g_state.residents.empty() || !g_state.posts.empty()
+        || !g_state.jobs.empty() || !g_state.vetoes.empty()
+        || g_state.confirmed || g_state.saveCount != 0) {
         return false;
     }
     for (int i = 0; i < AREA_COUNT; ++i) {
-        if (g_state.area[i] != g_defaults[i]) {
+        if (g_state.area[i] != AREA_OBSERVING) {
             return false;
         }
     }
     return true;
 }
 
-std::string residentKey(int i) {
+// Call with the lock held. -1 = not a resident.
+int findResidentLocked(const std::string& key) {
+    for (size_t i = 0; i < g_state.residents.size(); ++i) {
+        if (g_state.residents[i].hand == key) {
+            return static_cast<int>(i);
+        }
+    }
+    return -1;
+}
+
+std::string keyOf(const char* prefix, int i, const char* suffix) {
     std::ostringstream k;
-    k << "resident_" << i;
+    k << prefix << i << suffix;
     return k.str();
 }
 
-std::string areaKey(int i) {
-    std::ostringstream k;
-    k << "area_" << i;
-    return k.str();
-}
-
-int clampAreaState(int v, int fallback) {
+int clampAreaState(int v) {
     if (v == AREA_OFF || v == AREA_OBSERVING || v == AREA_ACTING) {
         return v;
     }
-    return fallback;
+    return AREA_OBSERVING;
+}
+
+int clampRole(int v) {
+    return (v >= 0 && v < ROLE_COUNT) ? v : ROLE_FREE;
+}
+
+// ---- writing one record (save hook) ----
+void putInt(GameData* d, const std::string& k, int v) {
+    d->add(k, v, std::string(), false);
+}
+
+void putStr(GameData* d, const std::string& k, const std::string& v) {
+    d->addString(k, v, std::string(), false);
+}
+
+void writeRecord(GameData* d, const ModState& st, int language) {
+    putInt(d, "schema", SAVE_SCHEMA);
+    putInt(d, "save_count", st.saveCount);
+    putInt(d, "base_confirmed", st.confirmed ? 1 : 0);
+    putInt(d, "language", language);
+    for (int i = 0; i < AREA_COUNT; ++i) {
+        putInt(d, keyOf("area_", i, ""), st.area[i]);
+    }
+    for (int i = 0; i < COUNTER_COUNT; ++i) {
+        putInt(d, keyOf("counter_", i, ""), st.counters[i]);
+    }
+    const int nr = static_cast<int>(st.residents.size());
+    putInt(d, "resident_count", nr);
+    for (int i = 0; i < nr; ++i) {
+        putStr(d, keyOf("resident_", i, ""), st.residents[i].hand);
+        putInt(d, keyOf("resident_", i, "_role"), st.residents[i].role);
+        if (!st.residents[i].post.empty()) {
+            putStr(d, keyOf("resident_", i, "_post"), st.residents[i].post);
+        }
+    }
+    const int np = static_cast<int>(st.posts.size());
+    putInt(d, "post_count", np);
+    for (int i = 0; i < np; ++i) {
+        std::ostringstream pos;
+        pos << st.posts[i].x << " " << st.posts[i].y << " " << st.posts[i].z;
+        putStr(d, keyOf("post_", i, "_key"), st.posts[i].key);
+        putStr(d, keyOf("post_", i, "_name"), st.posts[i].name);
+        putStr(d, keyOf("post_", i, "_pos"), pos.str());
+    }
+    const int nj = static_cast<int>(st.jobs.size());
+    putInt(d, "job_count", nj);
+    for (int i = 0; i < nj; ++i) {
+        const JobRecord& j = st.jobs[i];
+        putStr(d, keyOf("job_", i, "_w"), j.worker);
+        putStr(d, keyOf("job_", i, "_s"), j.subject);
+        putStr(d, keyOf("job_", i, "_wn"), j.workerName);
+        putStr(d, keyOf("job_", i, "_sn"), j.subjectName);
+        putInt(d, keyOf("job_", i, "_e"), j.emitTask);
+        putInt(d, keyOf("job_", i, "_k"), j.storedTask);
+        putInt(d, keyOf("job_", i, "_a"), j.area);
+    }
+    const int nv = static_cast<int>(st.vetoes.size());
+    putInt(d, "veto_count", nv);
+    for (int i = 0; i < nv; ++i) {
+        const VetoRecord& v = st.vetoes[i];
+        putStr(d, keyOf("veto_", i, "_w"), v.worker);
+        putStr(d, keyOf("veto_", i, "_s"), v.subject);
+        putStr(d, keyOf("veto_", i, "_wn"), v.workerName);
+        putStr(d, keyOf("veto_", i, "_sn"), v.subjectName);
+        putInt(d, keyOf("veto_", i, "_t"), v.task);
+        putInt(d, keyOf("veto_", i, "_k"), v.kind);
+    }
+}
+
+// ---- reading one record (load hook) ----
+int getInt(GameData* d, const std::string& k, int fallback) {
+    auto it = d->idata.find(k);
+    return it != d->idata.end() ? it->second : fallback;
+}
+
+std::string getStr(GameData* d, const std::string& k) {
+    auto it = d->sdata.find(k);
+    return it != d->sdata.end() ? it->second : std::string();
+}
+
+int capped(int n, int cap) {
+    if (n < 0) {
+        return 0;
+    }
+    return n > cap ? cap : n;
+}
+
+// Fills `st` (already reset) from the record. Records of schema 1 and 2 have
+// fewer keys; what is missing keeps its initial value.
+void readRecord(GameData* d, ModState& st, int& schema, int& declared,
+                int& language) {
+    schema = getInt(d, "schema", 0);
+    st.saveCount = getInt(d, "save_count", 0);
+    st.confirmed = (getInt(d, "base_confirmed", 0) != 0);
+    language = getInt(d, "language", -1);
+    for (int i = 0; i < AREA_COUNT; ++i) {
+        st.area[i] = clampAreaState(getInt(d, keyOf("area_", i, ""),
+                                           AREA_OBSERVING));
+    }
+    for (int i = 0; i < COUNTER_COUNT; ++i) {
+        st.counters[i] = getInt(d, keyOf("counter_", i, ""), 0);
+    }
+    declared = getInt(d, "resident_count", 0);
+    const int nr = capped(declared, MAX_RESIDENTS);
+    for (int i = 0; i < nr; ++i) {
+        ResidentRec r;
+        r.hand = getStr(d, keyOf("resident_", i, ""));
+        if (r.hand.empty()) {
+            continue;
+        }
+        r.role = clampRole(getInt(d, keyOf("resident_", i, "_role"), ROLE_FREE));
+        r.post = getStr(d, keyOf("resident_", i, "_post"));
+        st.residents.push_back(r);
+    }
+    const int np = capped(getInt(d, "post_count", 0), MAX_POSTS);
+    for (int i = 0; i < np; ++i) {
+        PostRecord p;
+        p.key = getStr(d, keyOf("post_", i, "_key"));
+        if (p.key.empty()) {
+            continue;
+        }
+        p.name = getStr(d, keyOf("post_", i, "_name"));
+        std::istringstream pos(getStr(d, keyOf("post_", i, "_pos")));
+        pos >> p.x >> p.y >> p.z;
+        st.posts.push_back(p);
+    }
+    const int nj = capped(getInt(d, "job_count", 0), MAX_JOBS);
+    for (int i = 0; i < nj; ++i) {
+        JobRecord j;
+        j.worker = getStr(d, keyOf("job_", i, "_w"));
+        if (j.worker.empty()) {
+            continue;
+        }
+        j.subject = getStr(d, keyOf("job_", i, "_s"));
+        j.workerName = getStr(d, keyOf("job_", i, "_wn"));
+        j.subjectName = getStr(d, keyOf("job_", i, "_sn"));
+        j.emitTask = getInt(d, keyOf("job_", i, "_e"), 0);
+        j.storedTask = getInt(d, keyOf("job_", i, "_k"), 0);
+        j.area = getInt(d, keyOf("job_", i, "_a"), 0);
+        st.jobs.push_back(j);
+    }
+    const int nv = capped(getInt(d, "veto_count", 0), MAX_VETOES);
+    for (int i = 0; i < nv; ++i) {
+        VetoRecord v;
+        v.worker = getStr(d, keyOf("veto_", i, "_w"));
+        if (v.worker.empty()) {
+            continue;
+        }
+        v.subject = getStr(d, keyOf("veto_", i, "_s"));
+        v.workerName = getStr(d, keyOf("veto_", i, "_wn"));
+        v.subjectName = getStr(d, keyOf("veto_", i, "_sn"));
+        v.task = getInt(d, keyOf("veto_", i, "_t"), 0);
+        v.kind = getInt(d, keyOf("veto_", i, "_k"), 0);
+        st.vetoes.push_back(v);
+    }
 }
 
 void saveHook(FactionManager* thisptr, GameDataContainer* container) {
@@ -141,19 +328,7 @@ void saveHook(FactionManager* thisptr, GameDataContainer* container) {
                 std::string(SAVE_SID), std::string(SAVE_NAME));
             if (d != 0) {
                 created = true;
-                const int n = static_cast<int>(copy.residents.size());
-                d->add(std::string("schema"), SAVE_SCHEMA, std::string(), false);
-                d->add(std::string("save_count"), copy.saveCount, std::string(), false);
-                d->add(std::string("resident_count"), n, std::string(), false);
-                for (int i = 0; i < n; ++i) {
-                    d->addString(residentKey(i), copy.residents[i], std::string(), false);
-                }
-                for (int i = 0; i < AREA_COUNT; ++i) {
-                    d->add(areaKey(i), copy.area[i], std::string(), false);
-                }
-                d->add(std::string("base_confirmed"), copy.confirmed ? 1 : 0,
-                       std::string(), false);
-                d->add(std::string("language"), language, std::string(), false);
+                writeRecord(d, copy, language);
             }
         } catch (...) {
             created = false;
@@ -176,94 +351,39 @@ void loadHook(GameWorld* thisptr) {
     if (!g_csReady || thisptr == 0) {
         return;
     }
-    std::vector<std::string> residents;
+    ModState loaded;
+    resetState(loaded);
     bool found = false;
-    int number = 0;
-    int declared = 0;
-    int schema = 0;
-    int area[AREA_COUNT];
-    bool areaSeen[AREA_COUNT];
-    for (int i = 0; i < AREA_COUNT; ++i) {
-        area[i] = AREA_OBSERVING;
-        areaSeen[i] = false;
-    }
-    bool confirmed = false;
-    int  language = -1; // -1 = the record has no language key
+    int schema = 0, declared = 0, language = -1;
     try {
         GameData* d = thisptr->savedata.getData(std::string(SAVE_SID));
         if (d != 0 && static_cast<int>(d->type) == SAVE_ITEM_TYPE) {
             found = true;
-            auto it = d->idata.find(std::string("schema"));
-            if (it != d->idata.end()) {
-                schema = it->second;
-            }
-            it = d->idata.find(std::string("save_count"));
-            if (it != d->idata.end()) {
-                number = it->second;
-            }
-            it = d->idata.find(std::string("resident_count"));
-            if (it != d->idata.end()) {
-                declared = it->second;
-            }
-            int n = declared;
-            if (n > MAX_RESIDENTS) {
-                n = MAX_RESIDENTS;
-            }
-            for (int i = 0; i < n; ++i) {
-                auto s = d->sdata.find(residentKey(i));
-                if (s != d->sdata.end()) {
-                    residents.push_back(s->second);
-                }
-            }
-            for (int i = 0; i < AREA_COUNT; ++i) {
-                it = d->idata.find(areaKey(i));
-                if (it != d->idata.end()) {
-                    area[i] = it->second;
-                    areaSeen[i] = true;
-                }
-            }
-            it = d->idata.find(std::string("base_confirmed"));
-            if (it != d->idata.end()) {
-                confirmed = (it->second != 0);
-            }
-            it = d->idata.find(std::string("language"));
-            if (it != d->idata.end()) {
-                language = it->second;
-            }
+            readRecord(d, loaded, schema, declared, language);
         }
     } catch (...) {
         found = false;
-        residents.clear();
-        confirmed = false;
+        resetState(loaded);
         language = -1;
-        for (int i = 0; i < AREA_COUNT; ++i) {
-            areaSeen[i] = false;
-        }
     }
     {
         Lock l;
         // The loaded world replaces whatever was in memory, record or not.
-        resetWorldStateLocked();
-        if (found) {
-            g_state.residents.swap(residents);
-            for (int i = 0; i < AREA_COUNT; ++i) {
-                if (areaSeen[i]) {
-                    g_state.area[i] = clampAreaState(area[i], g_defaults[i]);
-                }
-            }
-            g_state.confirmed = confirmed;
-            g_state.saveCount = number;
-            if (language == LANG_FOLLOW_GAME || language == LANG_PT_BR
-                || language == LANG_EN) {
-                g_language = language;
-            }
+        g_state = loaded;
+        ++g_revision;
+        if (found && (language == LANG_FOLLOW_GAME || language == LANG_PT_BR
+                      || language == LANG_EN)) {
+            g_language = language;
         }
         g_evLoaded = true;
         g_evLoadFound = found;
         g_evLoadResidents = static_cast<int>(g_state.residents.size());
         g_evLoadDeclared = declared;
-        g_evLoadNumber = number;
+        g_evLoadNumber = g_state.saveCount;
         g_evLoadSchema = schema;
+        g_evLoadPosts = static_cast<int>(g_state.posts.size());
+        g_evLoadJobs = static_cast<int>(g_state.jobs.size());
+        g_evLoadVetoes = static_cast<int>(g_state.vetoes.size());
         g_loadHookFired = true;
         g_resolvePending = found;
     }
@@ -297,6 +417,30 @@ const char* areaStateLogName(AreaState s) {
     }
 }
 
+const char* roleLogName(Role r) {
+    switch (r) {
+        case ROLE_FREE:    return "Livre";
+        case ROLE_WORKER:  return "Trabalhador";
+        case ROLE_CARRIER: return "Carregador";
+        case ROLE_GUARD:   return "Guarda";
+        case ROLE_MEDIC:   return "Medico";
+        case ROLE_OUTSIDE: return "Fora do mod";
+        default:           return "?";
+    }
+}
+
+bool roleAllowsArea(Role r, Area a) {
+    switch (r) {
+        case ROLE_FREE:
+            return a == AREA_WORK || a == AREA_DEFENSE || a == AREA_HEALTH;
+        case ROLE_WORKER:  return a == AREA_WORK;
+        case ROLE_CARRIER: return a == AREA_LOGISTICS;
+        case ROLE_GUARD:   return a == AREA_DEFENSE;
+        case ROLE_MEDIC:   return a == AREA_HEALTH;
+        default:           return false;
+    }
+}
+
 bool installSaveStateHooks() {
     InitializeCriticalSection(&g_cs);
     g_csReady = true;
@@ -320,34 +464,13 @@ bool installSaveStateHooks() {
         ok = false;
     }
     if (ok) {
-        diag::milestone("ESTADO: hooks de gravacao e leitura do save instalados");
+        diag::milestone("ESTADO: hooks de gravacao e leitura do save instalados "
+                        "(toda area comeca em Observando num mundo sem registro)");
     }
     return ok;
 }
 
-void setAreaDefaults(const AreaState defaults[AREA_COUNT]) {
-    if (!g_csReady) {
-        // Called before the hooks: the critical section does not exist yet
-        // and no other thread knows this module. Plain writes are safe.
-        for (int i = 0; i < AREA_COUNT; ++i) {
-            g_defaults[i] = clampAreaState(defaults[i], AREA_OBSERVING);
-            g_state.area[i] = g_defaults[i];
-        }
-    } else {
-        Lock l;
-        for (int i = 0; i < AREA_COUNT; ++i) {
-            g_defaults[i] = clampAreaState(defaults[i], AREA_OBSERVING);
-        }
-        resetWorldStateLocked();
-    }
-    std::ostringstream s;
-    s << "ESTADO: areas num mundo sem registro do mod comecam em: ";
-    for (int i = 0; i < AREA_COUNT; ++i) {
-        s << (i == 0 ? "" : ", ") << areaLogName(static_cast<Area>(i)) << "="
-          << areaStateLogName(static_cast<AreaState>(g_defaults[i]));
-    }
-    diag::log(s.str());
-}
+bool g_zoneLoadLogged = false;
 
 bool saveStateFrame(GameWorld* world) {
     if (!g_csReady || world == 0) {
@@ -357,6 +480,7 @@ bool saveStateFrame(GameWorld* world) {
     bool saveNoRecord = false;
     bool loaded = false, loadFound = false;
     int loadResidents = 0, loadDeclared = 0, loadNumber = 0, loadSchema = 0;
+    int loadPosts = 0, loadJobs = 0, loadVetoes = 0;
     bool endedWithoutLoad = false;
 
     const bool loading = world->isLoadingFromASaveGame();
@@ -372,9 +496,15 @@ bool saveStateFrame(GameWorld* world) {
         loadDeclared = g_evLoadDeclared;
         loadNumber = g_evLoadNumber;
         loadSchema = g_evLoadSchema;
-        // Loading just ended and the load hook never ran. Only logged: the
-        // state of a previous world is dropped at the title screen
-        // (resetStateForTitle), which is the signal known to be reliable.
+        loadPosts = g_evLoadPosts;
+        loadJobs = g_evLoadJobs;
+        loadVetoes = g_evLoadVetoes;
+        // The game's "loading" flag went down and the load hook never ran.
+        // Only logged, and only once: in the play session of 2026-12-06 the
+        // flag went up and down 11 times in 30 minutes while the squad
+        // travelled (the game streams zones in and out), so it does NOT mean
+        // "another world". Another world is the load hook (below) or the
+        // title screen (resetStateForTitle).
         if (g_wasLoading && !loading) {
             if (!g_loadHookFired) {
                 endedWithoutLoad = true;
@@ -399,7 +529,8 @@ bool saveStateFrame(GameWorld* world) {
         if (loadFound) {
             s << "ESTADO: lido do save (schema " << loadSchema << ", gravacao #"
               << loadNumber << ", " << loadResidents << " de " << loadDeclared
-              << " morador(es), base "
+              << " morador(es), " << loadPosts << " posto(s), " << loadJobs
+              << " cargo(s) do mod, " << loadVetoes << " veto(s), base "
               << (baseConfirmed() ? "confirmada" : "nao confirmada") << "; ";
             describeAreas(s);
             s << ")";
@@ -410,18 +541,21 @@ bool saveStateFrame(GameWorld* world) {
         }
         diag::milestone(s.str());
     }
-    if (endedWithoutLoad) {
-        diag::log("ESTADO: carregamento terminou sem leitura de save "
-                  "(jogo novo) -- estado inicial mantido");
+    if (endedWithoutLoad && !g_zoneLoadLogged) {
+        g_zoneLoadLogged = true;
+        diag::log("ESTADO: o jogo ligou e desligou o sinal de carregamento "
+                  "sem ler um save (carga de zona ou jogo novo) -- o mundo e "
+                  "o mesmo, nada e esquecido (avisado uma vez)");
     }
-    return loaded || endedWithoutLoad;
+    // Only a real load is another world.
+    return loaded;
 }
 
 void saveStateRound(GameWorld* world) {
     if (!g_csReady || world == 0) {
         return;
     }
-    std::vector<std::string> residents;
+    std::vector<ResidentRec> residents;
     {
         Lock l;
         if (!g_resolvePending) {
@@ -433,10 +567,11 @@ void saveStateRound(GameWorld* world) {
     int resolved = 0;
     for (size_t i = 0; i < residents.size(); ++i) {
         hand h;
-        h.fromString(residents[i]);
+        h.fromString(residents[i].hand);
         Character* c = h.getCharacter();
         std::ostringstream s;
-        s << "ESTADO: morador [" << residents[i] << "] -> ";
+        s << "ESTADO: morador [" << residents[i].hand << "] ("
+          << roleLogName(static_cast<Role>(residents[i].role)) << ") -> ";
         if (c != 0) {
             ++resolved;
             s << "\"" << c->getName() << "\"";
@@ -469,6 +604,8 @@ void resetStateForTitle() {
     }
 }
 
+// ---------------- residents and roles ----------------
+
 bool toggleResidentHand(const hand& h, const char* nameForLog) {
     if (!g_csReady || !h.isValid()) {
         return false;
@@ -478,17 +615,13 @@ bool toggleResidentHand(const hand& h, const char* nameForLog) {
     int total = 0;
     {
         Lock l;
-        bool removed = false;
-        for (size_t i = 0; i < g_state.residents.size(); ++i) {
-            if (g_state.residents[i] == key) {
-                g_state.residents.erase(g_state.residents.begin() + i);
-                removed = true;
-                break;
-            }
-        }
-        if (!removed
-            && static_cast<int>(g_state.residents.size()) < MAX_RESIDENTS) {
-            g_state.residents.push_back(key);
+        const int i = findResidentLocked(key);
+        if (i >= 0) {
+            g_state.residents.erase(g_state.residents.begin() + i);
+        } else if (static_cast<int>(g_state.residents.size()) < MAX_RESIDENTS) {
+            ResidentRec r;
+            r.hand = key;
+            g_state.residents.push_back(r);
             nowResident = true;
         }
         total = static_cast<int>(g_state.residents.size());
@@ -516,12 +649,7 @@ bool isResidentHand(const hand& h) {
     }
     const std::string key = h.toString();
     Lock l;
-    for (size_t i = 0; i < g_state.residents.size(); ++i) {
-        if (g_state.residents[i] == key) {
-            return true;
-        }
-    }
-    return false;
+    return findResidentLocked(key) >= 0;
 }
 
 bool isResident(Character* c) {
@@ -530,7 +658,7 @@ bool isResident(Character* c) {
     }
     if (!g_csReady) {
         // State module off (LS_ENABLE_SAVE_STATE = false): there is no way
-        // to mark anyone, so the features behave as before step 0.5.
+        // to mark anyone, so the features use everyone.
         return true;
     }
     return isResidentHand(c->getHandle());
@@ -544,12 +672,160 @@ int residentCount() {
     return static_cast<int>(g_state.residents.size());
 }
 
+Role roleOfHand(const hand& h) {
+    if (!g_csReady || !h.isValid()) {
+        return ROLE_OUTSIDE;
+    }
+    const std::string key = h.toString();
+    Lock l;
+    const int i = findResidentLocked(key);
+    return i >= 0 ? static_cast<Role>(g_state.residents[i].role) : ROLE_OUTSIDE;
+}
+
+void setRoleHand(const hand& h, Role r, const char* nameForLog) {
+    if (!g_csReady || !h.isValid() || r < 0 || r >= ROLE_COUNT) {
+        return;
+    }
+    const std::string key = h.toString();
+    bool changed = false;
+    {
+        Lock l;
+        int i = findResidentLocked(key);
+        if (i < 0 && static_cast<int>(g_state.residents.size()) < MAX_RESIDENTS) {
+            ResidentRec rec;
+            rec.hand = key;
+            rec.role = -1;      // so the role below counts as a change
+            g_state.residents.push_back(rec);
+            i = static_cast<int>(g_state.residents.size()) - 1;
+        }
+        if (i >= 0 && g_state.residents[i].role != r) {
+            g_state.residents[i].role = r;
+            if (r != ROLE_CARRIER) {
+                g_state.residents[i].post.clear(); // only haulers have a post
+            }
+            changed = true;
+            ++g_revision;
+        }
+    }
+    if (changed) {
+        std::ostringstream s;
+        s << "ESTADO: \"" << (nameForLog != 0 ? nameForLog : "?") << "\" [" << key
+          << "] agora tem o papel " << roleLogName(r) << " (vale depois de salvar)";
+        diag::milestone(s.str());
+    }
+}
+
+int roleCount(Role r) {
+    if (!g_csReady) {
+        return 0;
+    }
+    Lock l;
+    int n = 0;
+    for (size_t i = 0; i < g_state.residents.size(); ++i) {
+        if (g_state.residents[i].role == r) {
+            ++n;
+        }
+    }
+    return n;
+}
+
+bool mayWorkIn(Character* c, Area a) {
+    if (c == 0) {
+        return false;
+    }
+    if (!g_csReady) {
+        return true;    // state module off: see isResident
+    }
+    const hand h = c->getHandle();
+    if (!h.isValid()) {
+        return false;
+    }
+    const std::string key = h.toString();
+    Lock l;
+    const int i = findResidentLocked(key);
+    return i >= 0
+        && roleAllowsArea(static_cast<Role>(g_state.residents[i].role), a);
+}
+
+// ---------------- hauler posts ----------------
+
+std::vector<PostRecord> postRecords() {
+    if (!g_csReady) {
+        return std::vector<PostRecord>();
+    }
+    Lock l;
+    return g_state.posts;
+}
+
+void declarePostRecord(const PostRecord& p) {
+    if (!g_csReady || p.key.empty()) {
+        return;
+    }
+    Lock l;
+    for (size_t i = 0; i < g_state.posts.size(); ++i) {
+        if (g_state.posts[i].key == p.key) {
+            g_state.posts[i] = p;   // idempotent: refresh name and position
+            ++g_revision;
+            return;
+        }
+    }
+    if (static_cast<int>(g_state.posts.size()) < MAX_POSTS) {
+        g_state.posts.push_back(p);
+        ++g_revision;
+    }
+}
+
+void undeclarePostRecord(const std::string& key) {
+    if (!g_csReady) {
+        return;
+    }
+    Lock l;
+    for (size_t i = 0; i < g_state.posts.size(); ++i) {
+        if (g_state.posts[i].key == key) {
+            g_state.posts.erase(g_state.posts.begin() + i);
+            break;
+        }
+    }
+    // Haulers that waited at this post go back to "no post".
+    for (size_t i = 0; i < g_state.residents.size(); ++i) {
+        if (g_state.residents[i].post == key) {
+            g_state.residents[i].post.clear();
+        }
+    }
+    ++g_revision;
+}
+
+std::string postOfHand(const hand& h) {
+    if (!g_csReady || !h.isValid()) {
+        return std::string();
+    }
+    const std::string key = h.toString();
+    Lock l;
+    const int i = findResidentLocked(key);
+    return i >= 0 ? g_state.residents[i].post : std::string();
+}
+
+void setPostOfHand(const hand& h, const std::string& postKey) {
+    if (!g_csReady || !h.isValid()) {
+        return;
+    }
+    const std::string key = h.toString();
+    Lock l;
+    const int i = findResidentLocked(key);
+    if (i >= 0 && g_state.residents[i].post != postKey) {
+        g_state.residents[i].post = postKey;
+        ++g_revision;
+    }
+}
+
+// ---------------- areas ----------------
+
 AreaState areaState(Area a) {
     if (a < 0 || a >= AREA_COUNT) {
         return AREA_OFF;
     }
     if (!g_csReady) {
-        return static_cast<AreaState>(g_state.area[a]);
+        return AREA_OBSERVING;
     }
     Lock l;
     return static_cast<AreaState>(g_state.area[a]);
@@ -559,25 +835,28 @@ void setAreaState(Area a, AreaState s) {
     if (!g_csReady || a < 0 || a >= AREA_COUNT) {
         return;
     }
-    const int v = clampAreaState(s, AREA_OFF);
+    if (s != AREA_OFF && s != AREA_OBSERVING && s != AREA_ACTING) {
+        return;
+    }
     int before = 0;
     {
         Lock l;
         before = g_state.area[a];
-        g_state.area[a] = v;
-        if (before != v) {
+        g_state.area[a] = s;
+        if (before != s) {
             ++g_revision;
         }
     }
-    if (before != v) {
+    if (before != s) {
         std::ostringstream m;
-        m << "AREA: " << areaLogName(a) << " -> "
-          << areaStateLogName(static_cast<AreaState>(v)) << " (era "
-          << areaStateLogName(static_cast<AreaState>(before))
+        m << "AREA: " << areaLogName(a) << " -> " << areaStateLogName(s)
+          << " (era " << areaStateLogName(static_cast<AreaState>(before))
           << "; vale depois de salvar)";
         diag::milestone(m.str());
     }
 }
+
+// ---------------- base ----------------
 
 bool baseConfirmed() {
     if (!g_csReady) {
@@ -606,6 +885,130 @@ void setBaseConfirmed(bool confirmed) {
             : "ESTADO: confirmacao da base desfeita (vale depois de salvar)");
     }
 }
+
+// ---------------- jobs the mod gave, vetoes ----------------
+
+std::vector<JobRecord> jobRecords() {
+    if (!g_csReady) {
+        return std::vector<JobRecord>();
+    }
+    Lock l;
+    return g_state.jobs;
+}
+
+void replaceJobRecords(const std::vector<JobRecord>& jobs) {
+    if (!g_csReady) {
+        return;
+    }
+    Lock l;
+    g_state.jobs = jobs;
+    if (static_cast<int>(g_state.jobs.size()) > MAX_JOBS) {
+        g_state.jobs.resize(MAX_JOBS);
+    }
+    ++g_revision;
+}
+
+void addJobRecord(const JobRecord& j) {
+    if (!g_csReady || j.worker.empty()) {
+        return;
+    }
+    Lock l;
+    if (static_cast<int>(g_state.jobs.size()) >= MAX_JOBS) {
+        // Full: forget the oldest. It stays a job in the game; the mod just
+        // no longer remembers having given it.
+        g_state.jobs.erase(g_state.jobs.begin());
+    }
+    g_state.jobs.push_back(j);
+    ++g_revision;
+}
+
+std::vector<VetoRecord> vetoRecords() {
+    if (!g_csReady) {
+        return std::vector<VetoRecord>();
+    }
+    Lock l;
+    return g_state.vetoes;
+}
+
+int vetoCount() {
+    if (!g_csReady) {
+        return 0;
+    }
+    Lock l;
+    return static_cast<int>(g_state.vetoes.size());
+}
+
+bool hasVetoRecord(const std::string& worker, const std::string& subject,
+                   int task) {
+    if (!g_csReady) {
+        return false;
+    }
+    Lock l;
+    for (size_t i = 0; i < g_state.vetoes.size(); ++i) {
+        const VetoRecord& v = g_state.vetoes[i];
+        if (v.task == task && v.worker == worker && v.subject == subject) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool addVetoRecord(const VetoRecord& nv) {
+    if (!g_csReady || nv.worker.empty()) {
+        return false;
+    }
+    Lock l;
+    for (size_t i = 0; i < g_state.vetoes.size(); ++i) {
+        const VetoRecord& v = g_state.vetoes[i];
+        if (v.task == nv.task && v.worker == nv.worker
+            && v.subject == nv.subject) {
+            return false;
+        }
+    }
+    if (static_cast<int>(g_state.vetoes.size()) >= MAX_VETOES) {
+        return false;
+    }
+    g_state.vetoes.push_back(nv);
+    ++g_revision;
+    return true;
+}
+
+void removeVetoRecord(const std::string& worker, const std::string& subject,
+                      int task) {
+    if (!g_csReady) {
+        return;
+    }
+    Lock l;
+    for (size_t i = 0; i < g_state.vetoes.size(); ++i) {
+        const VetoRecord& v = g_state.vetoes[i];
+        if (v.task == task && v.worker == worker && v.subject == subject) {
+            g_state.vetoes.erase(g_state.vetoes.begin() + i);
+            ++g_revision;
+            return;
+        }
+    }
+}
+
+// ---------------- counters ----------------
+
+int counter(Counter c) {
+    if (!g_csReady || c < 0 || c >= COUNTER_COUNT) {
+        return 0;
+    }
+    Lock l;
+    return g_state.counters[c];
+}
+
+void addCounter(Counter c, int n) {
+    if (!g_csReady || c < 0 || c >= COUNTER_COUNT || n == 0) {
+        return;
+    }
+    Lock l;
+    g_state.counters[c] += n;
+    ++g_revision;
+}
+
+// ---------------- language ----------------
 
 LanguageSetting languageSetting() {
     if (!g_csReady) {

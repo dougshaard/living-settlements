@@ -11,17 +11,19 @@
 #include "features/Staffing.h"
 #include "features/Garrison.h"
 #include "features/Logistics.h"
+#include "features/BaseSurvey.h"
 #include "features/ClearJobs.h"
 #include "features/Medics.h"
 #include "core/Territory.h"
 #include "core/SaveState.h"
 #include "core/Proposals.h"
+#include "core/JobLedger.h"
 #include "core/LifecycleGate.h"
 #include "adapters/OrderEmitter.h"
 #include "ui/BuildingPanel.h"
 #include "ui/ControlPanel.h"
 #include "core/RunSwitches.h"
-#include "core/Porters.h"
+#include "core/Roster.h"
 
 #include <core/Functions.h>   // KenshiLib::AddHook / GetRealAddress
 #include <kenshi/GameWorld.h> // GameWorld::_NV_mainLoop_GPUSensitiveStuff, isPaused
@@ -74,13 +76,14 @@ std::string g_gateRefName;
 std::string g_gateRefTown;
 bool g_territoryRefreshRequested = false;
 
-// "Observando" (ADR-035) around one feature call: while the area is in that
-// state the single writer records proposals instead of writing. The
-// destructor closes the capture even if the feature throws.
-struct ObserveScope {
+// One area around one feature call. The single writer learns which area is
+// asking (so the jobs it gives are remembered with their area) and whether
+// the area is "Observando" (ADR-035): then it records proposals instead of
+// writing. The destructor closes the area even if the feature throws.
+struct AreaScope {
     Area area;
     bool observing;
-    explicit ObserveScope(Area a)
+    explicit AreaScope(Area a)
         : area(a), observing(LS_ENABLE_SAVE_STATE
                              && areaState(a) != AREA_ACTING) {
         // Fail-closed: only "Agindo" lets the feature write. (The feature
@@ -88,14 +91,14 @@ struct ObserveScope {
         // middle of a round, it still cannot write.)
         if (observing) {
             proposalsBeginRound(area);
-            adapters::beginObserving(static_cast<int>(area));
         } else {
             proposalsClearArea(area);
         }
+        adapters::beginArea(static_cast<int>(area), observing);
     }
-    ~ObserveScope() {
+    ~AreaScope() {
+        adapters::endArea();
         if (observing) {
-            adapters::endObserving();
             proposalsEndRound(area);
         }
     }
@@ -121,6 +124,12 @@ void forgetWorld() {
     g_territoryRefreshRequested = false;
     core::clearRoster();
     core::proposalsClearAll();
+    core::ledgerForgetWorld();
+    features::logisticsForgetWorld();
+    features::baseSurveyForgetWorld();
+    // A click of the previous world must not act on this one.
+    runSwitchesMutable().clearJobs = false;
+    runSwitchesMutable().haulOnce = false;
 }
 
 static const int GATE_NO_BASE = 0;
@@ -268,6 +277,24 @@ void runPocRound(GameWorld* world, float accumulated) {
         }
     }
 
+    // Jobs of the mod (glossary: Cargo do mod). Outside any area: first a
+    // pending "give back", then the search for jobs removed by hand (ADR-036).
+    // "Give back" is the player's own order and only removes jobs the mod
+    // gave: it runs wherever the world can be read (also away from the base
+    // or before the base is confirmed), behind its own lifecycle and fence
+    // checks. The search for removed jobs needs the mod operating.
+    if (LS_ENABLE_SAVE_STATE && worldReadable(world)) {
+        try {
+            core::giveBackTick(world);
+            if (gateOpen) {
+                core::ledgerRound(world);
+            }
+        } catch (...) {
+            diag::error("CARGOS DO MOD lancou excecao C++ -- ignorado");
+        }
+        diag::flush();
+    }
+
     // Step 0.4: after a load, resolve the saved residents back to characters.
     if (LS_ENABLE_SAVE_STATE) {
         try {
@@ -308,9 +335,21 @@ void runPocRound(GameWorld* world, float accumulated) {
     // Os flush() apos cada bloco sao MIGALHAS DE PAO: um crash silencioso no
     // meio da rodada (27/07: CTD sem dump) perde o buffer -- com flush por
     // bloco, o ultimo bloco presente no log aponta o culpado.
+    if (worldReadable(world) && g_gateOpen) {
+        // Read-only survey of the base for the menu pages. It runs whatever
+        // the state of the areas and also before the base is confirmed (the
+        // reference character standing in a player base is enough), so the
+        // pages have content from the start.
+        try {
+            features::baseSurveyTick(world);
+        } catch (...) {
+            diag::error("LEVANTAMENTO DA BASE lancou excecao C++ -- abortado");
+        }
+        diag::flush();
+    }
     if (gateOpen && runSwitches().medicRole && !runSwitches().clearJobs) {
         try {
-            ObserveScope observe(AREA_HEALTH);
+            AreaScope scope(AREA_HEALTH);
             features::medicsTick(world);
         } catch (...) {
             diag::error("MEDICOS lancou excecao C++ -- abortado");
@@ -320,7 +359,7 @@ void runPocRound(GameWorld* world, float accumulated) {
     if (gateOpen && (LS_ENABLE_ORGANIZER || runSwitches().orchestrator)
         && !runSwitches().clearJobs) {
         try {
-            ObserveScope observe(AREA_WORK);
+            AreaScope scope(AREA_WORK);
             features::staffingTick(world);
         } catch (...) {
             diag::error("ORGANIZADOR lancou excecao C++ -- abortado");
@@ -329,7 +368,7 @@ void runPocRound(GameWorld* world, float accumulated) {
     }
     if (gateOpen && runSwitches().garrison && !runSwitches().clearJobs) {
         try {
-            ObserveScope observe(AREA_DEFENSE);
+            AreaScope scope(AREA_DEFENSE);
             features::garrisonTick(world);
         } catch (...) {
             diag::error("GUARNICAO lancou excecao C++ -- abortada");
@@ -341,6 +380,10 @@ void runPocRound(GameWorld* world, float accumulated) {
     // Territory gate: the call is unconditional only INSIDE a player base.
     if (gateOpen) {
         try {
+            // The scope makes the single writer refuse writes while the area
+            // is not "Agindo"; trips the player approved go through
+            // adapters::ApprovedWrite inside the feature.
+            AreaScope scope(AREA_LOGISTICS);
             features::logisticsTick(world);
         } catch (...) {
             diag::error("CARREGADOR lancou excecao C++ -- abortado");
@@ -396,6 +439,9 @@ void mainLoopHook(GameWorld* thisptr, float time) {
                 // as soon as it can be read (below), even while paused.
                 forgetWorld();
                 g_territoryRefreshRequested = true;
+                // The menu sees "no world" once, so a base found in the
+                // world that was just loaded opens it.
+                ui::refreshControlPanelCaptions();
             }
         } catch (...) {
             diag::error("ESTADO (frame) lancou excecao C++ -- ignorado");
@@ -496,10 +542,11 @@ void applyAreaStates() {
     RunSwitches& e = runSwitchesMutable();
     // Work, defense and health also run while Observando: the feature
     // decides and the single writer turns each job into a proposal instead
-    // of writing (see ObserveScope). Logistics moves items by other means
-    // than the single writer, so it only runs when Agindo.
+    // of writing (see AreaScope). Logistics also runs while Observando: it
+    // keeps the requests and offers each trip as a proposal; a trip only
+    // starts when the area is Agindo or the player approved it.
     e.orchestrator = (areaState(AREA_WORK) != AREA_OFF);
-    e.haul         = (areaState(AREA_LOGISTICS) == AREA_ACTING);
+    e.haul         = (areaState(AREA_LOGISTICS) != AREA_OFF);
     e.garrison     = (areaState(AREA_DEFENSE) != AREA_OFF);
     e.medicRole    = (areaState(AREA_HEALTH) != AREA_OFF);
 }

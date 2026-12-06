@@ -54,10 +54,10 @@ STATE_OBSERVING	Observando	Observing
 STATE_ACTING	Agindo	Acting
 AREA_STATE_LABEL	Estado desta área:	State of this area:
 WORK_DESC	Põe moradores sem cargo nas máquinas e fazendas, por necessidade e habilidade. Nunca tira um cargo que já existe.	Puts residents without a job on machines and farms, by need and skill. It never removes a job that already exists.
-LOGISTICS_DESC	Carregadores declarados levam o que falta até onde falta. Nesta versão a Logística só age em Agindo; em Observando ela não mexe em nada e ainda não mostra propostas. Uma viagem já começada termina mesmo que você tire a área de Agindo.	Declared haulers carry what is missing to where it is missing. In this version Logistics only acts when Acting; when Observing it touches nothing and shows no proposals yet. A trip already started is finished even if you take the area out of Acting.
+LOGISTICS_DESC	Cada falta de uma estação vira um pedido. O mod procura no armazém, depois numa fonte que um carregador alcança, depois em quem produz, e só então pede a você. Em Observando cada viagem é uma proposta.	Every shortage of a station becomes a request. The mod looks in the storages, then at a source a carrier can reach, then at who makes it, and only then asks you. When Observing every trip is a proposal.
 DEFENSE_DESC	Mantém um guarda morador em cada torre completa da base.	Keeps one resident guard on each finished turret of the base.
 HEALTH_DESC	Garante médicos entre os moradores: 1, mais 1 a cada 25 feridos (até 3), escolhidos por kit, disponibilidade e habilidade.	Keeps medics among the residents: 1, plus 1 for every 25 wounded (up to 3), chosen by kit, availability and skill.
-AREA_OBS_NOTE	Em Observando, só cargos novos viram proposta. O que a área faria trocando ou tirando cargos não acontece.	When Observing, only new jobs become proposals. What the area would do by swapping or removing jobs does not happen.
+AREA_OBS_NOTE	Em Observando nada é escrito: cada cargo ou viagem vira uma proposta, e só acontece com o seu sim.	When Observing nothing is written: every job or trip becomes a proposal and only happens with your yes.
 AREA_SLEEP_NOTE	O mod não está operando agora ({0}). O estado escolhido fica guardado e vale quando ele acordar.	The mod is not operating now ({0}). The chosen state is kept and applies when it wakes up.
 AREA_PROPOSALS	Propostas desta área: {0}	Proposals of this area: {0}
 AREA_NO_PROPOSALS	Nenhuma proposta agora.	No proposals now.
@@ -74,22 +74,22 @@ TER_NONE	Nenhum. Construa um prédio fora de uma cidade.	None. Build something o
 TER_REF	Personagem de referência: {0}, em: {1}	Reference character: {0}, in: {1}
 TER_REF_NOWHERE	fora de qualquer cidade	outside any town
 TER_REF_NONE	Personagem de referência: nenhum apto agora	Reference character: nobody able right now
-TER_NOTE	Na versão 1 o único território é a Base. Casa comprada em cidade de outra facção não conta. O mod só age quando o personagem de referência está na base.	In version 1 the only territory is the Base. A house bought in another faction's town does not count. The mod only acts while the reference character is in the base.
+TER_NOTE	Na versão 1 o único território é a Base. Casa comprada em cidade de outra facção não conta. O mod só age na base onde o personagem de referência está.	In version 1 the only territory is the Base. A house bought in a town of another faction does not count. The mod only acts in the base where the reference character is.
 TER_MULTI	Com mais de uma base, a confirmação e os estados das áreas valem para todas. Separar por base vem depois.	With more than one base, the confirmation and the area states apply to all of them. Per-base settings come later.
 TER_RESCAN	Procurar de novo	Look again
 TER_LAST	Última leitura: rodada {0}.	Last reading: round {0}.
 RES_TITLE	Moradores: {0} de {1} personagens	Residents: {0} of {1} characters
-RES_HINT	Clique num nome para marcar ou desmarcar. Só moradores recebem cargos do mod.	Click a name to mark or unmark. Only residents get jobs from the mod.
+RES_HINT	Clique no papel para trocar. Livre: Trabalho, Defesa e Saúde podem usar. Trabalhador, Guarda e Médico: só aquela área. Carregador: só transporta. Fora do mod: ninguém mexe.	Click the role to change it. Free: Work, Defense and Health may use the person. Worker, Guard and Medic: only that area. Carrier: only hauls. Outside the mod: nobody touches.
 RES_MARK_RES	[Morador]	[Resident]
 RES_MARK_VIS	[Visitante]	[Visitor]
 RES_EMPTY	(carregue um mundo)	(load a world)
 RES_PREV	< Anterior	< Previous
 RES_NEXT	Próxima >	Next >
 RES_PAGE	Página {0} de {1}	Page {0} of {1}
-RES_ALL	Marcar todos	Mark all
-RES_NONE	Desmarcar todos	Unmark all
+RES_ALL	Todos: Livre	Everyone: Free
+RES_NONE	Todos: Fora do mod	Everyone: Outside
 JOU_TITLE	Diário (registro técnico desta sessão)	Journal (technical record of this session)
-JOU_HINT	As últimas linhas importantes de living_settlements.log. O diário de jogo entra com os pedidos (degrau 1).	The last important lines of living_settlements.log. The in-game journal arrives with the requests (step 1).
+JOU_HINT	As últimas linhas importantes de living_settlements.log: cargos dados, vetos, pedidos e viagens.	The last important lines of living_settlements.log: jobs given, vetoes, requests and trips.
 JOU_EMPTY	(nada ainda)	(nothing yet)
 SET_LANG	Idioma do menu: {0}	Menu language: {0}
 LANG_GAME	o mesmo do jogo	same as the game
@@ -99,5 +99,127 @@ SET_PAUSE	Pausar tudo: áreas em Agindo passam a Observando	Pause everything: Ac
 SET_DEVTOOLS_SHOW	Mostrar ferramentas de desenvolvimento	Show development tools
 SET_DEVTOOLS_HIDE	Esconder ferramentas de desenvolvimento	Hide development tools
 SET_UNCONFIRM	Desfazer a confirmação da base	Undo the base confirmation
-SET_SAVE_NOTE	Moradores, estado das áreas e a confirmação da base ficam dentro do save: só valem depois de salvar o jogo.	Residents, area states and the base confirmation live inside the save: they only last after you save the game.
+SET_SAVE_NOTE	Moradores e papéis, postos, estado das áreas, vetos, cargos dados pelo mod e a confirmação da base ficam dentro do save: só valem depois de salvar o jogo.	Residents and roles, posts, area states, vetoes, jobs given by the mod and the base confirmation live inside the save: they only last after you save the game.
 SET_VERSION	Living Settlements {0}	Living Settlements {0}
+COL_JOBS_GIVEN	Cargos dados pelo mod: {0}	Jobs given by the mod: {0}
+COL_DELIVERIES	Entregas: {0} ({1} itens)	Deliveries: {0} ({1} items)
+COL_LOG_NEEDS	Logística: {0} pedido(s) crítico(s) que ninguém na base resolve. Veja a página Logística.	Logistics: {0} critical request(s) nobody in the base can solve. See the Logistics page.
+COL_VETOES	Vetos guardados: {0} (lista em Moradores)	Vetoes kept: {0} (list in Residents)
+PROP_HAUL	{0}: levar {1}	{0}: carry {1}
+PROP_ROUTE	de {0} para {1}	from {0} to {1}
+QTY_ITEM	{0}x {1}	{0}x {1}
+PROP_WHY	{0} ({1})	{0} ({1})
+WHY_VACANT	vaga livre	free slot
+WHY_VACANT_SKILL	vaga livre, habilidade {0}	free slot, skill {0}
+WHY_TURRET	torre sem ninguém, habilidade {0}	nobody on the turret, skill {0}
+WHY_MEDIC	{0} ferido(s), kit: {1}	{0} wounded, kit: {1}
+WHY_STARVED	quem pediu está sem o item, faltam {0}	the station has none, {0} missing
+WHY_STOCK	reposição: tem {0} de {1}	top-up: has {0} of {1}
+YES	sim	yes
+NO	não	no
+TER_BUILDINGS	Construções na base onde está o personagem de referência: {0}	Buildings in the base where the reference character is: {0}
+TER_NOT_READ	A base ainda não foi lida. O mod lê a base quando está Operando.	The base was not read yet. The mod reads the base when it is Operating.
+TYPE_LINE	{0}: {1}	{0}: {1}
+TYPE_PRODUCTION	Produção (minas, bancadas, fornos, pesquisa)	Production (mines, benches, furnaces, research)
+TYPE_STORAGE	Armazéns	Storages
+TYPE_POWER	Energia (geradores e baterias)	Power (generators and batteries)
+TYPE_TURRET	Torres	Turrets
+TYPE_BED	Camas	Beds
+TYPE_TRAINING	Treino	Training
+TYPE_HOUSE	Casas e galpões	Houses and sheds
+TYPE_WALL	Muros, portões e portas	Walls, gates and doors
+TYPE_OTHER	Outras	Other
+ROLE_FREE	Livre	Free
+ROLE_WORKER	Trabalhador	Worker
+ROLE_CARRIER	Carregador	Carrier
+ROLE_GUARD	Guarda	Guard
+ROLE_MEDIC	Médico	Medic
+ROLE_OUTSIDE	Fora do mod	Outside the mod
+RES_JOBS	{0} - {1} cargo(s) do mod	{0} - {1} job(s) from the mod
+RES_GIVEBACK	Devolver	Give back
+RES_SHOW_VETOES	Ver vetos ({0})	Show vetoes ({0})
+RES_SHOW_PEOPLE	Ver moradores	Show residents
+VETO_TITLE	Vetos: {0}	Vetoes: {0}
+VETO_HINT	O mod não dá de novo um cargo que você tirou à mão ou recusou. Desfazer libera o cargo para o mod outra vez.	The mod does not give again a job you removed by hand or refused. Undo lets the mod give it again.
+VETO_REMOVED	{0}: você tirou - {1}	{0}: you removed - {1}
+VETO_REFUSED	{0}: você recusou - {1}	{0}: you refused - {1}
+VETO_UNDO	Desfazer	Undo
+VETO_NONE	(nenhum veto)	(no vetoes)
+JOB_WORK	trabalhar em {0}	work at {0}
+JOB_TURRET	guarnecer {0}	man {0}
+JOB_MEDIC	ser médico	be a medic
+AREA_NOT_READ	Ainda sem leitura da base.	The base was not read yet.
+MORE_LINES	... e mais {0}	... and {0} more
+WORK_SUMMARY	Estações com vaga de operador: {0}	Stations with an operator slot: {0}
+WORK_SLOTS	Vagas ocupadas: {0} de {1}	Slots filled: {0} of {1}
+WORK_LINE	{0}: {1}	{0}: {1}
+WORK_NOBODY	ninguém	nobody
+WORK_COUNT	 ({0}/{1})	 ({0}/{1})
+WORK_MAKES	 - faz {0}	 - makes {0}
+WORK_STARVED	 - PARADA: falta insumo	 - STOPPED: input missing
+WORK_FULL	 - PARADA: saída cheia	 - STOPPED: output full
+WORK_BROKEN	 - quebrada	 - broken
+DEF_SUMMARY	Torres: {0}. Com gente agora: {1}	Turrets: {0}. Manned now: {1}
+DEF_EMPTY	vazia	empty
+DEF_GUARDS	Guardas: {0}	Guards: {0}
+DEF_GUARD_ITEM	{0} ({1} torre(s))	{0} ({1} turret(s))
+DEF_NO_GUARDS	Guardas: nenhum	Guards: none
+HEA_SUMMARY	Feridos: {0}. Médicos de plantão: {1}	Wounded: {0}. Medics on duty: {1}
+HEA_KITS	De plantão com kit de primeiros socorros: {0}	On duty with a first aid kit: {0}
+HEA_ON_DUTY	de plantão	on duty
+HEA_ROLE_ONLY	papel Médico, ainda sem o cargo	Medic role, no job yet
+HEA_KIT_YES	com kit	has a kit
+HEA_KIT_NO	SEM kit	NO kit
+HEA_SKILL	habilidade {0}	skill {0}
+HEA_NONE	Nenhum médico.	No medics.
+LOG_SUMMARY	Pedidos abertos: {0}. A caminho: {1}	Open requests: {0}. On the way: {1}
+LOG_NO_REQUESTS	Nada faltando.	Nothing missing.
+LOG_NOT_RUNNING	A Logística ainda não leu a base.	Logistics has not read the base yet.
+LOG_REQ	{0} pede {1}	{0} asks for {1}
+LOG_REQ_STATE	{0}: {1}	{0}: {1}
+LOG_ENDED	Terminados:	Ended:
+RQ_OPEN	sem resposta ainda	no answer yet
+RQ_IN_STORAGE	no armazém ({0} separadas); quem opera a estação busca	in a storage ({0} set aside); the station operator fetches
+RQ_READY	pronto para buscar em {0}	ready to fetch at {0}
+RQ_BUSY	esperando carregador livre (está em {0})	waiting for a free carrier (it is at {0})
+RQ_APPROVAL	esperando o seu sim (proposta abaixo)	waiting for your yes (proposal below)
+RQ_ON_WAY	a caminho: {0} leva para {1}	on the way: {0} carries to {1}
+RQ_WORKING	sendo feito em {0}	being made at {0}
+RQ_STARVED	{0} está parada por falta de insumo	{0} is stopped for lack of an input
+RQ_UNSTAFFED	ninguém trabalha em {0}	nobody works at {0}
+RQ_RETRY	nova tentativa em {0} rodada(s)	trying again in {0} round(s)
+RQ_NOBODY	PRECISA DE VOCÊ: ninguém faz isso na base (compre ou construa quem faz)	NEEDS YOU: nobody makes this in the base (buy it or build what makes it)
+RQ_NO_ROOM	PRECISA DE VOCÊ: {0} tem, mas nenhum armazém tem espaço	NEEDS YOU: {0} has it, but no storage has room
+RQ_NO_CARRIER	PRECISA DE VOCÊ: {0} tem, mas ninguém tem o papel Carregador	NEEDS YOU: {0} has it, but nobody has the Carrier role
+RQ_CYCLE	PRECISA DE VOCÊ: quem faz isso depende desta mesma estação	NEEDS YOU: what makes this depends on this same station
+RQ_E_MET	resolvido (entregue pelo mod: {0})	solved (delivered by the mod: {0})
+RQ_E_OWNER_GONE	cancelado: a estação sumiu	cancelled: the station is gone
+RQ_E_OFF	cancelado: Logística desligada ou outro mundo	cancelled: Logistics turned off or another world
+RQ_E_FAILED	impossível: {0} viagens falharam seguidas	impossible: {0} trips failed in a row
+NOTICE_POST	Aviso: o posto {0} não existe neste mundo. Clique num prédio do jogo para declarar outro.	Notice: the post {0} does not exist in this world. Click a building in the game to declare another one.
+NOTICE_FULL	Aviso: {0} parou com a saída cheia.	Notice: {0} stopped with its output full.
+NOTICE_CARGO	Aviso: {0} ficou com {1} no inventário. Descarregue.	Notice: {0} was left holding {1}. Unload it.
+NOTICE_BODY	Aviso: {0} morreu carregando {1}.	Notice: {0} died carrying {1}.
+NOTICE_DISABLED	A contagem de itens não bateu numa viagem: o transporte se desligou nesta sessão. Feche e abra o jogo.	The item count did not match on a trip: hauling turned itself off for this session. Restart the game.
+LOG_CARRIERS	Carregadores: {0}. Clique troca o posto; clicar num prédio do jogo declara um posto.	Carriers: {0}. Click to change the post; clicking a building in the game declares a post.
+LOG_NO_CARRIERS	Nenhum morador com o papel Carregador. Defina em Moradores.	No resident has the Carrier role. Set it in Residents.
+CAR_ROW	{0}: {1}	{0}: {1}
+CAR_POST	 - posto: {0}	 - post: {0}
+CAR_NO_POST	 - sem posto	 - no post
+CAR_FREE	livre	free
+CAR_TRIP	em viagem ({0})	on a trip ({0})
+CAR_JOBS	ainda com cargos	still has jobs
+CAR_SELECTED	selecionado por você	selected by you
+CAR_ORDERED	sob sua ordem	under your order
+CAR_HUNGRY	com fome	hungry
+CAR_DOWN	caído ou sem ordens	down or cannot take orders
+CAR_UNKNOWN	sem leitura	not read
+SET_GIVEBACK	Devolver tudo ao jogo: tirar os cargos que o mod deu ({0})	Give everything back: remove the jobs the mod gave ({0})
+SET_GIVEBACK_CONFIRM	Clique de novo para confirmar: {0} cargo(s) saem e as áreas em Agindo passam a Observando	Click again to confirm: {0} job(s) go and Acting areas go to Observing
+SET_GIVEBACK_RUNNING	Devolvendo ao jogo...	Giving back...
+COL_NO_RESIDENTS	Precisa de você: marque quem mora na base (página Moradores)	Needs you: mark who lives in the base (Residents page)
+COL_NO_RESIDENTS_NOTE	Nenhum morador marcado: o mod não dá cargo a ninguém, em nenhuma área, até você marcar pelo menos um em Moradores.	No resident marked: the mod gives no job to anybody, in any area, until you mark at least one in Residents.
+TER_UNFINISHED	Em obra (o mod espera ficarem prontas): {0}	Under construction (the mod waits for them): {0}
+RQ_REFUSED	você recusou esta viagem; em Observando ela não volta nesta sessão	you refused this trip; while Observing it does not come back in this session
+RQ_STUCK	PRECISA DE VOCÊ: há {0} em depósito e a estação segue vazia; veja se ela tem operador	NEEDS YOU: {0} in storage and the station stays empty; check that it has an operator
+RQ_E_GAVE_WAY	cancelado: a lista encheu e um pedido crítico entrou no lugar	cancelled: the list was full and a critical request took its place
