@@ -1,0 +1,198 @@
+// Living Settlements -- tests/unit/test_housepolicy.cpp
+// Tests of the pure rules of "Funcao do predio": the role a function gives,
+// which stations a house takes, who may work where, who is picked for a
+// slot, when a swap happens, how many builders a base wants.
+//
+//   cl /nologo /EHsc /W4 /I..\..\plugin\src ..\..\plugin\src\domain\HousePolicy.cpp
+//      test_housepolicy.cpp
+#include "domain/HousePolicy.h"
+
+#include <iostream>
+#include <string>
+
+using namespace ls::domain;
+
+static int g_checks = 0;
+static int g_fails = 0;
+#define CHECK(cond) do { ++g_checks; if (!(cond)) { ++g_fails; \
+    std::cout << "FALHA linha " << __LINE__ << ": " #cond << "\n"; } } while (0)
+#define CHECK_EQ(a, b) do { ++g_checks; if (!((a) == (b))) { ++g_fails; \
+    std::cout << "FALHA linha " << __LINE__ << ": " #a " == " #b \
+              << " (obtido " << (a) << " vs " << (b) << ")\n"; } } while (0)
+
+static void testNumbersOfTheSave() {
+    // Stored in the save: these numbers never change.
+    CHECK_EQ(static_cast<int>(HOUSE_NONE), 0);
+    CHECK_EQ(static_cast<int>(HOUSE_FARM), 1);
+    CHECK_EQ(static_cast<int>(HOUSE_MINE), 2);
+    CHECK_EQ(static_cast<int>(HOUSE_WORKSHOP), 3);
+    CHECK_EQ(static_cast<int>(HOUSE_BUILDERS), 4);
+    CHECK_EQ(static_cast<int>(HOUSE_WAREHOUSE), 5);
+    CHECK_EQ(static_cast<int>(HOUSE_HOSPITAL), 6);
+    CHECK_EQ(static_cast<int>(HOUSE_BARRACKS), 7);
+    CHECK_EQ(static_cast<int>(HOUSE_FUNCTION_COUNT), 8);
+}
+
+static void testClamp() {
+    CHECK_EQ(clampHouseFunction(-1), static_cast<int>(HOUSE_NONE));
+    CHECK_EQ(clampHouseFunction(0), static_cast<int>(HOUSE_NONE));
+    CHECK_EQ(clampHouseFunction(1), static_cast<int>(HOUSE_FARM));
+    CHECK_EQ(clampHouseFunction(7), static_cast<int>(HOUSE_BARRACKS));
+    CHECK_EQ(clampHouseFunction(8), static_cast<int>(HOUSE_NONE));
+    CHECK_EQ(clampHouseFunction(9999), static_cast<int>(HOUSE_NONE));
+}
+
+static void testRoles() {
+    CHECK_EQ(roleOfHouse(HOUSE_NONE), static_cast<int>(HOUSE_ROLE_NONE));
+    CHECK_EQ(roleOfHouse(HOUSE_FARM), static_cast<int>(HOUSE_ROLE_WORKER));
+    CHECK_EQ(roleOfHouse(HOUSE_MINE), static_cast<int>(HOUSE_ROLE_WORKER));
+    CHECK_EQ(roleOfHouse(HOUSE_WORKSHOP), static_cast<int>(HOUSE_ROLE_WORKER));
+    CHECK_EQ(roleOfHouse(HOUSE_BUILDERS), static_cast<int>(HOUSE_ROLE_WORKER));
+    CHECK_EQ(roleOfHouse(HOUSE_WAREHOUSE), static_cast<int>(HOUSE_ROLE_CARRIER));
+    CHECK_EQ(roleOfHouse(HOUSE_HOSPITAL), static_cast<int>(HOUSE_ROLE_MEDIC));
+    CHECK_EQ(roleOfHouse(HOUSE_BARRACKS), static_cast<int>(HOUSE_ROLE_GUARD));
+    CHECK_EQ(roleOfHouse(42), static_cast<int>(HOUSE_ROLE_NONE));
+
+    CHECK(isWorkHouse(HOUSE_FARM));
+    CHECK(isWorkHouse(HOUSE_MINE));
+    CHECK(isWorkHouse(HOUSE_WORKSHOP));
+    CHECK(isWorkHouse(HOUSE_BUILDERS));
+    CHECK(!isWorkHouse(HOUSE_NONE));
+    CHECK(!isWorkHouse(HOUSE_WAREHOUSE));
+    CHECK(!isWorkHouse(HOUSE_HOSPITAL));
+    CHECK(!isWorkHouse(HOUSE_BARRACKS));
+
+    // Every function has a name for the log.
+    for (int fn = 0; fn < HOUSE_FUNCTION_COUNT; ++fn) {
+        CHECK(std::string(houseFunctionLogName(fn)) != "?");
+    }
+    CHECK(std::string(houseFunctionLogName(99)) == "?");
+}
+
+static void testOutdoorStations() {
+    CHECK(houseTakesOutdoorStation(HOUSE_FARM, STATION_KIND_FARM));
+    CHECK(!houseTakesOutdoorStation(HOUSE_FARM, STATION_KIND_MINE));
+    CHECK(!houseTakesOutdoorStation(HOUSE_FARM, STATION_KIND_WORKSHOP));
+    CHECK(houseTakesOutdoorStation(HOUSE_MINE, STATION_KIND_MINE));
+    CHECK(!houseTakesOutdoorStation(HOUSE_MINE, STATION_KIND_FARM));
+    CHECK(houseTakesOutdoorStation(HOUSE_WORKSHOP, STATION_KIND_WORKSHOP));
+    CHECK(!houseTakesOutdoorStation(HOUSE_WORKSHOP, STATION_KIND_FARM));
+    // Houses that are not about stations take none.
+    for (int kind = 0; kind <= STATION_KIND_WORKSHOP; ++kind) {
+        CHECK(!houseTakesOutdoorStation(HOUSE_NONE, kind));
+        CHECK(!houseTakesOutdoorStation(HOUSE_BUILDERS, kind));
+        CHECK(!houseTakesOutdoorStation(HOUSE_WAREHOUSE, kind));
+        CHECK(!houseTakesOutdoorStation(HOUSE_HOSPITAL, kind));
+        CHECK(!houseTakesOutdoorStation(HOUSE_BARRACKS, kind));
+    }
+}
+
+static void testWhoMayWork() {
+    // No house: works anywhere.
+    CHECK_EQ(classifyWorker("", HOUSE_NONE, "farm1"),
+             static_cast<int>(WORKER_FLOATING));
+    CHECK_EQ(classifyWorker("", HOUSE_NONE, ""),
+             static_cast<int>(WORKER_FLOATING));
+    // Lives in the farm: works the stations of the farm, and only those.
+    CHECK_EQ(classifyWorker("farm1", HOUSE_FARM, "farm1"),
+             static_cast<int>(WORKER_OF_HOUSE));
+    CHECK_EQ(classifyWorker("farm1", HOUSE_FARM, "shop1"),
+             static_cast<int>(WORKER_NOT_ALLOWED));
+    CHECK_EQ(classifyWorker("farm1", HOUSE_FARM, ""),
+             static_cast<int>(WORKER_NOT_ALLOWED));
+    // A builder never takes a station of another house.
+    CHECK_EQ(classifyWorker("works1", HOUSE_BUILDERS, "farm1"),
+             static_cast<int>(WORKER_NOT_ALLOWED));
+    // A house that lost its function (or is not a work house) does not hold
+    // the person.
+    CHECK_EQ(classifyWorker("old", HOUSE_NONE, "farm1"),
+             static_cast<int>(WORKER_FLOATING));
+    CHECK_EQ(classifyWorker("depot", HOUSE_WAREHOUSE, "farm1"),
+             static_cast<int>(WORKER_FLOATING));
+}
+
+static void testHousePick() {
+    // Fewer jobs first: the work of the house spreads.
+    CHECK(betterHousePick(PickCandidate(10, 0, 900.0),
+                          PickCandidate(80, 1, 1.0)));
+    CHECK(!betterHousePick(PickCandidate(80, 1, 1.0),
+                           PickCandidate(10, 0, 900.0)));
+    // Same number of jobs: the best skill.
+    CHECK(betterHousePick(PickCandidate(40, 1, 900.0),
+                          PickCandidate(10, 1, 1.0)));
+    // Same jobs and skill: the nearest.
+    CHECK(betterHousePick(PickCandidate(40, 1, 4.0),
+                          PickCandidate(40, 1, 9.0)));
+    CHECK(!betterHousePick(PickCandidate(40, 1, 9.0),
+                           PickCandidate(40, 1, 9.0)));
+    // Two farmers, five fields: A (skill 40) and B (skill 10) alternate.
+    int jobsA = 0, jobsB = 0;
+    std::string order;
+    for (int field = 0; field < 5; ++field) {
+        if (betterHousePick(PickCandidate(40, jobsA, 0.0),
+                            PickCandidate(10, jobsB, 0.0))) {
+            ++jobsA; order += "A";
+        } else {
+            ++jobsB; order += "B";
+        }
+    }
+    CHECK(order == "ABABA");
+}
+
+static void testFloatingPick() {
+    // The owner's rule: never the weaker farmer when a better one is free.
+    CHECK(betterFloatingPick(PickCandidate(50, 0, 10000.0),
+                             PickCandidate(49, 0, 1.0)));
+    CHECK(!betterFloatingPick(PickCandidate(49, 0, 1.0),
+                              PickCandidate(50, 0, 10000.0)));
+    // Same skill: the nearest (travel time).
+    CHECK(betterFloatingPick(PickCandidate(0, 0, 25.0),
+                             PickCandidate(0, 0, 100.0)));
+    CHECK(!betterFloatingPick(PickCandidate(0, 0, 100.0),
+                              PickCandidate(0, 0, 25.0)));
+    // The number of jobs does not count here.
+    CHECK(betterFloatingPick(PickCandidate(30, 3, 1.0),
+                             PickCandidate(20, 0, 1.0)));
+}
+
+static void testSwap() {
+    CHECK_EQ(static_cast<int>(SWAP_SKILL_MARGIN), 5);
+    CHECK(shouldSwap(15, 10));       // exactly the margin
+    CHECK(shouldSwap(60, 10));
+    CHECK(!shouldSwap(14, 10));      // better, but not clearly
+    CHECK(!shouldSwap(10, 10));
+    CHECK(!shouldSwap(5, 10));
+    // A swap never goes back: after A (15) replaced B (10), B does not
+    // replace A.
+    CHECK(!shouldSwap(10, 15));
+    // Unknown skill on either side: no swap.
+    CHECK(!shouldSwap(-1, 10));
+    CHECK(!shouldSwap(50, -1));
+    CHECK(!shouldSwap(-1, -1));
+}
+
+static void testBuilders() {
+    CHECK_EQ(buildersWanted(-3), 0);
+    CHECK_EQ(buildersWanted(0), 0);
+    CHECK_EQ(buildersWanted(1), 2);
+    CHECK_EQ(buildersWanted(2), 3);
+    CHECK_EQ(buildersWanted(3), 4);
+    CHECK_EQ(buildersWanted(4), 4);
+    CHECK_EQ(buildersWanted(50), 4);
+}
+
+int main() {
+    testNumbersOfTheSave();
+    testClamp();
+    testRoles();
+    testOutdoorStations();
+    testWhoMayWork();
+    testHousePick();
+    testFloatingPick();
+    testSwap();
+    testBuilders();
+    std::cout << "test_housepolicy: " << g_checks << " verificacoes, "
+              << g_fails << " falhas\n";
+    std::cout << (g_fails == 0 ? "OK" : "FALHOU") << "\n";
+    return g_fails == 0 ? 0 : 1;
+}
