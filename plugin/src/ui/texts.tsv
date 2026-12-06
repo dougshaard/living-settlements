@@ -1,0 +1,103 @@
+# Living Settlements -- menu texts (ADR-037). One line per text: KEY <tab> pt-BR <tab> English.
+# {0} and {1} are filled by the code. After editing run: python plugin/tools/gen_texts.py
+# Fonts of the game: the Portuguese locale covers characters 32-255, the English one only 32-126.
+# So: pt-BR column up to 255 (no long dashes, no curly quotes); English column plain ASCII.
+APP_TITLE	Living Settlements	Living Settlements
+LAUNCHER	LS: {0}	LS: {0}
+NAV_COLONY	Colônia	Colony
+NAV_TERRITORY	Território	Territory
+NAV_RESIDENTS	Moradores	Residents
+NAV_WORK	Trabalho	Work
+NAV_LOGISTICS	Logística	Logistics
+NAV_DEFENSE	Defesa	Defense
+NAV_HEALTH	Saúde	Health
+NAV_JOURNAL	Diário	Journal
+NAV_SETTINGS	Ajustes	Settings
+PHASE_NO_WORLD	Aguardando um mundo	Waiting for a world
+PHASE_NO_BASE	Dormindo	Sleeping
+PHASE_BASE_FOUND	Base encontrada	Base found
+PHASE_AWAY	Dormindo: fora da base	Sleeping: away from the base
+PHASE_OPERATING	Operando	Operating
+HDR_NO_WORLD	Carregue um save ou comece um jogo.	Load a save or start a game.
+HDR_NO_BASE	Nenhum território seu neste mundo	No territory of yours in this world
+HDR_BASE	Base: {0}	Base: {0}
+HDR_BASES	{0} bases, a primeira: {1}	{0} bases, the first one: {1}
+COL_NOWORLD_TITLE	O mod espera um mundo.	The mod is waiting for a world.
+COL_NOWORLD_BODY	Carregue um save ou comece um jogo novo. Tudo o que o mod lembra (moradores, estado das áreas, base confirmada) fica gravado dentro de cada save.	Load a save or start a new game. Everything the mod remembers (residents, area states, confirmed base) is stored inside each save.
+COL_SLEEP_KICKER	Antes da primeira base	Before the first base
+COL_SLEEP_TITLE	O mod está dormindo. Seu esquadrão é todo seu.	The mod is asleep. Your squad is all yours.
+COL_SLEEP_BODY	Living Settlements só trabalha na base que você constrói. Enquanto você não tiver uma, ele não dá cargo, não move ninguém e não mexe em nada.	Living Settlements only works in the base you build. Until you have one it gives no jobs, moves nobody and touches nothing.
+COL_SLEEP_WAKE	Ele acorda quando você constrói um posto avançado: o primeiro prédio fora de uma cidade cria a sua base.	It wakes up when you build an outpost: the first building outside a town creates your base.
+COL_SLEEP_HOUSE	Comprar uma casa na cidade ainda não acorda o mod: a cidade é de outra facção. Essa parte vem numa versão seguinte.	Buying a house in a town does not wake the mod yet: the town belongs to another faction. That comes in a later version.
+COL_SLEEP_NEXT	Depois disso: 1) o menu avisa "Base encontrada" e você confirma; 2) você escolhe quem mora ali, e só moradores recebem cargos; 3) cada área começa só observando e mostra o que faria.	After that: 1) the menu says "Base found" and you confirm; 2) you choose who lives there, and only residents get jobs; 3) each area starts by only observing and shows what it would do.
+COL_SLEEP_RESCAN	Já tenho um prédio e o mod não viu	I already have a building and the mod missed it
+COL_SLEEP_RESCAN_NOTE	Procura de novo por territórios seus neste mundo.	Looks again for territories of yours in this world.
+COL_FOUND_TITLE	Base encontrada: {0}	Base found: {0}
+COL_FOUND_BODY	O mod ainda não faz nada aqui. Antes de começar:	The mod does nothing here yet. Before it starts:
+COL_FOUND_STEP1	1. Em Moradores, marque quem mora na base. Só moradores recebem cargos. Agora: {0} morador(es).	1. In Residents, mark who lives in the base. Only residents get jobs. Now: {0} resident(s).
+COL_FOUND_STEP2	2. Em Trabalho, Logística, Defesa e Saúde, escolha o estado de cada área. Observando mostra o que o mod faria sem mexer em nada.	2. In Work, Logistics, Defense and Health, choose the state of each area. Observing shows what the mod would do without touching anything.
+COL_FOUND_STEP3	3. Confirme. Dá para mudar tudo depois, em cada seção.	3. Confirm. Everything can be changed later, in each section.
+COL_FOUND_CONFIRM	Confirmar e começar	Confirm and start
+COL_NEEDS_YOU	Precisa de você: {0}	Needs you: {0}
+COL_NO_PROPOSALS	Nada esperando por você.	Nothing waiting for you.
+COL_MORE_PROPOSALS	Mais {0} proposta(s) nas páginas das áreas.	{0} more proposal(s) on the area pages.
+COL_AREAS_TITLE	O que cada área está fazendo (clique para abrir)	What each area is doing (click to open)
+COL_RESIDENTS	Moradores: {0}	Residents: {0}
+COL_AWAY_NOTE	O personagem de referência ({0}) está fora da base. As áreas esperam ele voltar.	The reference character ({0}) is away from the base. The areas wait for it to come back.
+AREA_ROW	{0}: {1}	{0}: {1}
+AREA_STATUS_OFF	não roda	not running
+AREA_STATUS_OBS	{0} proposta(s) esperando	{0} proposal(s) waiting
+AREA_STATUS_ACT	age sozinha	acts on its own
+AREA_STATUS_LOG_OBS	não age (a Logística ainda não sabe propor)	does not act (Logistics cannot propose yet)
+STATE_OFF	Desligado	Off
+STATE_OBSERVING	Observando	Observing
+STATE_ACTING	Agindo	Acting
+AREA_STATE_LABEL	Estado desta área:	State of this area:
+WORK_DESC	Põe moradores sem cargo nas máquinas e fazendas, por necessidade e habilidade. Nunca tira um cargo que já existe.	Puts residents without a job on machines and farms, by need and skill. It never removes a job that already exists.
+LOGISTICS_DESC	Carregadores declarados levam o que falta até onde falta. Nesta versão a Logística só age em Agindo; em Observando ela não mexe em nada e ainda não mostra propostas. Uma viagem já começada termina mesmo que você tire a área de Agindo.	Declared haulers carry what is missing to where it is missing. In this version Logistics only acts when Acting; when Observing it touches nothing and shows no proposals yet. A trip already started is finished even if you take the area out of Acting.
+DEFENSE_DESC	Mantém um guarda morador em cada torre completa da base.	Keeps one resident guard on each finished turret of the base.
+HEALTH_DESC	Garante médicos entre os moradores: 1, mais 1 a cada 25 feridos (até 3), escolhidos por kit, disponibilidade e habilidade.	Keeps medics among the residents: 1, plus 1 for every 25 wounded (up to 3), chosen by kit, availability and skill.
+AREA_OBS_NOTE	Em Observando, só cargos novos viram proposta. O que a área faria trocando ou tirando cargos não acontece.	When Observing, only new jobs become proposals. What the area would do by swapping or removing jobs does not happen.
+AREA_SLEEP_NOTE	O mod não está operando agora ({0}). O estado escolhido fica guardado e vale quando ele acordar.	The mod is not operating now ({0}). The chosen state is kept and applies when it wakes up.
+AREA_PROPOSALS	Propostas desta área: {0}	Proposals of this area: {0}
+AREA_NO_PROPOSALS	Nenhuma proposta agora.	No proposals now.
+LOG_OPEN_PORTERS	Carregadores e postos	Haulers and posts
+LOG_OPEN_DEMANDS	Demandas da colônia	Colony demands
+PROP_WORK	{0}: trabalhar em {1}	{0}: work at {1}
+PROP_MEDIC	{0}: virar médico	{0}: become a medic
+PROP_TURRET	{0}: guarnecer {1}	{0}: man {1}
+PROP_APPROVED	(aprovada: na próxima rodada)	(approved: on the next round)
+BTN_APPROVE	Aprovar	Approve
+BTN_REFUSE	Recusar	Refuse
+TER_TITLE	Territórios seus neste mundo: {0}	Territories of yours in this world: {0}
+TER_NONE	Nenhum. Construa um prédio fora de uma cidade.	None. Build something outside a town.
+TER_REF	Personagem de referência: {0}, em: {1}	Reference character: {0}, in: {1}
+TER_REF_NOWHERE	fora de qualquer cidade	outside any town
+TER_REF_NONE	Personagem de referência: nenhum apto agora	Reference character: nobody able right now
+TER_NOTE	Na versão 1 o único território é a Base. Casa comprada em cidade de outra facção não conta. O mod só age quando o personagem de referência está na base.	In version 1 the only territory is the Base. A house bought in another faction's town does not count. The mod only acts while the reference character is in the base.
+TER_MULTI	Com mais de uma base, a confirmação e os estados das áreas valem para todas. Separar por base vem depois.	With more than one base, the confirmation and the area states apply to all of them. Per-base settings come later.
+TER_RESCAN	Procurar de novo	Look again
+TER_LAST	Última leitura: rodada {0}.	Last reading: round {0}.
+RES_TITLE	Moradores: {0} de {1} personagens	Residents: {0} of {1} characters
+RES_HINT	Clique num nome para marcar ou desmarcar. Só moradores recebem cargos do mod.	Click a name to mark or unmark. Only residents get jobs from the mod.
+RES_MARK_RES	[Morador]	[Resident]
+RES_MARK_VIS	[Visitante]	[Visitor]
+RES_EMPTY	(carregue um mundo)	(load a world)
+RES_PREV	< Anterior	< Previous
+RES_NEXT	Próxima >	Next >
+RES_PAGE	Página {0} de {1}	Page {0} of {1}
+RES_ALL	Marcar todos	Mark all
+RES_NONE	Desmarcar todos	Unmark all
+JOU_TITLE	Diário (registro técnico desta sessão)	Journal (technical record of this session)
+JOU_HINT	As últimas linhas importantes de living_settlements.log. O diário de jogo entra com os pedidos (degrau 1).	The last important lines of living_settlements.log. The in-game journal arrives with the requests (step 1).
+JOU_EMPTY	(nada ainda)	(nothing yet)
+SET_LANG	Idioma do menu: {0}	Menu language: {0}
+LANG_GAME	o mesmo do jogo	same as the game
+LANG_PT	Português (Brasil)	Portugues (Brasil)
+LANG_EN	English	English
+SET_PAUSE	Pausar tudo: áreas em Agindo passam a Observando	Pause everything: Acting areas go to Observing
+SET_DEVTOOLS_SHOW	Mostrar ferramentas de desenvolvimento	Show development tools
+SET_DEVTOOLS_HIDE	Esconder ferramentas de desenvolvimento	Hide development tools
+SET_UNCONFIRM	Desfazer a confirmação da base	Undo the base confirmation
+SET_SAVE_NOTE	Moradores, estado das áreas e a confirmação da base ficam dentro do save: só valem depois de salvar o jogo.	Residents, area states and the base confirmation live inside the save: they only last after you save the game.
+SET_VERSION	Living Settlements {0}	Living Settlements {0}
