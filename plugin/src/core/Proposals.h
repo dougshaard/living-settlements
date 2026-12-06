@@ -50,7 +50,11 @@ enum WhyCode {
     WHY_RESTORE = 4,          // puts back a job the person already had: never
                               // proposed and never counted as a job of the mod
     WHY_STATION_STARVED = 5,  // transport: a = units the station is short of
-    WHY_STOCK_LOW = 6         // transport: a = units in stock, b = minimum wanted
+    WHY_STOCK_LOW = 6,        // transport: a = units in stock, b = minimum wanted
+    WHY_BUILDER_HOME = 7,     // lives in a house of Obras: a = construction skill
+    WHY_SITE_WAITING = 8,     // a = construction skill, b = construction sites
+    WHY_HOUSE_STATION = 9     // station of the person's house: a = skill
+                              // (-1 = n/a), b = jobs the person already has
 };
 
 struct Why {

@@ -25,6 +25,8 @@
 #ifndef LS_CORE_JOBLEDGER_H
 #define LS_CORE_JOBLEDGER_H
 
+#include "core/SaveState.h"   // JobRecord
+
 #include <kenshi/Enums.h>     // TaskType
 
 #include <string>
@@ -58,6 +60,13 @@ void ledgerRound(GameWorld* world);
 void ledgerForgetWorld();
 // Once per round, outside any area: carries out a pending "give back".
 void giveBackTick(GameWorld* world);
+
+// ---- called by the features that take a job of the mod back ----
+// Removes ONE job of the mod through the single writer (so it is not a
+// veto). True when the job was removed. False when the person or the job
+// is not there any more, or the writer did not write (area observing,
+// fence closed): the caller tries again in another round.
+bool takeBackJob(GameWorld* world, const JobRecord& job);
 
 // ---- called by the features when they choose who to use ----
 // True when a veto forbids this person on this job at this place. Cheap

@@ -316,6 +316,35 @@ void ledgerRound(GameWorld* world) {
     }
 }
 
+bool takeBackJob(GameWorld* world, const JobRecord& job) {
+    if (world == 0) {
+        return false;
+    }
+    const CoordMode mode = evaluateLifecycle(world, true);
+    if (mode != MODE_OBSERVE_AND_ACT) {
+        return false;
+    }
+    const WriteFence fence = evaluateWriteFence(world);
+    if (!writeGateOpen(mode, fence)) {
+        return false;
+    }
+    hand h;
+    h.fromString(job.worker);
+    Character* c = h.getCharacter();
+    if (c == 0) {
+        return false;
+    }
+    std::vector<Slot> slots;
+    readSlots(c, slots);
+    const int slot = findSlot(slots, job.storedTask, job.subject);
+    if (slot < 0) {
+        return false;
+    }
+    // The single writer tells ledgerNoteRemoving, which drops the entry.
+    return adapters::emitRemovePermajob(mode, fence, c, slot)
+           == adapters::EMIT_OK;
+}
+
 bool isVetoed(Character* worker, RootObject* subject, TaskType task) {
     if (worker == 0 || vetoCount() == 0) {
         return false;
