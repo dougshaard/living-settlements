@@ -14,6 +14,7 @@
 // currentOperators, inventories and the first aid scores are touched by
 // worker threads: the round only runs with the thread queues clear.
 #include "features/BaseSurvey.h"
+#include "core/Diagnostics.h"
 #include "core/LifecycleGate.h"
 #include "core/LsConfig.h"
 #include "core/SaveState.h"
@@ -37,6 +38,7 @@
 
 #include <cstdint>
 #include <cstdlib>   // free()
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -135,6 +137,90 @@ bool usable(Character* c) {
     return c != 0 && c->isAnimal() == 0 && !c->isDead();
 }
 
+static const size_t   SURVEY_MAX_SITES = 8;
+static const uint32_t SURVEY_MAX_MATS = 16;
+
+// What a construction site still needs. Read only.
+//   Building::getBuildState()                  Building.h:124
+//   ConstructionState::mats                    Building.h:116
+//   ConstructionState::constructionProgress    Building.h:96
+//   ConstructionState::buildersThisFrame       Building.h:118
+//   BuildMaterial::mat / getNumRemaining()     Building.h:101 / :105
+SiteLine readSite(Building* b) {
+    SiteLine line;
+    line.name = b->getName();
+    Building::ConstructionState* cs = b->getBuildState();
+    if (cs == 0) {
+        return line;
+    }
+    line.progress = cs->constructionProgress;
+    line.builders = cs->buildersThisFrame;
+    uint32_t n = cs->mats.size();
+    if (n > SURVEY_MAX_MATS) {
+        n = SURVEY_MAX_MATS;
+    }
+    std::ostringstream s;
+    for (uint32_t i = 0; i < n; ++i) {
+        Building::ConstructionState::BuildMaterial* m = cs->mats[i];
+        if (m == 0 || m->mat == 0) {
+            continue;
+        }
+        const float left = m->getNumRemaining();
+        if (left < 0.01f) {
+            continue;
+        }
+        int units = static_cast<int>(left);
+        if (static_cast<float>(units) < left) {
+            ++units;                    // a fraction still asks for one more
+        }
+        if (line.missingUnits > 0) {
+            s << ", ";
+        }
+        s << units << "x " << m->mat->name;
+        line.missingUnits += units;
+    }
+    line.missing = s.str();
+    return line;
+}
+
+// The log says what each site needs and which jobs the squad has, once per
+// change: enough to answer "why is nobody building" from the next session.
+std::string g_sitesLogged;
+
+void logSites(const BaseSurveyView& v, const std::string& jobs) {
+    std::ostringstream key;
+    for (size_t i = 0; i < v.sites.size(); ++i) {
+        key << v.sites[i].name << "|" << v.sites[i].missing << "|"
+            << (v.sites[i].builders > 0 ? 1 : 0) << ";";
+    }
+    key << v.unfinished << "#" << jobs;
+    if (key.str() == g_sitesLogged) {
+        return;
+    }
+    g_sitesLogged = key.str();
+    if (v.unfinished == 0) {
+        diag::log("OBRA: nenhuma obra na base agora");
+        return;
+    }
+    for (size_t i = 0; i < v.sites.size(); ++i) {
+        const SiteLine& l = v.sites[i];
+        std::ostringstream s;
+        s << "OBRA: \"" << l.name << "\" progresso=" << l.progress
+          << " construtores(ultimo quadro)=" << l.builders << " -- "
+          << (l.missing.empty() ? std::string("nenhum material faltando")
+                                : "faltam " + l.missing);
+        diag::log(s.str());
+    }
+    if (static_cast<size_t>(v.unfinished) > v.sites.size()) {
+        std::ostringstream s;
+        s << "OBRA: ... e mais " << (v.unfinished - v.sites.size())
+          << " obra(s) nao listada(s)";
+        diag::log(s.str());
+    }
+    diag::log("OBRA: cargos do esquadrao (nome do cargo no jogo e numero do "
+              "tipo): " + (jobs.empty() ? std::string("nenhum") : jobs));
+}
+
 } // namespace
 
 const BaseSurveyView& baseSurvey() {
@@ -142,6 +228,7 @@ const BaseSurveyView& baseSurvey() {
 }
 
 void baseSurveyForgetWorld() {
+    g_sitesLogged.clear();
     const unsigned int rev = g_view.revision + 1;
     g_view = BaseSurveyView();
     g_view.revision = rev;
@@ -187,6 +274,7 @@ void baseSurveyTick(GameWorld* world) {
     BaseSurveyView v;
     v.known = true;
     v.revision = g_view.revision + 1;
+    std::string squadJobs;      // for the log of the construction sites
 
     // ---- Buildings of the base. ----
     Ogre::Vector3 center = town->getPosition();
@@ -214,6 +302,9 @@ void baseSurveyTick(GameWorld* world) {
         ++v.typeCount[type];
         if (!adapters::buildingComplete(b)) {
             ++v.unfinished;
+            if (v.sites.size() < SURVEY_MAX_SITES) {
+                v.sites.push_back(readSite(b));
+            }
             continue;   // a construction site is counted, never staffed
         }
         UseableStuff* us = b->getUseableStuff();
@@ -283,6 +374,16 @@ void baseSurveyTick(GameWorld* world) {
         if (slots > SURVEY_MAX_SLOTS) {
             slots = SURVEY_MAX_SLOTS;
         }
+        if (v.unfinished > 0 && slots > 0 && squadJobs.size() < 1500) {
+            // Character::getPermajobName :416 / getPermajob :417
+            std::ostringstream js;
+            js << (squadJobs.empty() ? "" : "; ") << c->getName() << ": ";
+            for (int s = 0; s < slots; ++s) {
+                js << (s > 0 ? ", " : "") << "'" << c->getPermajobName(s)
+                   << "'(" << static_cast<int>(c->getPermajob(s)) << ")";
+            }
+            squadJobs += js.str();
+        }
         for (int s = 0; s < slots; ++s) {
             const TaskType k = c->getPermajob(s);
             if (k == MAN_A_TURRET_PLAYER_JOB) {
@@ -323,6 +424,7 @@ void baseSurveyTick(GameWorld* world) {
             }
         }
     }
+    logSites(v, squadJobs);
     g_view = v;
 }
 

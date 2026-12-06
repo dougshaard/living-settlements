@@ -9,6 +9,7 @@
 #include "ui/BuildingPanel.h"
 #include "core/Diagnostics.h"
 #include "core/Roster.h"
+#include "core/SaveState.h"
 #include "adapters/BuildingKey.h"
 
 #include <kenshi/GameWorld.h>
@@ -322,6 +323,13 @@ void showFor(Building* b) {
 
 void pollBuildingSelection(GameWorld* world) {
     if (world == 0 || world->player == 0) {
+        return;
+    }
+    // Dono, 06/12: a janela a cada clique num predio atrapalha. So abre se
+    // estiver ligada em Ajustes; desligada, nada e lido nem lembrado, e ao
+    // ligar o predio selecionado abre na hora.
+    if (!core::buildingPanelOnClick()) {
+        g_lastKey.clear();
         return;
     }
     // selectedObject = ultimo objeto clicado (char/item/predio). getBuilding()

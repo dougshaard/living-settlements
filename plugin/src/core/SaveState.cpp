@@ -61,6 +61,7 @@ struct ModState {
     int  area[AREA_COUNT];              // AreaState
     int  counters[COUNTER_COUNT];
     bool confirmed;                     // base confirmed in the menu
+    bool buildingPanel;                 // building window opens on a click
     int  saveCount;                     // how many times this save was written
 };
 
@@ -109,6 +110,7 @@ void resetState(ModState& st) {
         st.counters[i] = 0;
     }
     st.confirmed = false;
+    st.buildingPanel = false;
     st.saveCount = 0;
 }
 
@@ -173,6 +175,7 @@ void writeRecord(GameData* d, const ModState& st, int language) {
     putInt(d, "schema", SAVE_SCHEMA);
     putInt(d, "save_count", st.saveCount);
     putInt(d, "base_confirmed", st.confirmed ? 1 : 0);
+    putInt(d, "building_panel", st.buildingPanel ? 1 : 0);
     putInt(d, "language", language);
     for (int i = 0; i < AREA_COUNT; ++i) {
         putInt(d, keyOf("area_", i, ""), st.area[i]);
@@ -248,6 +251,7 @@ void readRecord(GameData* d, ModState& st, int& schema, int& declared,
     schema = getInt(d, "schema", 0);
     st.saveCount = getInt(d, "save_count", 0);
     st.confirmed = (getInt(d, "base_confirmed", 0) != 0);
+    st.buildingPanel = (getInt(d, "building_panel", 0) != 0);
     language = getInt(d, "language", -1);
     for (int i = 0; i < AREA_COUNT; ++i) {
         st.area[i] = clampAreaState(getInt(d, keyOf("area_", i, ""),
@@ -883,6 +887,35 @@ void setBaseConfirmed(bool confirmed) {
         diag::milestone(confirmed
             ? "ESTADO: base confirmada no menu (vale depois de salvar)"
             : "ESTADO: confirmacao da base desfeita (vale depois de salvar)");
+    }
+}
+
+bool buildingPanelOnClick() {
+    if (!g_csReady) {
+        return false;
+    }
+    Lock l;
+    return g_state.buildingPanel;
+}
+
+void setBuildingPanelOnClick(bool on) {
+    if (!g_csReady) {
+        return;
+    }
+    bool changed = false;
+    {
+        Lock l;
+        changed = (g_state.buildingPanel != on);
+        g_state.buildingPanel = on;
+        if (changed) {
+            ++g_revision;
+        }
+    }
+    if (changed) {
+        diag::milestone(on
+            ? "ESTADO: janela do predio ao clicar LIGADA (vale depois de salvar)"
+            : "ESTADO: janela do predio ao clicar DESLIGADA (vale depois de "
+              "salvar)");
     }
 }
 

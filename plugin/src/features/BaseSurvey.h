@@ -45,6 +45,16 @@ struct StationLine {
                     broken(false) {}
 };
 
+// A construction site: a building the player placed that is not ready.
+struct SiteLine {
+    std::string name;
+    std::string missing;    // "3x Material, 1x Placa" ("" = nothing missing)
+    int         missingUnits;
+    float       progress;   // as the game keeps it (scale not verified)
+    int         builders;   // the game's own count for the last frame
+    SiteLine() : missingUnits(0), progress(0.0f), builders(0) {}
+};
+
 struct TurretLine {
     std::string name;
     std::string gunner;         // "" = nobody on it now
@@ -72,6 +82,7 @@ struct BaseSurveyView {
     bool known;                 // false = the base was not read yet
     int  buildings;
     int  unfinished;            // of those, still construction sites
+    std::vector<SiteLine> sites;    // the first ones, with what is missing
     int  typeCount[ST_COUNT];
     std::vector<StationLine> stations;
     int  stationSlots, stationSlotsFilled;

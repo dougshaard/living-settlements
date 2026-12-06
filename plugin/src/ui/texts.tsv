@@ -219,7 +219,7 @@ SET_GIVEBACK_CONFIRM	Clique de novo para confirmar: {0} cargo(s) saem e as área
 SET_GIVEBACK_RUNNING	Devolvendo ao jogo...	Giving back...
 COL_NO_RESIDENTS	Precisa de você: marque quem mora na base (página Moradores)	Needs you: mark who lives in the base (Residents page)
 COL_NO_RESIDENTS_NOTE	Nenhum morador marcado: o mod não dá cargo a ninguém, em nenhuma área, até você marcar pelo menos um em Moradores.	No resident marked: the mod gives no job to anybody, in any area, until you mark at least one in Residents.
-TER_UNFINISHED	Em obra (o mod espera ficarem prontas): {0}	Under construction (the mod waits for them): {0}
+TER_UNFINISHED	Em obra (o mod lê o que falta, ainda não constrói): {0}	Under construction (the mod reads what is missing, it does not build yet): {0}
 RQ_REFUSED	você recusou esta viagem; em Observando ela não volta nesta sessão	you refused this trip; while Observing it does not come back in this session
 RQ_STUCK	PRECISA DE VOCÊ: há {0} em depósito e a estação segue vazia; veja se ela tem operador	NEEDS YOU: {0} in storage and the station stays empty; check that it has an operator
 RQ_E_GAVE_WAY	cancelado: a lista encheu e um pedido crítico entrou no lugar	cancelled: the list was full and a critical request took its place
@@ -231,3 +231,7 @@ BOARD_SEL	{0}: {1}, {2} cargo(s) do mod	{0}: {1}, {2} job(s) from the mod
 BOARD_SEL_NONE	Clique em um retrato para ver os cargos que o mod deu a essa pessoa.	Click a portrait to see the jobs the mod gave to that person.
 RES_SHOW_LIST	Ver lista	Show list
 RES_SHOW_BOARD	Ver quadro	Show board
+TER_SITE_MISSING	{0}: faltam {1}	{0}: missing {1}
+TER_SITE_READY	{0}: material completo, falta construir	{0}: materials in, waiting to be built
+SET_PANEL_OFF	Janela do prédio ao clicar num prédio: desligada (ela declara posto de carregadores)	Building window when a building is clicked: off (it declares carrier posts)
+SET_PANEL_ON	Janela do prédio ao clicar num prédio: ligada (ela declara posto de carregadores)	Building window when a building is clicked: on (it declares carrier posts)

@@ -236,6 +236,10 @@ enum TextId {
     T_BOARD_SEL_NONE,
     T_RES_SHOW_LIST,
     T_RES_SHOW_BOARD,
+    T_TER_SITE_MISSING,
+    T_TER_SITE_READY,
+    T_SET_PANEL_OFF,
+    T_SET_PANEL_ON,
     T_COUNT
 };
 
@@ -457,7 +461,7 @@ static const char* const TEXT_PT[T_COUNT] = {
     /* SET_GIVEBACK_RUNNING */ "Devolvendo ao jogo...",
     /* COL_NO_RESIDENTS */ "Precisa de voc\303\252: marque quem mora na base (p\303\241gina Moradores)",
     /* COL_NO_RESIDENTS_NOTE */ "Nenhum morador marcado: o mod n\303\243o d\303\241 cargo a ningu\303\251m, em nenhuma \303\241rea, at\303\251 voc\303\252 marcar pelo menos um em Moradores.",
-    /* TER_UNFINISHED */ "Em obra (o mod espera ficarem prontas): {0}",
+    /* TER_UNFINISHED */ "Em obra (o mod l\303\252 o que falta, ainda n\303\243o constr\303\263i): {0}",
     /* RQ_REFUSED */ "voc\303\252 recusou esta viagem; em Observando ela n\303\243o volta nesta sess\303\243o",
     /* RQ_STUCK */ "PRECISA DE VOC\303\212: h\303\241 {0} em dep\303\263sito e a esta\303\247\303\243o segue vazia; veja se ela tem operador",
     /* RQ_E_GAVE_WAY */ "cancelado: a lista encheu e um pedido cr\303\255tico entrou no lugar",
@@ -469,6 +473,10 @@ static const char* const TEXT_PT[T_COUNT] = {
     /* BOARD_SEL_NONE */ "Clique em um retrato para ver os cargos que o mod deu a essa pessoa.",
     /* RES_SHOW_LIST */ "Ver lista",
     /* RES_SHOW_BOARD */ "Ver quadro",
+    /* TER_SITE_MISSING */ "{0}: faltam {1}",
+    /* TER_SITE_READY */ "{0}: material completo, falta construir",
+    /* SET_PANEL_OFF */ "Janela do pr\303\251dio ao clicar num pr\303\251dio: desligada (ela declara posto de carregadores)",
+    /* SET_PANEL_ON */ "Janela do pr\303\251dio ao clicar num pr\303\251dio: ligada (ela declara posto de carregadores)",
 };
 
 static const char* const TEXT_EN[T_COUNT] = {
@@ -689,7 +697,7 @@ static const char* const TEXT_EN[T_COUNT] = {
     /* SET_GIVEBACK_RUNNING */ "Giving back...",
     /* COL_NO_RESIDENTS */ "Needs you: mark who lives in the base (Residents page)",
     /* COL_NO_RESIDENTS_NOTE */ "No resident marked: the mod gives no job to anybody, in any area, until you mark at least one in Residents.",
-    /* TER_UNFINISHED */ "Under construction (the mod waits for them): {0}",
+    /* TER_UNFINISHED */ "Under construction (the mod reads what is missing, it does not build yet): {0}",
     /* RQ_REFUSED */ "you refused this trip; while Observing it does not come back in this session",
     /* RQ_STUCK */ "NEEDS YOU: {0} in storage and the station stays empty; check that it has an operator",
     /* RQ_E_GAVE_WAY */ "cancelled: the list was full and a critical request took its place",
@@ -701,6 +709,10 @@ static const char* const TEXT_EN[T_COUNT] = {
     /* BOARD_SEL_NONE */ "Click a portrait to see the jobs the mod gave to that person.",
     /* RES_SHOW_LIST */ "Show list",
     /* RES_SHOW_BOARD */ "Show board",
+    /* TER_SITE_MISSING */ "{0}: missing {1}",
+    /* TER_SITE_READY */ "{0}: materials in, waiting to be built",
+    /* SET_PANEL_OFF */ "Building window when a building is clicked: off (it declares carrier posts)",
+    /* SET_PANEL_ON */ "Building window when a building is clicked: on (it declares carrier posts)",
 };
 
 static const char* const TEXT_PT_ASCII[T_COUNT] = {
@@ -921,7 +933,7 @@ static const char* const TEXT_PT_ASCII[T_COUNT] = {
     /* SET_GIVEBACK_RUNNING */ "Devolvendo ao jogo...",
     /* COL_NO_RESIDENTS */ "Precisa de voce: marque quem mora na base (pagina Moradores)",
     /* COL_NO_RESIDENTS_NOTE */ "Nenhum morador marcado: o mod nao da cargo a ninguem, em nenhuma area, ate voce marcar pelo menos um em Moradores.",
-    /* TER_UNFINISHED */ "Em obra (o mod espera ficarem prontas): {0}",
+    /* TER_UNFINISHED */ "Em obra (o mod le o que falta, ainda nao constroi): {0}",
     /* RQ_REFUSED */ "voce recusou esta viagem; em Observando ela nao volta nesta sessao",
     /* RQ_STUCK */ "PRECISA DE VOCE: ha {0} em deposito e a estacao segue vazia; veja se ela tem operador",
     /* RQ_E_GAVE_WAY */ "cancelado: a lista encheu e um pedido critico entrou no lugar",
@@ -933,6 +945,10 @@ static const char* const TEXT_PT_ASCII[T_COUNT] = {
     /* BOARD_SEL_NONE */ "Clique em um retrato para ver os cargos que o mod deu a essa pessoa.",
     /* RES_SHOW_LIST */ "Ver lista",
     /* RES_SHOW_BOARD */ "Ver quadro",
+    /* TER_SITE_MISSING */ "{0}: faltam {1}",
+    /* TER_SITE_READY */ "{0}: material completo, falta construir",
+    /* SET_PANEL_OFF */ "Janela do predio ao clicar num predio: desligada (ela declara posto de carregadores)",
+    /* SET_PANEL_ON */ "Janela do predio ao clicar num predio: ligada (ela declara posto de carregadores)",
 };
 
 } // namespace ui

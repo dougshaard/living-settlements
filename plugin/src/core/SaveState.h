@@ -174,6 +174,12 @@ const char* areaStateLogName(AreaState s);
 bool baseConfirmed();
 void setBaseConfirmed(bool confirmed);
 
+// The window of the old building panel opens when a building is clicked?
+// Off unless the player turns it on in Ajustes (owner, 2026-12-06: a window
+// at every click gets in the way). Kept in the save.
+bool buildingPanelOnClick();
+void setBuildingPanelOnClick(bool on);
+
 // ---------------- jobs the mod gave, vetoes ----------------
 // Plain storage; the rules live in core/JobLedger.
 std::vector<JobRecord> jobRecords();

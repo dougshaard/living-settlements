@@ -214,6 +214,7 @@ MyGUI::Button*  g_setLang = 0;
 MyGUI::Button*  g_setPause = 0;
 MyGUI::Button*  g_setGiveBack = 0;
 MyGUI::Button*  g_setDevTools = 0;
+MyGUI::Button*  g_setPanel = 0;            // building window on a click
 MyGUI::Button*  g_setUnconfirm = 0;
 MyGUI::EditBox* g_setSaveNote = 0;
 MyGUI::TextBox* g_setVersion = 0;
@@ -933,6 +934,11 @@ void onDevTools(MyGUI::Widget* /*sender*/) {
     repaint();
 }
 
+void onBuildingPanel(MyGUI::Widget* /*sender*/) {
+    core::setBuildingPanelOnClick(!core::buildingPanelOnClick());
+    afterChange();
+}
+
 void onUnconfirm(MyGUI::Widget* /*sender*/) {
     core::setBaseConfirmed(false);
     afterChange();
@@ -1080,7 +1086,9 @@ void buildSettings(MyGUI::Widget* page) {
                                 onUnconfirm);
     g_setDevTools = makeButton(page, SKIN_ROW, 0.0f, 0.40f, 0.86f, 0.08f,
                                onDevTools);
-    g_setSaveNote = makeParagraph(page, 0.0f, 0.53f, 1.0f, 0.18f);
+    g_setPanel = makeButton(page, SKIN_ROW, 0.0f, 0.50f, 0.86f, 0.08f,
+                            onBuildingPanel);
+    g_setSaveNote = makeParagraph(page, 0.0f, 0.63f, 1.0f, 0.18f);
     g_setVersion = makeLine(page, 0.0f, 0.92f, 1.0f, 0.055f, false);
 }
 
@@ -1209,6 +1217,15 @@ void paintTerritory(const core::GateView& g) {
         if (v.unfinished > 0) {
             addLine(b, std::string("  ")
                        + trf(T_TER_UNFINISHED, num(v.unfinished)));
+            // The first sites, with what each one still needs.
+            for (size_t i = 0; i < v.sites.size() && i < 4; ++i) {
+                const features::SiteLine& site = v.sites[i];
+                addLine(b, std::string("    ")
+                           + (site.missing.empty()
+                                  ? trf(T_TER_SITE_READY, plain(site.name))
+                                  : trf(T_TER_SITE_MISSING, plain(site.name),
+                                        plain(site.missing))));
+            }
         }
         for (int t = 0; t < features::ST_COUNT; ++t) {
             if (v.typeCount[t] > 0) {
@@ -1541,6 +1558,8 @@ void paintSettings(const core::GateView& g) {
                          || g.phase == core::PHASE_OPERATING);
     setCaption(g_setDevTools, tr(devToolsVisible() ? T_SET_DEVTOOLS_HIDE
                                                    : T_SET_DEVTOOLS_SHOW));
+    setCaption(g_setPanel, tr(core::buildingPanelOnClick() ? T_SET_PANEL_ON
+                                                            : T_SET_PANEL_OFF));
     setPara(g_setSaveNote, tr(T_SET_SAVE_NOTE));
     setText(g_setVersion, trf(T_SET_VERSION, LS_VERSION));
 }
