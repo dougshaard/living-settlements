@@ -25,6 +25,7 @@
 #include "core/PocEnv.h"
 #include "core/Porters.h"
 #include "core/Demands.h"
+#include "domain/Debouncer.h"
 #include "core/Diagnostics.h"
 #include "core/LifecycleGate.h"
 #include "core/LsConfig.h"
@@ -133,9 +134,16 @@ struct HaulPlan {
 // entre planos; o planejador pula demandas e carregadores ja tomados.
 static const int HAUL_MAX_ACTIVE = 3;
 HaulPlan      g_plans[HAUL_MAX_ACTIVE];
-// Quadro de demandas da rodada (espelho p/ a aba Demandas da GUI).
-std::vector<std::string> g_demandLines;
-static const int HAUL_BOARD_MAX = 12;
+// Quadro de demandas da rodada (espelho p/ a aba Demandas da GUI). v2 (dono
+// 28/07): cada linha carrega ESTADO (cor) e ALVO (a camera pula pra la no
+// clique) -- ver core/Demands.h.
+std::vector<core::Demand> g_demandLines;
+// Teto do quadro = linhas VISIVEIS na GUI (DEMAND_ROWS=10): senao linhas
+// alem da 10a ficam guardadas-porem-invisiveis (achado de revisao 28/07).
+static const int HAUL_BOARD_MAX = 10;
+static const int HAUL_BLOCKED_MAX = 4;      // teto de avisos de produtor travado/rodada
+static const int HAUL_ORPHAN_LINE_MAX = 3;  // teto de linhas de posto orfao (resto vira "+N")
+static const int HAUL_BLOCKED_DEBOUNCE = 3; // rodadas consecutivas FULL antes de avisar
 unsigned long g_round = 0;
 unsigned long g_lastLog = 0;
 unsigned long g_seq = 0;
@@ -152,6 +160,10 @@ std::set<std::string> g_orphanPosts;
 // PRODUCAO, nao de logistica. Persistem atraves de coldReset (conhecimento
 // sobre o MUNDO, nao sobre a sessao de planos).
 std::set<std::string> g_regenSources;
+// Debounce dos produtores TRAVADOS: PRODUCTION_FULL oscila (Debouncer.h) --
+// so avisa quem esta cheio ha N rodadas seguidas (evita falso alarme de
+// producao sadia que enche a saida por 1 ciclo). Estado entre rodadas.
+ls::domain::Debouncer g_blockedDeb(HAUL_BLOCKED_DEBOUNCE);
 
 bool eligible(Character* c) {
     return c != 0 && c->isAnimal() == 0 && !c->isDead() && !c->isUnconcious()
@@ -195,10 +207,24 @@ bool demandActive(const std::string& taskKey) {
     return false;
 }
 
-void pushDemandLine(const std::string& s) {
+// Uma linha do quadro. Base: texto + estado + alvo opcional (cap aplicado).
+void pushDemand(const std::string& s, int kind, bool hasFocus,
+                float x, float y, float z) {
     if (static_cast<int>(g_demandLines.size()) < HAUL_BOARD_MAX) {
-        g_demandLines.push_back(s);
+        core::Demand d;
+        d.text = s; d.kind = kind; d.hasFocus = hasFocus;
+        d.fx = x; d.fy = y; d.fz = z;
+        g_demandLines.push_back(d);
     }
+}
+void pushDemandLine(const std::string& s) {           // compat: INFO, sem foco
+    pushDemand(s, core::DEMAND_INFO, false, 0, 0, 0);
+}
+void pushDemandKind(const std::string& s, int kind) { // estado (cor), sem foco
+    pushDemand(s, kind, false, 0, 0, 0);
+}
+void pushDemandAt(const std::string& s, int kind, const Ogre::Vector3& p) {
+    pushDemand(s, kind, true, p.x, p.y, p.z);         // estado + foco no clique
 }
 
 // Carregador candidato (decisao do dono 17/07): SO quem foi DECLARADO na
@@ -519,9 +545,9 @@ void abortHaul(HaulPlan& g_plan, const std::string& reason,
         s << " | " << g_plan.pickedUp << " unidade(s) de \"" << g_plan.itemName
           << "\" ficam NO INVENTARIO dele -- se morto, recupere no corpo; se "
           << "vivo, descarregue manualmente (v2 tera descarga automatica)";
-        pushDemandLine("ATENCAO: " + g_plan.itemName + " com \""
+        pushDemandKind("ATENCAO: " + g_plan.itemName + " com \""
                        + g_plan.haulerName + "\" (viagem abortada -- "
-                       "descarregue/recupere)");
+                       "descarregue/recupere)", core::DEMAND_WARN);
     }
     s << " -- reservas liberadas; cooldown e re-derivacao do zero.";
     diag::milestone(s.str());
@@ -569,6 +595,12 @@ void coldReset(const char* why) {
     // clique aconteceu no mundo anterior; forcar viagem no save carregado
     // seria agir sem consentimento. (g_regenSources fica: e fato do mundo.)
     core::pocEnvMutable().haulOnce = false;
+    // Quadro tambem re-derivado na raiz: coords de foco do mundo anterior nao
+    // podem sobreviver ao load (senao o clique focaria terreno de outro save;
+    // achado de revisao 28/07). Republica um quadro ocioso SEM foco.
+    g_demandLines.clear();
+    pushDemandLine("(recomecando -- mundo/estado mudou)");
+    core::demandsSet(g_demandLines);
 }
 
 // ---- Transferencia scriptada (RISK-013): move ate `want` unidades de
@@ -621,16 +653,29 @@ int scriptedTransfer(Inventory* src, Inventory* dst, const std::string& sid,
         // removeItemDontDestroy_returnsItem [V Inventory.h:172]: tira `take`
         // do stack sem destruir; returnCopyIfSomeLeft=true garante um Item*
         // representando o que saiu mesmo em remocao parcial.
+        int srcQ0 = countBySid(src, sid);          // fonte ANTES deste remove
         Item* removed = src->removeItemDontDestroy_returnsItem(it, take, true);
         if (removed == 0) {
             break; // nada saiu -> nada a devolver; para o lote
         }
-        int got = removed->quantity;
-        if (got <= 0) {
-            got = take; // defensivo: confia no pedido se o campo vier zerado
+        // QUANTIDADE AUTORITATIVA = o que REALMENTE saiu da fonte (medido),
+        // NAO removed->quantity: in-game 28/07 esse campo veio com a qtd do
+        // STACK ORIGINAL, nao do `take`, criando unidades (fonte 83->78 mas
+        // carregador 0->9 = +4 do nada). Medir o delta real fecha o furo nas
+        // DUAS pontas (a adicao no destino E a devolucao a origem).
+        int srcDelta = srcQ0 - countBySid(src, sid);
+        int got = srcDelta > 0 ? srcDelta : take;  // fallback: o pedido
+        {
+            // Diagnostico ate CONFIRM-HAUL fechar: se remQty != srcReal, e o
+            // campo do item mentindo; se inHaul (quadro externo) != soma dos
+            // add, e o addItem ignorando o parametro de quantidade.
+            std::ostringstream d;
+            d << "HAUL xfer#" << guard << ": take=" << take << " remQty="
+              << removed->quantity << " srcReal=" << srcDelta << " -> add=" << got;
+            diag::milestone(d.str());
         }
         // addItem [V Inventory.h:149] dropOnFail=false destroyOnFail=false:
-        // falhou = item continua conosco -> DEVOLVER a origem.
+        // falhou = item continua conosco -> DEVOLVER a origem (qtd real).
         if (!dst->addItem(removed, got, false, false)) {
             if (!src->addItem(removed, got, false, false)) {
                 // Ultima linha de defesa: devolve com dropOnFail=true (o jogo
@@ -920,13 +965,14 @@ bool planHaul(GameWorld* world, PlayerInterface* pl, TownBase* town,
                 s << unitsInStorages << " unidade(s) ja estao em deposito -- o "
                   << "operador nativo alcanca; transporte nao resolve (v1 nao "
                   << "faz deposito->deposito). Se ele nao buscar, e outra lacuna.";
-                pushDemandLine("EM DEPOSITO: " + dc.itemName + " ("
-                               + dc.stationName + " deve buscar)");
+                pushDemandAt("EM DEPOSITO: " + dc.itemName + " ("
+                             + dc.stationName + " deve buscar)",
+                             core::DEMAND_STORED, dpos);
             } else {
                 s << "NAO ha fonte transportavel na base -- e preciso PRODUZIR/"
                   << "minerar \"" << dc.itemName << "\" (janela de demandas).";
-                pushDemandLine("PRODUZIR: " + dc.itemName + " (falta p/ "
-                               + dc.stationName + ")");
+                pushDemandAt("PRODUZIR: " + dc.itemName + " (falta p/ "
+                             + dc.stationName + ")", core::DEMAND_PRODUCE, dpos);
             }
             diag::milestone(s.str());
             setCooldown(taskKeyOf(dc.stationUid, dc.itemSid), HAUL_FAIL_COOLDOWN);
@@ -993,8 +1039,10 @@ bool planHaul(GameWorld* world, PlayerInterface* pl, TownBase* town,
               << "compativel -- e preciso mais armazenamento (janela de "
               << "demandas).";
             diag::milestone(s.str());
-            pushDemandLine("FALTA ARMAZEM: " + dc.itemName + " ("
-                           + src.name + " tem, nao ha onde guardar)");
+            pushDemandAt("FALTA ARMAZEM: " + dc.itemName + " ("
+                         + src.name + " tem, nao ha onde guardar)",
+                         core::DEMAND_NO_STORAGE,
+                         Ogre::Vector3(src.x, src.y, src.z));
             setCooldown(taskKeyOf(dc.stationUid, dc.itemSid), HAUL_FAIL_COOLDOWN);
             continue;
         }
@@ -1029,11 +1077,12 @@ bool planHaul(GameWorld* world, PlayerInterface* pl, TownBase* town,
             }
         }
         if (hauler == 0) {
-            pushDemandLine(core::porterCount() == 0
+            pushDemandAt(core::porterCount() == 0
                 ? std::string("DECLARE CARREGADORES (aba do painel) p/ ")
                     + dc.itemName
                 : std::string("SEM CARREGADOR livre p/ ") + dc.itemName
-                    + " -> " + dc.stationName);
+                    + " -> " + dc.stationName,
+                core::DEMAND_NO_PORTER, dpos);
             if (throttle) {
                 if (core::porterCount() == 0) {
                     diag::milestone("HAUL: demanda pronta mas NENHUM carregador "
@@ -1212,7 +1261,7 @@ void pushDeclarationHealth(GameWorld* world, TownBase* town) {
             s << ", +" << (pend - static_cast<int>(names.size()));
         }
         s << ") -- aguardando existirem; ou re-declare na aba.";
-        pushDemandLine(s.str());
+        pushDemandKind(s.str(), core::DEMAND_WARN);
     }
     // Postos orfaos: nenhum predio deste mundo casa com a chave/posicao.
     const std::vector<core::PostEntry>& ps = core::posts();
@@ -1235,6 +1284,7 @@ void pushDeclarationHealth(GameWorld* world, TownBase* town) {
         np = 16; // cap (postos sao poucos por natureza)
     }
     g_orphanPosts.clear();
+    int orphanLines = 0, orphanTotal = 0; // linhas SAO capadas; o recompute nao
     for (size_t pi = 0; pi < np; ++pi) {
         bool found = false;
         Ogre::Vector3 ppos(ps[pi].x, ps[pi].y, ps[pi].z);
@@ -1251,11 +1301,94 @@ void pushDeclarationHealth(GameWorld* world, TownBase* town) {
             }
         }
         if (!found) {
-            g_orphanPosts.insert(ps[pi].key);
-            pushDemandLine("AVISO: posto \"" + ps[pi].name + "\" NAO existe "
-                           "neste mundo -- remova/re-declare (clique no predio); "
-                           "ninguem sera enviado para la.");
+            g_orphanPosts.insert(ps[pi].key); // recompute SEMPRE completo
+            ++orphanTotal;                     // (idle-return depende disso)
+            if (orphanLines < HAUL_ORPHAN_LINE_MAX) {
+                pushDemandAt("AVISO: posto \"" + ps[pi].name + "\" NAO existe "
+                             "neste mundo -- remova/re-declare (clique no predio); "
+                             "ninguem sera enviado para la.",
+                             core::DEMAND_WARN, ppos);
+                ++orphanLines;
+            }
         }
+    }
+    if (orphanTotal > orphanLines) {
+        std::ostringstream s;
+        s << "AVISO: +" << (orphanTotal - orphanLines)
+          << " posto(s) orfao(s) mais (nao mostrados) -- veja a aba Carregadores.";
+        pushDemandKind(s.str(), core::DEMAND_WARN);
+    }
+    if (results.stuff != 0) {
+        free(results.stuff);
+        results.stuff = 0;
+        results.count = 0;
+        results.maxSize = 0;
+    }
+}
+
+// ---- Produtores TRAVADOS por saida cheia (dir.20; caso Kairn, 28/07): a
+// bancada terminou o item mas nao ha deposito de saida com espaco -- o
+// produtor congela, e o Kenshi nativo nao usa mochila nem pede espaco. O mod
+// AVISA (a ACAO -- esvaziar o deposito -- e relief-haul, que depende da
+// entrega fechar / CONFIRM-HAUL). productionState (campo 0x468) so e lido com
+// as filas limpas (a worker thread o toca); o tick ja garante isso via
+// fence.threadsClear (retorno cedo la em cima). Clicavel: foca a bancada. ----
+void pushBlockedProducers(GameWorld* world, TownBase* town) {
+    Ogre::Vector3 center = town->getPosition();
+    float radius = LS_M0_RADIUS;
+    {
+        float tr = town->getRadius();
+        if (tr > radius) {
+            radius = tr;
+        }
+    }
+    lektor<RootObject*> results;
+    world->getObjectsWithinSphere(results, center, radius, BUILDING,
+                                  LS_M0_MAX_RESULTS, 0);
+    // Passo 1: TODAS as bancadas com saida ENTUPIDA agora (chave estavel).
+    // Coleta SEM teto p/ o debounce enxergar o conjunto inteiro (chave ausente
+    // e zerada -- a condicao precisa ser continua).
+    std::vector<std::string> fullKeys;
+    std::vector<Building*> cand;
+    for (uint32_t i = 0; i < results.size(); ++i) {
+        RootObject* o = results[i];
+        if (o == 0) {
+            continue;
+        }
+        Building* b = static_cast<Building*>(o);
+        if (b->getTown() != town) {
+            continue;
+        }
+        ProductionBuilding* pb = b->getProductionBuilding();
+        if (pb == 0
+            || pb->productionState != ProductionBuilding::PRODUCTION_FULL) {
+            continue; // so a saida ENTUPIDA nos interessa aqui
+        }
+        std::string key = uidOf(b);
+        if (key.empty()) {
+            Ogre::Vector3 p = b->getPosition();
+            std::ostringstream k;
+            k << "bp:" << static_cast<int>(p.x) << ","
+              << static_cast<int>(p.z);
+            key = k.str();
+        }
+        fullKeys.push_back(key);
+        cand.push_back(b);
+    }
+    // Passo 2: debounce -- so avisa quem esta FULL ha N rodadas SEGUIDAS
+    // (PRODUCTION_FULL oscila; producao sadia enche a saida por 1 ciclo e
+    // isso NAO e travamento). Cap na EMISSAO, nao na coleta.
+    g_blockedDeb.observe(fullKeys);
+    int emitted = 0;
+    for (size_t i = 0; i < cand.size() && emitted < HAUL_BLOCKED_MAX; ++i) {
+        if (!g_blockedDeb.isStable(fullKeys[i])) {
+            continue;
+        }
+        Ogre::Vector3 p = cand[i]->getPosition();
+        pushDemandAt(std::string("TRAVADO: ") + cand[i]->getName()
+                     + " -- saida cheia, producao parada (esvazie um deposito)",
+                     core::DEMAND_BLOCKED, p);
+        ++emitted;
     }
     if (results.stuff != 0) {
         free(results.stuff);
@@ -1288,7 +1421,7 @@ void processPlan(GameWorld* world, PlayerInterface* pl, TownBase* town,
               << "\" -- recupere no corpo em (" << static_cast<int>(bp.x)
               << ", " << static_cast<int>(bp.z) << ") antes que suma.";
             diag::milestone(s.str());
-            pushDemandLine(s.str());
+            pushDemandAt(s.str(), core::DEMAND_WARN, bp);
         }
         abortHaul(g_plan, "carregador indisponivel (sumiu/KO/morto)",
                   taskKeyOf(g_plan.demandUid, g_plan.itemSid));
@@ -1503,9 +1636,9 @@ void processPlan(GameWorld* world, PlayerInterface* pl, TownBase* town,
                 s << " | " << haulAfter << " unidade(s) FICARAM no inventario "
                   << "do carregador (deposito encheu no meio) -- descarregue "
                   << "manualmente (v2 tera descarga automatica).";
-                pushDemandLine("ATENCAO: " + g_plan.itemName + " x? com \""
-                               + g_plan.haulerName + "\" (deposito encheu -- "
-                               "descarregue)");
+                pushDemandAt("ATENCAO: " + g_plan.itemName + " x? com \""
+                             + g_plan.haulerName + "\" (deposito encheu -- "
+                             "descarregue)", core::DEMAND_WARN, w->getPosition());
             }
             diag::milestone(s.str());
         } else {
@@ -1515,9 +1648,9 @@ void processPlan(GameWorld* world, PlayerInterface* pl, TownBase* town,
               << g_plan.haulerName << "\" -- descarregue manualmente (v2 tera "
               << "descarga automatica); cooldown e re-derivacao.";
             diag::milestone(s.str());
-            pushDemandLine("ATENCAO: " + g_plan.itemName + " com \""
-                           + g_plan.haulerName + "\" (deposito cheio -- "
-                           "descarregue)");
+            pushDemandAt("ATENCAO: " + g_plan.itemName + " com \""
+                         + g_plan.haulerName + "\" (deposito cheio -- "
+                         "descarregue)", core::DEMAND_WARN, w->getPosition());
         }
         g_plan = HaulPlan();
         return;
@@ -1534,6 +1667,12 @@ void poc029CarregadorTick(GameWorld* world) {
     // Viagem ATIVA sempre e processada (nunca deixar reserva/carga pendurada);
     // ocioso, so age com o laco ligado ou 1 ciclo pedido no painel.
     if (activePlanCount() == 0 && !env.haul && !env.haulOnce) {
+        // Republica um quadro ocioso SEM foco (nao so retorna): senao o quadro
+        // do save anterior sobrevive com coords de foco de outro mundo, e o
+        // clique focaria terreno de outro save (achado de revisao 28/07).
+        g_demandLines.clear();
+        pushDemandLine("(transporte auto desligado)");
+        core::demandsSet(g_demandLines);
         return;
     }
     core::CoordMode mode = core::evaluateLifecycle(world, true);
@@ -1635,7 +1774,13 @@ void poc029CarregadorTick(GameWorld* world) {
               << ", " << (g_plans[i].phase == HP_GO_SRC ? "indo a fonte"
                                                         : "levando ao deposito")
               << "]";
-            pushDemandLine(s.str());
+            Character* hc = g_plans[i].haulerHand.isValid()
+                          ? g_plans[i].haulerHand.getCharacter() : 0;
+            if (hc != 0) {
+                pushDemandAt(s.str(), core::DEMAND_TRANSIT, hc->getPosition());
+            } else {
+                pushDemandKind(s.str(), core::DEMAND_TRANSIT);
+            }
         }
     }
 
@@ -1666,7 +1811,13 @@ void poc029CarregadorTick(GameWorld* world) {
                   << (g_plans[slot].topup ? " (reposicao)" : "")
                   << " -> " << g_plans[slot].dstName << " ["
                   << g_plans[slot].haulerName << ", indo a fonte]";
-                pushDemandLine(s.str());
+                Character* hc = g_plans[slot].haulerHand.isValid()
+                              ? g_plans[slot].haulerHand.getCharacter() : 0;
+                if (hc != 0) {
+                    pushDemandAt(s.str(), core::DEMAND_TRANSIT, hc->getPosition());
+                } else {
+                    pushDemandKind(s.str(), core::DEMAND_TRANSIT);
+                }
             }
             if (env.haulOnce) {
                 core::pocEnvMutable().haulOnce = false; // pedido do painel atendido
@@ -1677,6 +1828,11 @@ void poc029CarregadorTick(GameWorld* world) {
             }
         }
     }
+
+    // Produtores travados por saida cheia (dir.20; caso Kairn): avisa DEPOIS
+    // das linhas de viagem/lacuna, p/ nao empurrar hauls em voo p/ fora das
+    // linhas visiveis (achado de revisao 28/07). Clicavel, foca a bancada.
+    pushBlockedProducers(world, town);
 
     if (g_demandLines.empty()) {
         pushDemandLine(env.haul ? "(sem demandas pendentes; logistica em dia)"

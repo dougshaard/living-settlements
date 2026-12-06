@@ -12,9 +12,14 @@
 #include "core/Diagnostics.h"
 
 #include <kenshi/gui/TitleScreen.h>
+#include <kenshi/Globals.h>          // global ou (GameWorld*)
+#include <kenshi/GameWorld.h>        // ou->player
+#include <kenshi/PlayerInterface.h>  // focusCamera(pos) -- clique foca a camera
+#include <ogre/OgreVector3.h>
 #include <mygui/MyGUI_Gui.h>
 #include <mygui/MyGUI_Window.h>
 #include <mygui/MyGUI_Button.h>
+#include <mygui/MyGUI_Colour.h>      // cor por estado da linha de demanda
 #include <mygui/MyGUI_Delegate.h>
 
 #include <core/Functions.h>   // KenshiLib::AddHook / GetRealAddress
@@ -38,27 +43,70 @@ MyGUI::Button* g_btnPorters = 0;
 MyGUI::Button* g_btnDemands = 0;
 
 // --- Janela "Demandas": espelho do quadro que o transporte publica por
-// rodada (core/Demands). Linhas-rotulo + botao Atualizar; nenhuma leitura
-// de mundo no clique (padrao das janelas do painel).
+// rodada (core/Demands). v2 (dono, 28/07): cada linha ganha COR por estado
+// e, no clique, FOCA a camera no alvo daquela demanda (o char/predio) --
+// deixa de ser texto morto. O alvo (posicao) e capturado por linha no
+// refresh (igual g_porterRowHand: a lista muda entre rodadas, entao o clique
+// age sobre o que estava na tela, nao sobre um indice que ja mudou).
 static const int DEMAND_ROWS = 10;
 MyGUI::Window* g_demandWin = 0;
 MyGUI::Button* g_demandRow[DEMAND_ROWS] = { 0 };
 MyGUI::Button* g_demandRefresh = 0;
+bool  g_demandRowFocus[DEMAND_ROWS] = { false };
+float g_demandRowX[DEMAND_ROWS] = { 0 };
+float g_demandRowY[DEMAND_ROWS] = { 0 };
+float g_demandRowZ[DEMAND_ROWS] = { 0 };
+
+// Cor da linha por estado (leitura instantanea do quadro).
+MyGUI::Colour demandColour(int kind) {
+    switch (kind) {
+        case core::DEMAND_TRANSIT:    return MyGUI::Colour(0.55f, 0.85f, 1.00f); // azul: em movimento
+        case core::DEMAND_PRODUCE:    return MyGUI::Colour(1.00f, 0.85f, 0.35f); // amarelo: produzir
+        case core::DEMAND_STORED:     return MyGUI::Colour(0.60f, 0.85f, 0.60f); // verde: ja guardado
+        case core::DEMAND_NO_STORAGE: return MyGUI::Colour(1.00f, 0.60f, 0.25f); // laranja: falta armazem
+        case core::DEMAND_NO_PORTER:  return MyGUI::Colour(1.00f, 0.60f, 0.25f); // laranja: sem carregador
+        case core::DEMAND_BLOCKED:    return MyGUI::Colour(1.00f, 0.40f, 0.40f); // vermelho: travado
+        case core::DEMAND_WARN:       return MyGUI::Colour(1.00f, 0.78f, 0.45f); // ambar: aviso
+        default:                      return MyGUI::Colour(0.82f, 0.82f, 0.82f); // neutro
+    }
+}
 
 void refreshDemandWindow() {
     if (g_demandWin == 0) {
         return;
     }
-    const std::vector<std::string>& lines = core::demandsGet();
+    const std::vector<core::Demand>& d = core::demandsGet();
     for (int i = 0; i < DEMAND_ROWS; ++i) {
         if (g_demandRow[i] == 0) {
             continue;
         }
-        if (i < static_cast<int>(lines.size())) {
-            g_demandRow[i]->setCaption(lines[i]);
+        if (i < static_cast<int>(d.size())) {
+            g_demandRow[i]->setCaption(d[i].text);
+            g_demandRow[i]->setTextColour(demandColour(d[i].kind));
+            g_demandRowFocus[i] = d[i].hasFocus;
+            g_demandRowX[i] = d[i].fx;
+            g_demandRowY[i] = d[i].fy;
+            g_demandRowZ[i] = d[i].fz;
         } else {
             g_demandRow[i]->setCaption(i == 0 ? "(sem dados ainda -- aguarde "
                                                 "uma rodada)" : "");
+            g_demandRow[i]->setTextColour(demandColour(core::DEMAND_INFO));
+            g_demandRowFocus[i] = false;
+        }
+    }
+}
+
+// Clique numa linha: se ela tem alvo, pula a camera pra la (foco no
+// char/predio). Leitura do mundo VIVO (global ou), main thread -- so move
+// a camera, nao escreve estado de jogo (nao precisa da cerca).
+void onDemandRow(MyGUI::WidgetPtr sender) {
+    for (int i = 0; i < DEMAND_ROWS; ++i) {
+        if (sender == g_demandRow[i]) {
+            if (g_demandRowFocus[i] && ou != 0 && ou->player != 0) {
+                ou->player->focusCamera(
+                    Ogre::Vector3(g_demandRowX[i], g_demandRowY[i], g_demandRowZ[i]));
+            }
+            return;
         }
     }
 }
@@ -356,6 +404,7 @@ TitleScreen* titleHook(TitleScreen* thisptr) {
                 "Kenshi_Button1", 0.03f, 0.010f + 0.082f * i, 0.94f, 0.075f,
                 MyGUI::Align::Default, "");
             g_demandRow[i]->setCaption("");
+            g_demandRow[i]->eventMouseButtonClick += MyGUI::newDelegate(onDemandRow);
         }
         g_demandRefresh = dc->createWidgetReal<MyGUI::Button>(
             "Kenshi_Button1", 0.03f, 0.845f, 0.94f, 0.10f,

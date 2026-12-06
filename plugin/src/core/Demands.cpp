@@ -6,14 +6,14 @@ namespace ls {
 namespace core {
 
 namespace {
-std::vector<std::string> g_lines;
+std::vector<Demand> g_lines;
 } // namespace
 
-void demandsSet(const std::vector<std::string>& lines) {
+void demandsSet(const std::vector<Demand>& lines) {
     g_lines = lines;
 }
 
-const std::vector<std::string>& demandsGet() {
+const std::vector<Demand>& demandsGet() {
     return g_lines;
 }
 

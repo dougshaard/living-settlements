@@ -43,6 +43,7 @@ std::string    g_closedKey; // predio que o jogador FECHOU (fica oculto ate ele
 // Predio em exibicao (p/ o botao de declarar posto agir sem re-ler o mundo).
 std::string    g_curKey, g_curName;
 float          g_curX = 0, g_curY = 0, g_curZ = 0;
+bool           g_curPostOK = false; // predio corrente serve de posto (casa/abrigo)
 
 // Chave estavel do predio: uid quando ha; senao a POSICAO (predios
 // estruturais nao tem uid). Mesma regra em todo lugar que identifica predio.
@@ -62,13 +63,120 @@ std::string buildingKey(Building* b) {
     return key;
 }
 
+// DICIONARIO RIGIDO (dono, 28/07: "dicionario mais rigido... do que ir por
+// classe que pode ser tudo"). Montado sobre sinais NATIVOS mapeados in-game
+// (fingerprint), nao por nome (que muda por idioma/mod). Descoberta chave: a
+// parte clicavel de CASA e PORTAO e a PORTA (classe=DOOR) -- o que separa os
+// dois e o PAI: casa tem pai com INTERIOR; portao tem pai GATEWAY sem interior.
+//   casa/abrigo  = SHELL_WITH_INTERIOR, ou DOOR cujo PAI tem interior
+//   producao     = getProductionBuilding() != 0   (bancada/maquina/poco/forja)
+//   deposito     = getFunctionStuff() != 0 e nao-producao
+//   ignora       = WALL/FLUFF/USABLE/LIGHT/TURRET/GATEWAY, porta/portao avulso
+enum BuildingKind { LS_IGNORE = 0, LS_DWELLING, LS_PRODUCTION, LS_STORAGE };
+
+BuildingKind classifyBuilding(Building* b) {
+    if (b == 0) {
+        return LS_IGNORE;
+    }
+    BuildingClassType cls = b->getBuildingClass();
+    // Ruido explicito nunca configura.
+    if (cls == BCTYPE_WALL || cls == BCTYPE_FLUFF || cls == BCTYPE_USABLE
+        || cls == BCTYPE_LIGHT || cls == BCTYPE_TURRET || cls == BCTYPE_GATEWAY) {
+        return LS_IGNORE;
+    }
+    // Morada: o predio E um shell com interior, OU e a PORTA de um (clicar
+    // casa seleciona a porta; o pai e o shell). Porta de PORTAO (pai sem
+    // interior) NAO e morada -- fica de fora (achado in-game "Portao").
+    if (cls == BCTYPE_SHELL_WITH_INTERIOR || b->hasInterior()) {
+        return LS_DWELLING;
+    }
+    if (cls == BCTYPE_DOOR) {
+        Building* par = b->doorParentBuilding();
+        return (par != 0 && par != b && par->hasInterior()) ? LS_DWELLING
+                                                             : LS_IGNORE;
+    }
+    // Estacao: producao (prod=1) vence; senao deposito puro (armazem=1).
+    if (b->getProductionBuilding() != 0) {
+        return LS_PRODUCTION;
+    }
+    if (b->getFunctionStuff() != 0) {
+        return LS_STORAGE;
+    }
+    return LS_IGNORE;
+}
+
+const char* kindLabel(BuildingKind k) {
+    switch (k) {
+        case LS_DWELLING:   return "MORADA";
+        case LS_PRODUCTION: return "PRODUCAO";
+        case LS_STORAGE:    return "DEPOSITO";
+        default:            return "ignora";
+    }
+}
+
+// Rotulo curto da classe p/ o log (aprender o mapeamento real jogando: se um
+// predio esperado NAO abrir, o log nomeia a classe e ampliamos a lista acima).
+const char* classLabel(BuildingClassType t) {
+    switch (t) {
+        case BCTYPE_FLUFF:               return "FLUFF";
+        case BCTYPE_DOOR:                return "DOOR";
+        case BCTYPE_USABLE:              return "USABLE";
+        case BCTYPE_STORAGE:             return "STORAGE";
+        case BCTYPE_PRODUCTION:          return "PRODUCTION";
+        case BCTYPE_RESEARCH:            return "RESEARCH";
+        case BCTYPE_CRAFTING:            return "CRAFTING";
+        case BCTYPE_GATEWAY:             return "GATEWAY";
+        case BCTYPE_TURRET:              return "TURRET";
+        case BCTYPE_WALL:                return "WALL";
+        case BCTYPE_ITEM_FURNACE:        return "ITEM_FURNACE";
+        case BCTYPE_LIGHT:               return "LIGHT";
+        case BCTYPE_SHELL_WITH_INTERIOR: return "SHELL_INTERIOR";
+        case BCTYPE_FARM:                return "FARM";
+        default:                         return "?";
+    }
+}
+
+// (Posto de carregadores = lugar de ESPERA: e MORADA no classifyBuilding
+// acima -- casa/abrigo, nao deposito/maquina/portao. Responde o dono 28/07:
+// "posso declarar um deposito de combustivel como posto?" -- agora nao.)
+
+// IMPRESSAO DIGITAL do predio -- a base do DICIONARIO RIGIDO que o dono pediu
+// (28/07: "dicionario mais rigido pra saber o que e cada coisa, do que ir por
+// classe que pode ser tudo"). Class sozinha e ambigua (casa entra como DOOR).
+// Combinando sinais NATIVOS do Kenshi -- tem interior? e producao? e armazem?
+// designacao? e porta de QUE predio-pai? -- separa casa/deposito/maquina/muro
+// sem depender de NOME (que muda por idioma/mod). Logado a cada clique: o
+// classificador nasce dessa evidencia colhida jogando, nao de chute.
+std::string fingerprint(Building* b) {
+    std::ostringstream s;
+    s << "classe=" << classLabel(b->getBuildingClass())
+      << " interior=" << (b->hasInterior() ? 1 : 0)
+      << " prod=" << (b->getProductionBuilding() != 0 ? 1 : 0)
+      << " armazem=" << (b->getFunctionStuff() != 0 ? 1 : 0)
+      << " desig=" << static_cast<int>(b->getBuildingDesignation())
+      << " porta=" << (b->isDoor() ? 1 : 0);
+    Building* par = b->doorParentBuilding();
+    if (par != 0 && par != b) {
+        s << " PAI[" << classLabel(par->getBuildingClass())
+          << " interior=" << (par->hasInterior() ? 1 : 0) << "]";
+    }
+    return s.str();
+}
+
 void updatePostButton() {
     if (g_postBtn == 0) {
         return;
     }
-    bool post = !g_curKey.empty() && core::isPost(g_curKey);
-    g_postBtn->setCaption(post ? "** POSTO DE CARREGADORES (remover) **"
-                               : "Declarar Posto de Carregadores");
+    // 3 estados: (1) ja e posto -> remover (sempre, mesmo que a classe
+    // surpreenda); (2) candidato (casa/abrigo) -> declarar; (3) deposito/
+    // maquina -> nao vira posto, e o painel DIZ por que (nao fica mudo).
+    if (!g_curKey.empty() && core::isPost(g_curKey)) {
+        g_postBtn->setCaption("** POSTO DE CARREGADORES (remover) **");
+    } else if (g_curPostOK) {
+        g_postBtn->setCaption("Declarar Posto de Carregadores");
+    } else {
+        g_postBtn->setCaption("(Posto so em casa/abrigo -- config propria em breve)");
+    }
 }
 
 void onPostToggle(MyGUI::WidgetPtr /*sender*/) {
@@ -77,8 +185,10 @@ void onPostToggle(MyGUI::WidgetPtr /*sender*/) {
     }
     if (core::isPost(g_curKey)) {
         core::undeclarePost(g_curKey);
-    } else {
+    } else if (g_curPostOK) {
         core::declarePost(g_curKey, g_curName, g_curX, g_curY, g_curZ);
+    } else {
+        return; // deposito/maquina: nao vira posto (o botao ja explica)
     }
     updatePostButton();
 }
@@ -159,8 +269,14 @@ void showFor(Building* b) {
     g_curKey = buildingKey(b);
     g_curName = name;
     g_curX = p.x; g_curY = p.y; g_curZ = p.z;
+    BuildingKind kind = classifyBuilding(b);
+    g_curPostOK = (kind == LS_DWELLING); // so MORADA vira posto de carregador
 
-    g_win->setCaption(name.empty() ? std::string("Predio") : name);
+    {
+        std::string cap = name.empty() ? std::string("Predio") : name;
+        cap += "  ["; cap += kindLabel(kind); cap += "]";
+        g_win->setCaption(cap);
+    }
     {
         std::ostringstream s; s << "Nome: " << name;
         g_row[0]->setCaption(s.str());
@@ -189,10 +305,12 @@ void showFor(Building* b) {
     g_win->setVisible(true);
 
     std::ostringstream log;
-    log << "PAINEL-PREDIO: \"" << name << "\" uid=" << uid << " mundo=("
+    log << "PAINEL-PREDIO: abrindo \"" << name << "\" uid=" << uid << " mundo=("
         << static_cast<int>(p.x) << "," << static_cast<int>(p.y) << ","
         << static_cast<int>(p.z) << ")";
     diag::milestone(log.str());
+    // Impressao digital p/ o dicionario rigido (o dono clica; a evidencia vem).
+    diag::milestone(std::string("PAINEL-PREDIO fp: ") + fingerprint(b));
     diag::flush();
 }
 
@@ -216,13 +334,38 @@ void pollBuildingSelection(GameWorld* world) {
     // uid). Mesma regra do buildingKey usado ao declarar posto.
     std::string key = buildingKey(b);
     if (key == g_lastKey) {
-        return; // mesmo predio ja tratado (mostrado ou fechado) -> nada a fazer
+        return; // mesmo predio ja tratado (mostrado, fechado ou ignorado)
     }
     g_lastKey = key;
+
+    // FILTRO (dono, 28/07): so CONSTRUCAO VALIDA abre o painel, decidido pelo
+    // DICIONARIO RIGIDO (classifyBuilding): MORADA/PRODUCAO/DEPOSITO abrem;
+    // muro/mobilia/luz/torre/portao/porta-avulsa (LS_IGNORE) nao. Descoberta
+    // chave (in-game 28/07): casa e PORTAO ambos entram como DOOR -- o que os
+    // separa e o PAI (casa=pai com interior, portao=pai GATEWAY). Excecao:
+    // predio JA declarado como posto sempre abre -- p/ poder REMOVER mesmo que
+    // a categoria surpreenda. Log nomeia classe + categoria: se um predio
+    // esperado nao abrir, o log diz os dois e a gente ajusta o dicionario.
+    BuildingKind kind = classifyBuilding(b);
+    if (!core::isPost(key) && kind == LS_IGNORE) {
+        std::ostringstream s;
+        s << "PAINEL-PREDIO: ignorado \"" << b->getName() << "\" classe="
+          << classLabel(b->getBuildingClass()) << " (dic=" << kindLabel(kind)
+          << ") -- nao e construcao configuravel";
+        diag::log(s.str());
+        // Chegar aqui = predio DIFERENTE selecionado (key != g_lastKey ja
+        // garantido acima). Entao o predio recem-fechado deixou de ser a
+        // selecao ativa -- esquece a memoria de fechado (senao clicar um
+        // muro entre fechar a casa e re-abri-la travava a reabertura; achado
+        // de revisao 28/07). O caso "mesmo predio" segue barrado la em cima.
+        g_closedKey.clear();
+        return; // deixa a janela atual como esta (igual a clicar char/item)
+    }
+
     if (key == g_closedKey) {
         return; // este e o predio que voce fechou e ainda esta selecionado
     }
-    g_closedKey.clear(); // outro predio -> esquece a memoria de fechado
+    g_closedKey.clear(); // outro predio valido -> esquece a memoria de fechado
     showFor(b);
 }
 
