@@ -131,6 +131,7 @@
     <ClCompile Include="src\ui\MainMenu.cpp" />
     <ClCompile Include="src\ui\Portraits.cpp" />
     <ClCompile Include="src\ui\ResidentBoard.cpp" />
+    <ClCompile Include="src\ui\HouseLabels.cpp" />
     <ClCompile Include="src\ui\Texts.cpp" />
     <ClCompile Include="src\ui\BuildingPanel.cpp" />
   </ItemGroup>
@@ -181,6 +182,7 @@
     <ClInclude Include="src\ui\MainMenu.h" />
     <ClInclude Include="src\ui\Portraits.h" />
     <ClInclude Include="src\ui\ResidentBoard.h" />
+    <ClInclude Include="src\ui\HouseLabels.h" />
     <ClInclude Include="src\ui\Texts.h" />
     <ClInclude Include="src\ui\TextTable.gen.h" />
     <ClInclude Include="src\ui\BuildingPanel.h" />

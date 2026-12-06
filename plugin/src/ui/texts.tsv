@@ -53,7 +53,7 @@ STATE_OFF	Desligado	Off
 STATE_OBSERVING	Observando	Observing
 STATE_ACTING	Agindo	Acting
 AREA_STATE_LABEL	Estado desta área:	State of this area:
-WORK_DESC	Põe moradores sem cargo nas máquinas e fazendas, por necessidade e habilidade. Nunca tira um cargo que já existe.	Puts residents without a job on machines and farms, by need and skill. It never removes a job that already exists.
+WORK_DESC	Põe moradores nas máquinas e fazendas, por casa, necessidade e habilidade, e construtores nas obras. Só tira os cargos que o próprio mod deu.	Puts residents on machines and farms, by house, need and skill, and builders on construction sites. It only removes jobs the mod itself gave.
 LOGISTICS_DESC	Cada falta de uma estação vira um pedido. O mod procura no armazém, depois numa fonte que um carregador alcança, depois em quem produz, e só então pede a você. Em Observando cada viagem é uma proposta.	Every shortage of a station becomes a request. The mod looks in the storages, then at a source a carrier can reach, then at who makes it, and only then asks you. When Observing every trip is a proposal.
 DEFENSE_DESC	Mantém um guarda morador em cada torre completa da base.	Keeps one resident guard on each finished turret of the base.
 HEALTH_DESC	Garante médicos entre os moradores: 1, mais 1 a cada 25 feridos (até 3), escolhidos por kit, disponibilidade e habilidade.	Keeps medics among the residents: 1, plus 1 for every 25 wounded (up to 3), chosen by kit, availability and skill.
@@ -219,11 +219,11 @@ SET_GIVEBACK_CONFIRM	Clique de novo para confirmar: {0} cargo(s) saem e as área
 SET_GIVEBACK_RUNNING	Devolvendo ao jogo...	Giving back...
 COL_NO_RESIDENTS	Precisa de você: marque quem mora na base (página Moradores)	Needs you: mark who lives in the base (Residents page)
 COL_NO_RESIDENTS_NOTE	Nenhum morador marcado: o mod não dá cargo a ninguém, em nenhuma área, até você marcar pelo menos um em Moradores.	No resident marked: the mod gives no job to anybody, in any area, until you mark at least one in Residents.
-TER_UNFINISHED	Em obra (o mod lê o que falta, ainda não constrói): {0}	Under construction (the mod reads what is missing, it does not build yet): {0}
+TER_UNFINISHED	Em obra (com Trabalho ligado, o mod põe construtores; o material quem busca é o cargo do jogo): {0}	Under construction (with Work on, the mod assigns builders; the game's job fetches the materials): {0}
 RQ_REFUSED	você recusou esta viagem; em Observando ela não volta nesta sessão	you refused this trip; while Observing it does not come back in this session
 RQ_STUCK	PRECISA DE VOCÊ: há {0} em depósito e a estação segue vazia; veja se ela tem operador	NEEDS YOU: {0} in storage and the station stays empty; check that it has an operator
 RQ_E_GAVE_WAY	cancelado: a lista encheu e um pedido crítico entrou no lugar	cancelled: the list was full and a critical request took its place
-BOARD_HINT	Arraste o retrato para a coluna do papel; clique no retrato para ver os cargos. Livre: Trabalho, Defesa e Saúde podem usar. Trabalhador, Guarda e Médico: só aquela área. Carregador: só transporta. Fora do mod: ninguém mexe.	Drag the portrait to the column of the role; click a portrait to see its jobs. Free: Work, Defense and Health may use the person. Worker, Guard and Medic: only that area. Carrier: only hauls. Outside the mod: nobody touches.
+BOARD_HINT	Arraste o retrato para a coluna de um papel ou de uma casa; clique no retrato para ver os cargos. Livre: Trabalho, Defesa e Saúde podem usar. Coluna de casa: a pessoa mora lá e o papel vem da função da casa. Fora do mod: ninguém mexe.	Drag the portrait to the column of a role or of a house; click a portrait to see its jobs. Free: Work, Defense and Health may use the person. House column: the person lives there and the role comes from the function of the house. Outside the mod: nobody touches.
 BOARD_COL	{0} ({1})	{0} ({1})
 BOARD_COL_MORE	{0} ({1}) >	{0} ({1}) >
 BOARD_DROP_HERE	(arraste aqui)	(drop here)
@@ -235,3 +235,46 @@ TER_SITE_MISSING	{0}: faltam {1}	{0}: missing {1}
 TER_SITE_READY	{0}: material completo, falta construir	{0}: materials in, waiting to be built
 SET_PANEL_OFF	Janela do prédio ao clicar num prédio: desligada (ela declara posto de carregadores)	Building window when a building is clicked: off (it declares carrier posts)
 SET_PANEL_ON	Janela do prédio ao clicar num prédio: ligada (ela declara posto de carregadores)	Building window when a building is clicked: on (it declares carrier posts)
+NAV_HOUSES	Casas	Houses
+HOUSE_FN_NONE	Sem função	No function
+HOUSE_FN_FARM	Fazenda	Farm
+HOUSE_FN_MINE	Mina	Mine
+HOUSE_FN_WORKSHOP	Oficina	Workshop
+HOUSE_FN_BUILDERS	Obras	Builders
+HOUSE_FN_WAREHOUSE	Armazém	Warehouse
+HOUSE_FN_HOSPITAL	Hospital	Hospital
+HOUSE_FN_BARRACKS	Quartel	Barracks
+HOUSE_LABEL	{0} {1}	{0} {1}
+HOUSES_TITLE	Casas da base: {0}; com função: {1}	Houses of the base: {0}; with a function: {1}
+HOUSES_HINT	Clique numa casa da lista (ou clique na casa no jogo) e escolha embaixo o que ela é. Depois, em Moradores, arraste as pessoas para a coluna da casa: quem mora nela trabalha só para ela. (est. = estações de trabalho, dep. = depósitos)	Click a house in the list (or click the house in the game) and choose below what it is. Then, in Residents, drag people to the column of the house: who lives in it works only for it. (st. = work stations, stor. = storages)
+HOUSES_NOT_READ	As casas ainda não foram lidas: o personagem de referência precisa estar na base, com o jogo despausado.	The houses were not read yet: the reference character must be in the base, with the game unpaused.
+HOUSES_NONE	Nenhum prédio com interior nesta base ainda. Construa uma casa e ela aparece aqui.	No building with an interior in this base yet. Build a house and it shows up here.
+HOUSE_ROW	{0} | {1} | {2}	{0} | {1} | {2}
+HOUSE_CONTENT	dentro {0} est./{1} dep./{2} camas	inside {0} st./{1} stor./{2} beds
+HOUSE_OUTSIDE	; fora {0} est.	; outside {0} st.
+HOUSE_PEOPLE	; {0} morador(es)	; {0} resident(s)
+HOUSE_MISSING	não encontrada na base agora	not found in the base now
+HOUSE_SEL	Casa escolhida: {0} ({1})	Chosen house: {0} ({1})
+HOUSE_SEL_NONE	Nenhuma casa escolhida. Clique numa linha acima.	No house chosen. Click a line above.
+HOUSE_SEL_STATIONS	Estações da casa: {0}	Stations of the house: {0}
+HOUSES_STATIONS	Estações de trabalho da base: {0}; com casa: {1}; sem casa (ficam com os Livres): {2}	Work stations of the base: {0}; with a house: {1}; without one (left to the Free people): {2}
+HOUSE_DESC_NONE	Sem função: o mod trata a casa como qualquer outro prédio.	No function: the mod treats the house like any other building.
+HOUSE_DESC_FARM	Fazenda: as estações de dentro e as plantações ao ar livre mais próximas são dela. Quem mora aqui vira Trabalhador e cuida só delas.	Farm: the stations inside and the nearest outdoor crops are its own. Who lives here becomes a Worker and tends only those.
+HOUSE_DESC_MINE	Mina: as estações de dentro e as minas ao ar livre mais próximas são dela. Quem mora aqui vira Trabalhador e cuida só delas.	Mine: the stations inside and the nearest outdoor mines are its own. Who lives here becomes a Worker and tends only those.
+HOUSE_DESC_WORKSHOP	Oficina: bancadas, fornos, refinarias e pesquisa de dentro, e os mais próximos de fora, são dela. Quem mora aqui vira Trabalhador e cuida só deles. O que ela pede vai primeiro para o depósito de dentro.	Workshop: benches, furnaces, refineries and research inside, and the nearest ones outside, are its own. Who lives here becomes a Worker and tends only those. What it asks for goes first to the storage inside.
+HOUSE_DESC_BUILDERS	Obras: quem mora aqui vira Trabalhador e fica com o cargo de construtor o tempo todo.	Builders: who lives here becomes a Worker and keeps the builder job all the time.
+HOUSE_DESC_WAREHOUSE	Armazém: é o posto dos carregadores. Quem mora aqui vira Carregador e espera aqui entre as viagens; o de mochila vai primeiro.	Warehouse: it is the post of the carriers. Who lives here becomes a Carrier and waits here between trips; the one with a backpack goes first.
+HOUSE_DESC_HOSPITAL	Hospital: quem mora aqui vira Médico. Nesta versão a casa só dá o papel.	Hospital: who lives here becomes a Medic. In this version the house only gives the role.
+HOUSE_DESC_BARRACKS	Quartel: quem mora aqui vira Guarda. Nesta versão a casa só dá o papel.	Barracks: who lives here becomes a Guard. In this version the house only gives the role.
+BOARD_COLS_PREV	< colunas	< columns
+BOARD_COLS_NEXT	colunas >	columns >
+WORK_SITES	Obras: {0}; construtores: {1} (a base quer {2})	Construction sites: {0}; builders: {1} (the base wants {2})
+WORK_BUILDERS	Construtores: {0}	Builders: {0}
+WORK_HOUSES	Estações com casa: {0} de {1}	Stations with a house: {0} of {1}
+WHY_BUILDER_HOME	mora numa casa de Obras, construção {0}	lives in a Builders house, construction {0}
+WHY_SITE	{1} obra(s) esperando, construção {0}; o cargo sai quando não houver obra	{1} site(s) waiting, construction {0}; the job goes when no site is left
+WHY_HOUSE	estação da casa onde mora, habilidade {0}, já tem {1} cargo(s)	station of the house they live in, skill {0}, already has {1} job(s)
+WHY_HOUSE_NOSKILL	estação da casa onde mora, já tem {0} cargo(s)	station of the house they live in, already has {0} job(s)
+JOB_BUILDER	construir as obras da base	build the construction sites of the base
+CAR_BACKPACK	 - com mochila	 - with backpack
+CAR_NO_BACKPACK	 - sem mochila	 - no backpack

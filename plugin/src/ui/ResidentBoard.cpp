@@ -2,9 +2,22 @@
 // ASCII-only source: every text shown comes from ui/Texts (ADR-037).
 //
 // Layout, in pixels of the panel the menu gives us:
-//   one header per column (role, how many, ">" when there is another page)
+//   one header per column (role or house, how many, ">" when there is
+//   another page)
 //   BOARD_ROWS tiles per column: [portrait][name]
-//   one line at the bottom: who is selected and the "give back" button
+//   one line at the bottom: who is selected, the two buttons that scroll the
+//   columns, and the "give back" button
+//
+// Columns (glossary, section 24 of the vision document: Papel, Casa, Funcao
+// do predio, Morador da casa). The board has BOARD_COLS places on screen and
+// a longer list of columns behind them:
+//   place 0 and 1, always there: "Fora do mod" and "Livre";
+//   the other places scroll through: one column per house with a function
+//   (in the order the player gave the functions), then Trabalhador,
+//   Carregador, Guarda and Medico (the people with that role and no house).
+// With no house function set the list is the six columns of step 0.6.1.
+// A drop on a house column makes the person live there (the role comes from
+// the function); a drop on a role column takes the person out of the house.
 //
 // Drag, done by hand with three events of MyGUI (mygui/MyGUI_WidgetInput.h):
 //   eventMouseButtonPressed  (:154)  remember who was pressed
@@ -22,6 +35,7 @@
 // templates/kenshi_templates.xml:11, :19), Kenshi_TextboxStandardText (:484).
 #include "ui/ResidentBoard.h"
 #include "ui/Portraits.h"
+#include "ui/HouseLabels.h"
 #include "ui/Texts.h"
 #include "core/Diagnostics.h"
 #include "core/JobLedger.h"
@@ -37,6 +51,7 @@
 #include <mygui/MyGUI_MouseButton.h>
 #include <mygui/MyGUI_Delegate.h>
 
+#include <map>
 #include <string>
 #include <vector>
 
@@ -45,23 +60,84 @@ namespace ui {
 
 namespace {
 
-const int BOARD_COLS = 6;
+const int BOARD_COLS = 6;          // places on screen
+const int BOARD_PINNED = 2;        // "Fora do mod" and "Livre" never scroll
 const int BOARD_ROWS = 8;
 const int DRAG_START_PIXELS = 6;   // less than this is a click, not a drag
 
-// Left to right: who the mod does not touch, then the five roles.
-static const core::Role COL_ROLE[BOARD_COLS] = {
-    core::ROLE_OUTSIDE, core::ROLE_FREE, core::ROLE_WORKER,
-    core::ROLE_CARRIER, core::ROLE_GUARD, core::ROLE_MEDIC
+// One column of the list behind the board.
+struct Column {
+    bool        house;      // a house with a function; otherwise a role
+    core::Role  role;       // when !house
+    std::string houseKey;   // when house
+    std::string id;         // stable name of the column: its page is kept by it
+    std::string caption;    // shown in the header
+    std::string logName;    // ASCII, for the log
+    Column() : house(false), role(core::ROLE_FREE) {}
 };
-static const TextId COL_TEXT[BOARD_COLS] = {
-    T_ROLE_OUTSIDE, T_ROLE_FREE, T_ROLE_WORKER,
-    T_ROLE_CARRIER, T_ROLE_GUARD, T_ROLE_MEDIC
-};
-// ASCII names for the log.
-static const char* const COL_LOG[BOARD_COLS] = {
-    "Fora do mod", "Livre", "Trabalhador", "Carregador", "Guarda", "Medico"
-};
+
+TextId roleText(core::Role r) {
+    switch (r) {
+        case core::ROLE_FREE:    return T_ROLE_FREE;
+        case core::ROLE_WORKER:  return T_ROLE_WORKER;
+        case core::ROLE_CARRIER: return T_ROLE_CARRIER;
+        case core::ROLE_GUARD:   return T_ROLE_GUARD;
+        case core::ROLE_MEDIC:   return T_ROLE_MEDIC;
+        default:                 return T_ROLE_OUTSIDE;
+    }
+}
+
+Column roleColumn(core::Role r) {
+    Column c;
+    c.role = r;
+    c.id = std::string("role:") + core::roleLogName(r);
+    c.caption = tr(roleText(r));
+    c.logName = core::roleLogName(r);
+    return c;
+}
+
+std::vector<Column> g_cols;        // the whole list, rebuilt at every paint
+int g_scroll = 0;                  // first scrolling column on screen
+int g_placeCol[BOARD_COLS] = { 0, 1, 2, 3, 4, 5 };  // column of each place;
+                                                    // -1 = empty place
+std::map<std::string, int> g_pageOf;   // column id -> page of that column
+
+// Rebuilds the list of columns from the state of the mod.
+void rebuildColumns() {
+    g_cols.clear();
+    g_cols.push_back(roleColumn(core::ROLE_OUTSIDE));
+    g_cols.push_back(roleColumn(core::ROLE_FREE));
+    const std::vector<core::HouseRecord> houses = core::houseRecords();
+    for (size_t i = 0; i < houses.size(); ++i) {
+        Column c;
+        c.house = true;
+        c.houseKey = houses[i].key;
+        c.id = "house:" + houses[i].key;
+        c.caption = houseLabelAt(houses, i);
+        c.logName = houseLogLabelAt(houses, i);
+        g_cols.push_back(c);
+    }
+    g_cols.push_back(roleColumn(core::ROLE_WORKER));
+    g_cols.push_back(roleColumn(core::ROLE_CARRIER));
+    g_cols.push_back(roleColumn(core::ROLE_GUARD));
+    g_cols.push_back(roleColumn(core::ROLE_MEDIC));
+
+    const int total = static_cast<int>(g_cols.size());
+    const int window = BOARD_COLS - BOARD_PINNED;
+    int maxScroll = total - BOARD_PINNED - window;
+    if (maxScroll < 0) { maxScroll = 0; }
+    if (g_scroll > maxScroll) { g_scroll = maxScroll; }
+    if (g_scroll < 0) { g_scroll = 0; }
+    for (int p = 0; p < BOARD_COLS; ++p) {
+        const int col = p < BOARD_PINNED ? p : BOARD_PINNED + g_scroll
+                                                   + (p - BOARD_PINNED);
+        g_placeCol[p] = col < total ? col : -1;
+    }
+}
+
+bool canScroll() {
+    return static_cast<int>(g_cols.size()) > BOARD_COLS;
+}
 
 static const char* const SKIN_IMAGE  = "ImageBox";
 static const char* const SKIN_PANEL  = "PanelEmpty";
@@ -78,11 +154,12 @@ MyGUI::Button*   g_name[BOARD_COLS][BOARD_ROWS] = { { 0 } };
 hand             g_tileHand[BOARD_COLS][BOARD_ROWS];
 hand             g_tileShown[BOARD_COLS][BOARD_ROWS];   // portrait on screen
 std::string      g_tileName[BOARD_COLS][BOARD_ROWS];
-int              g_colPage[BOARD_COLS] = { 0 };
 int              g_colPages[BOARD_COLS] = { 1, 1, 1, 1, 1, 1 };
 
 MyGUI::TextBox*  g_selText = 0;
 MyGUI::Button*   g_selGive = 0;
+MyGUI::Button*   g_colsPrev = 0;
+MyGUI::Button*   g_colsNext = 0;
 hand             g_selHand;
 std::string      g_selName;
 
@@ -146,23 +223,30 @@ void endDrag() {
     lightColumn(-1);
 }
 
-int columnOfRole(core::Role role) {
-    for (int c = 0; c < BOARD_COLS; ++c) {
-        if (COL_ROLE[c] == role) {
-            return c;
+// Column of the list a person belongs to: the house the person lives in,
+// otherwise the role.
+int columnOfHand(const hand& h) {
+    if (!core::isResidentHand(h)) {
+        return 0;
+    }
+    const std::string home = core::homeOfHand(h);
+    if (!home.empty()) {
+        for (size_t c = 0; c < g_cols.size(); ++c) {
+            if (g_cols[c].house && g_cols[c].houseKey == home) {
+                return static_cast<int>(c);
+            }
+        }
+    }
+    const core::Role role = core::roleOfHand(h);
+    for (size_t c = 0; c < g_cols.size(); ++c) {
+        if (!g_cols[c].house && g_cols[c].role == role) {
+            return static_cast<int>(c);
         }
     }
     return 0;
 }
 
-int columnOfHand(const hand& h) {
-    if (!core::isResidentHand(h)) {
-        return 0;
-    }
-    return columnOfRole(core::roleOfHand(h));
-}
-
-// The column under a point of the screen, or -1 outside the columns.
+// The PLACE under a point of the screen, or -1 outside the columns.
 int columnAt(int left, int top) {
     if (g_board == 0) {
         return -1;
@@ -196,22 +280,34 @@ void changed() {
     }
 }
 
-void dropOn(int col) {
+// place: where the portrait was dropped (-1 = outside the columns).
+void dropOn(int place) {
     const hand h = g_dragHand;
     const std::string name = g_dragName;
-    const int from = columnOfHand(h);
-    if (col < 0 || col == from || !h.isValid()) {
+    if (place < 0 || place >= BOARD_COLS || !h.isValid()) {
         return;
     }
-    diag::milestone("QUADRO: \"" + name + "\" arrastado de '" + COL_LOG[from]
-                    + "' para '" + COL_LOG[col] + "'");
-    if (COL_ROLE[col] == core::ROLE_OUTSIDE) {
+    rebuildColumns();    // the state may have changed during the drag
+    const int col = g_placeCol[place];
+    const int from = columnOfHand(h);
+    if (col < 0 || col == from) {
+        return;
+    }
+    const Column to = g_cols[col];
+    diag::milestone("QUADRO: \"" + name + "\" arrastado de '"
+                    + g_cols[from].logName + "' para '" + to.logName + "'");
+    if (to.house) {
+        // Lives there from now on; the role comes from the function.
+        core::moveToHouse(h, to.houseKey, name.c_str());
+    } else if (to.role == core::ROLE_OUTSIDE) {
         if (core::isResidentHand(h)) {
             core::toggleResidentHand(h, name.c_str());
         }
     } else {
-        // Creates the record of the resident when the person had none.
-        core::setRoleHand(h, COL_ROLE[col], name.c_str());
+        // A role column: out of the house, with that role. Creates the
+        // record of the resident when the person had none.
+        core::leaveHouseHand(h, name.c_str());
+        core::setRoleHand(h, to.role, name.c_str());
     }
     g_selHand = h;       // who was moved stays selected
     g_selName = name;
@@ -281,13 +377,24 @@ void onTileRelease(MyGUI::Widget* /*sender*/, int left, int top,
 // The header of a column turns its pages.
 void onHeader(MyGUI::Widget* sender) {
     for (int c = 0; c < BOARD_COLS; ++c) {
-        if (sender == g_head[c]) {
-            g_colPage[c] = (g_colPage[c] + 1) % (g_colPages[c] > 0
-                                                     ? g_colPages[c] : 1);
+        if (sender == g_head[c] && g_placeCol[c] >= 0
+            && g_placeCol[c] < static_cast<int>(g_cols.size())) {
+            int& page = g_pageOf[g_cols[g_placeCol[c]].id];
+            page = (page + 1) % (g_colPages[c] > 0 ? g_colPages[c] : 1);
             break;
         }
     }
     changed();
+}
+
+// The two buttons at the bottom scroll the columns that are not pinned.
+void onScrollColumns(MyGUI::Widget* sender) {
+    if (sender == g_colsPrev) {
+        --g_scroll;
+    } else if (sender == g_colsNext) {
+        ++g_scroll;
+    }
+    changed();   // the repaint clamps the scroll
 }
 
 // Same as "Devolver" of the list: the jobs the mod gave go back and the
@@ -353,14 +460,17 @@ void buildResidentBoard(MyGUI::Gui* gui, MyGUI::Widget* page, float x,
     g_board = 0;
     g_selText = 0;
     g_selGive = 0;
+    g_colsPrev = 0;
+    g_colsNext = 0;
     g_pressed = false;
     g_moved = false;
     g_hoverCol = -1;
     g_selHand = hand();
     g_selName.clear();
+    g_scroll = 0;
+    g_pageOf.clear();
     for (int c = 0; c < BOARD_COLS; ++c) {
         g_head[c] = 0;
-        g_colPage[c] = 0;
         g_colPages[c] = 1;
         for (int r = 0; r < BOARD_ROWS; ++r) {
             g_img[c][r] = 0;
@@ -411,10 +521,19 @@ void buildResidentBoard(MyGUI::Gui* gui, MyGUI::Widget* page, float x,
         }
     }
     const int lineTop = H - lineH;
-    const int giveW = W / 5;
+    const int giveW = W / 6;
+    const int navW = W / 8;
     g_selText = g_board->createWidget<MyGUI::TextBox>(
-        SKIN_LINE, 0, lineTop + 2, W - giveW - 2 * gap, lineH - 2,
+        SKIN_LINE, 0, lineTop + 2, W - giveW - 2 * navW - 4 * gap, lineH - 2,
         MyGUI::Align::Default);
+    g_colsPrev = g_board->createWidget<MyGUI::Button>(
+        SKIN_TILE, W - giveW - 2 * navW - 2 * gap, lineTop, navW, lineH,
+        MyGUI::Align::Default);
+    g_colsNext = g_board->createWidget<MyGUI::Button>(
+        SKIN_TILE, W - giveW - navW - gap, lineTop, navW, lineH,
+        MyGUI::Align::Default);
+    g_colsPrev->eventMouseButtonClick += MyGUI::newDelegate(onScrollColumns);
+    g_colsNext->eventMouseButtonClick += MyGUI::newDelegate(onScrollColumns);
     g_selGive = g_board->createWidget<MyGUI::Button>(
         SKIN_TILE, W - giveW, lineTop, giveW, lineH, MyGUI::Align::Default);
     g_selGive->eventMouseButtonClick += MyGUI::newDelegate(onGive);
@@ -442,14 +561,15 @@ void paintResidentBoard() {
     if (g_pressed && !MyGUI::InputManager::getInstance().isCaptureMouse()) {
         endDrag();
     }
+    rebuildColumns();
     const std::vector<core::RosterEntry>& roster = core::roster();
-    std::vector<int> inCol[BOARD_COLS];
+    std::vector<std::vector<int> > inList(g_cols.size());
     bool selAlive = false;
     for (size_t i = 0; i < roster.size(); ++i) {
         if (!roster[i].h.isValid()) {
             continue;
         }
-        inCol[columnOfHand(roster[i].h)].push_back(static_cast<int>(i));
+        inList[columnOfHand(roster[i].h)].push_back(static_cast<int>(i));
         if (g_selHand.isValid() && roster[i].h == g_selHand) {
             selAlive = true;
         }
@@ -459,20 +579,37 @@ void paintResidentBoard() {
         g_selName.clear();
     }
     for (int c = 0; c < BOARD_COLS; ++c) {
-        const int n = static_cast<int>(inCol[c].size());
+        const int col = g_placeCol[c];
+        if (col < 0) {
+            // A place with no column behind it (cannot happen with the six
+            // columns that always exist; kept so nothing stale is shown).
+            show(g_head[c], false);
+            for (int r = 0; r < BOARD_ROWS; ++r) {
+                g_tileHand[c][r] = hand();
+                g_tileShown[c][r] = hand();
+                g_tileName[c][r].clear();
+                show(g_img[c][r], false);
+                show(g_name[c][r], false);
+            }
+            continue;
+        }
+        const std::vector<int>& inCol = inList[col];
+        const int n = static_cast<int>(inCol.size());
         int pages = (n + BOARD_ROWS - 1) / BOARD_ROWS;
         if (pages < 1) { pages = 1; }
         g_colPages[c] = pages;
-        if (g_colPage[c] >= pages) { g_colPage[c] = pages - 1; }
-        if (g_colPage[c] < 0) { g_colPage[c] = 0; }
+        int& colPage = g_pageOf[g_cols[col].id];
+        if (colPage >= pages) { colPage = pages - 1; }
+        if (colPage < 0) { colPage = 0; }
         if (g_head[c] != 0) {
             g_head[c]->setCaption(trf(pages > 1 ? T_BOARD_COL_MORE
                                                 : T_BOARD_COL,
-                                      tr(COL_TEXT[c]), num(n)));
+                                      g_cols[col].caption, num(n)));
             g_head[c]->setStateSelected(c == g_hoverCol);
         }
+        show(g_head[c], true);
         for (int r = 0; r < BOARD_ROWS; ++r) {
-            const int idx = g_colPage[c] * BOARD_ROWS + r;
+            const int idx = colPage * BOARD_ROWS + r;
             MyGUI::Button* nameBtn = g_name[c][r];
             if (idx >= n) {
                 g_tileHand[c][r] = hand();
@@ -488,7 +625,7 @@ void paintResidentBoard() {
                 show(nameBtn, hint);
                 continue;
             }
-            const core::RosterEntry& e = roster[inCol[c][idx]];
+            const core::RosterEntry& e = roster[inCol[idx]];
             g_tileHand[c][r] = e.h;
             g_tileName[c][r] = e.name;
             if (nameBtn != 0) {
@@ -508,7 +645,7 @@ void paintResidentBoard() {
         const int jobs = core::modJobCountOf(g_selHand);
         if (g_selText != 0) {
             g_selText->setCaption(trf(T_BOARD_SEL, plain(g_selName),
-                                      tr(COL_TEXT[columnOfHand(g_selHand)]),
+                                      g_cols[columnOfHand(g_selHand)].caption,
                                       num(jobs)));
         }
         if (g_selGive != 0) {
@@ -521,6 +658,17 @@ void paintResidentBoard() {
         }
         show(g_selGive, false);
     }
+    // The scroll buttons exist only when there are more columns than places.
+    const bool scroll = canScroll();
+    const int maxScroll = static_cast<int>(g_cols.size()) - BOARD_COLS;
+    if (g_colsPrev != 0) {
+        g_colsPrev->setCaption(tr(T_BOARD_COLS_PREV));
+    }
+    if (g_colsNext != 0) {
+        g_colsNext->setCaption(tr(T_BOARD_COLS_NEXT));
+    }
+    show(g_colsPrev, scroll && g_scroll > 0);
+    show(g_colsNext, scroll && g_scroll < maxScroll);
 }
 
 } // namespace ui

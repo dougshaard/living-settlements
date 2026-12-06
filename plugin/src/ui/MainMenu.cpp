@@ -20,6 +20,7 @@
 #include "ui/MainMenu.h"
 #include "ui/ControlPanel.h"
 #include "ui/ResidentBoard.h"
+#include "ui/HouseLabels.h"
 #include "ui/Texts.h"
 #include "core/Diagnostics.h"
 #include "core/JobLedger.h"
@@ -28,8 +29,11 @@
 #include "core/Proposals.h"
 #include "core/SaveState.h"
 #include "core/TickHost.h"
+#include "domain/HousePolicy.h"
 #include "domain/Requests.h"
 #include "features/BaseSurvey.h"
+#include "features/Construction.h"
+#include "features/Houses.h"
 #include "features/Logistics.h"
 
 #include <kenshi/Enums.h>            // JOB_MEDIC, USE_TURRET
@@ -53,6 +57,7 @@ namespace {
 enum Page {
     PAGE_COLONY = 0,
     PAGE_TERRITORY,
+    PAGE_HOUSES,      // the houses and the function of each one
     PAGE_RESIDENTS,
     PAGE_WORK,        // the four area pages are in the order of core::Area
     PAGE_LOGISTICS,
@@ -64,7 +69,7 @@ enum Page {
 };
 
 static const TextId NAV_TEXT[PAGE_COUNT] = {
-    T_NAV_COLONY, T_NAV_TERRITORY, T_NAV_RESIDENTS, T_NAV_WORK,
+    T_NAV_COLONY, T_NAV_TERRITORY, T_NAV_HOUSES, T_NAV_RESIDENTS, T_NAV_WORK,
     T_NAV_LOGISTICS, T_NAV_DEFENSE, T_NAV_HEALTH, T_NAV_JOURNAL,
     T_NAV_SETTINGS
 };
@@ -109,6 +114,14 @@ static const int RESIDENT_ROWS = 9;
 static const int CARRIER_ROWS = 3;
 static const int STATION_LINES = 9;
 static const int REQUEST_LINES = 5;
+static const int HOUSE_ROWS = 6;
+static const int HOUSE_FN_BUTTONS = 8;
+// The function buttons of the page "Casas", left to right, two rows.
+static const int HOUSE_FN_ORDER[HOUSE_FN_BUTTONS] = {
+    domain::HOUSE_NONE, domain::HOUSE_FARM, domain::HOUSE_MINE,
+    domain::HOUSE_WORKSHOP, domain::HOUSE_BUILDERS, domain::HOUSE_WAREHOUSE,
+    domain::HOUSE_HOSPITAL, domain::HOUSE_BARRACKS
+};
 
 // ---- window, header, navigation ----
 MyGUI::Button*  g_launcher = 0;
@@ -163,6 +176,23 @@ MyGUI::EditBox* g_terNote = 0;
 MyGUI::EditBox* g_terMulti = 0;
 MyGUI::Button*  g_terRescan = 0;
 MyGUI::TextBox* g_terLast = 0;
+
+// ---- Casas ----
+MyGUI::TextBox* g_houTitle = 0;
+MyGUI::EditBox* g_houHint = 0;
+MyGUI::Button*  g_houRow[HOUSE_ROWS] = { 0 };
+std::string     g_houRowKey[HOUSE_ROWS];
+MyGUI::Button*  g_houPrev = 0;
+MyGUI::Button*  g_houNext = 0;
+MyGUI::TextBox* g_houPageLabel = 0;
+MyGUI::TextBox* g_houStations = 0;
+MyGUI::TextBox* g_houSel = 0;
+MyGUI::EditBox* g_houDesc = 0;
+MyGUI::Button*  g_houFn[HOUSE_FN_BUTTONS] = { 0 };
+int             g_houPage = 0;
+std::string     g_houSelKey;               // the house chosen in the list
+bool            g_houShowSel = false;      // turn to the page of that house
+unsigned int    g_houClickSeen = 0;        // features::clickedHouseSerial
 
 // ---- Moradores (three views: the board of portraits (ui/ResidentBoard),
 // the list of people with their roles, and the vetoes) ----
@@ -349,6 +379,13 @@ std::string whyText(const core::Why& w) {
             return trf(T_WHY_STARVED, num(w.a));
         case core::WHY_STOCK_LOW:
             return trf(T_WHY_STOCK, num(w.a), num(w.b));
+        case core::WHY_BUILDER_HOME:
+            return trf(T_WHY_BUILDER_HOME, num(w.a));
+        case core::WHY_SITE_WAITING:
+            return trf(T_WHY_SITE, num(w.a), num(w.b));
+        case core::WHY_HOUSE_STATION:
+            return w.a >= 0 ? trf(T_WHY_HOUSE, num(w.a), num(w.b))
+                            : trf(T_WHY_HOUSE_NOSKILL, num(w.b));
         default:
             return std::string();
     }
@@ -357,6 +394,9 @@ std::string whyText(const core::Why& w) {
 std::string jobText(int task, const std::string& subjectName) {
     if (task == static_cast<int>(JOB_MEDIC)) {
         return tr(T_JOB_MEDIC);
+    }
+    if (task == static_cast<int>(JOB_BUILDER)) {
+        return tr(T_JOB_BUILDER);
     }
     if (task == static_cast<int>(USE_TURRET)
         || task == static_cast<int>(MAN_A_TURRET_PLAYER_JOB)) {
@@ -527,11 +567,27 @@ std::string workContent() {
                   + "  |  "
                   + trf(T_WORK_SLOTS, num(v.stationSlotsFilled),
                         num(v.stationSlots)));
+    // Construction sites and who builds them (glossary: Obra, Construtor).
+    const features::ConstructionView& cv = features::constructionView();
+    if (cv.known && (cv.sites > 0 || cv.builders > 0)) {
+        std::string line = trf(T_WORK_SITES, num(cv.sites), num(cv.builders),
+                               num(cv.wanted));
+        if (!cv.builderNames.empty()) {
+            line += "  |  " + trf(T_WORK_BUILDERS, plain(cv.builderNames));
+        }
+        addLine(text, line);
+    }
+    const features::HousesView& hv = features::housesView();
+    if (hv.known && hv.stationsWithHouse > 0) {
+        addLine(text, trf(T_WORK_HOUSES, num(hv.stationsWithHouse),
+                          num(hv.stations)));
+    }
     // Stations that need attention first (a free slot, or stopped).
     int shown = 0;
     const int n = static_cast<int>(v.stations.size());
+    const int stationLines = STATION_LINES - 2;   // room for the two lines above
     for (int pass = 0; pass < 2; ++pass) {
-        for (int i = 0; i < n && shown < STATION_LINES; ++i) {
+        for (int i = 0; i < n && shown < stationLines; ++i) {
             const features::StationLine& s = v.stations[i];
             const bool attention = s.operators < s.operatorsMax
                 || s.state == features::STATION_STARVED
@@ -875,6 +931,57 @@ void onResidentNone(MyGUI::Widget* /*sender*/) {
     afterChange();
 }
 
+// ---- Casas ----
+void onHouseRow(MyGUI::Widget* sender) {
+    for (int i = 0; i < HOUSE_ROWS; ++i) {
+        if (sender == g_houRow[i] && !g_houRowKey[i].empty()) {
+            g_houSelKey = g_houRowKey[i];
+            break;
+        }
+    }
+    repaint();
+}
+
+void onHouseNav(MyGUI::Widget* sender) {
+    if (sender == g_houPrev) {
+        --g_houPage;
+    } else if (sender == g_houNext) {
+        ++g_houPage;
+    }
+    repaint();
+}
+
+// Gives the chosen house the function of the button.
+void onHouseFunction(MyGUI::Widget* sender) {
+    int fn = -1;
+    for (int k = 0; k < HOUSE_FN_BUTTONS; ++k) {
+        if (sender == g_houFn[k]) {
+            fn = HOUSE_FN_ORDER[k];
+            break;
+        }
+    }
+    if (fn < 0 || g_houSelKey.empty()) {
+        return;
+    }
+    const features::HousesView& v = features::housesView();
+    for (size_t i = 0; i < v.houses.size(); ++i) {
+        const features::HouseLine& h = v.houses[i];
+        if (h.key != g_houSelKey) {
+            continue;
+        }
+        core::HouseRecord rec;
+        rec.key = h.key;
+        rec.name = h.name;
+        rec.fn = fn;
+        rec.x = h.x;
+        rec.y = h.y;
+        rec.z = h.z;
+        core::setHouseFunction(rec);
+        break;
+    }
+    afterChange();
+}
+
 void onCarrierRow(MyGUI::Widget* sender) {
     if (sender == g_carLabel) {
         ++g_carPage;       // repaint wraps it
@@ -998,6 +1105,31 @@ void buildTerritory(MyGUI::Widget* page) {
     g_terRescan = makeButton(page, SKIN_BUTTON, 0.0f, 0.89f, 0.34f, 0.08f,
                              onRescan);
     g_terLast = makeLine(page, 0.36f, 0.90f, 0.64f, 0.055f, false);
+}
+
+void buildHouses(MyGUI::Widget* page) {
+    g_houTitle = makeLine(page, 0.0f, 0.00f, 1.0f, 0.07f, true);
+    g_houHint = makeParagraph(page, 0.0f, 0.07f, 1.0f, 0.10f);
+    for (int i = 0; i < HOUSE_ROWS; ++i) {
+        g_houRow[i] = makeButton(page, SKIN_ROW, 0.0f, 0.18f + 0.062f * i,
+                                 1.0f, 0.055f, onHouseRow);
+        g_houRowKey[i].clear();
+    }
+    g_houPrev = makeButton(page, SKIN_BUTTON, 0.00f, 0.555f, 0.20f, 0.055f,
+                           onHouseNav);
+    g_houNext = makeButton(page, SKIN_BUTTON, 0.21f, 0.555f, 0.20f, 0.055f,
+                           onHouseNav);
+    g_houPageLabel = makeLine(page, 0.44f, 0.562f, 0.56f, 0.05f, false);
+    g_houStations = makeLine(page, 0.0f, 0.618f, 1.0f, 0.05f, false);
+    g_houSel = makeLine(page, 0.0f, 0.670f, 1.0f, 0.05f, false);
+    g_houDesc = makeParagraph(page, 0.0f, 0.722f, 1.0f, 0.095f);
+    for (int k = 0; k < HOUSE_FN_BUTTONS; ++k) {
+        const int col = k % 4;
+        const int row = k / 4;
+        g_houFn[k] = makeButton(page, SKIN_TOGGLE, 0.2525f * col,
+                                0.825f + 0.082f * row, 0.2425f, 0.072f,
+                                onHouseFunction);
+    }
 }
 
 void buildResidents(MyGUI::Widget* page) {
@@ -1256,6 +1388,109 @@ void clampPage(int& page, int items, int perPage, int& pages) {
     }
 }
 
+void paintHouses() {
+    const features::HousesView& v = features::housesView();
+    // A click on a house in the world chooses it here.
+    if (features::clickedHouseSerial() != g_houClickSeen) {
+        g_houClickSeen = features::clickedHouseSerial();
+        if (!features::clickedHouseKey().empty()) {
+            g_houSelKey = features::clickedHouseKey();
+            g_houShowSel = true;
+        }
+    }
+    const int n = static_cast<int>(v.houses.size());
+    int withFunction = 0;
+    int selIndex = -1;
+    for (int i = 0; i < n; ++i) {
+        if (core::houseFunction(v.houses[i].key) != domain::HOUSE_NONE) {
+            ++withFunction;
+        }
+        if (v.houses[i].key == g_houSelKey) {
+            selIndex = i;
+        }
+    }
+    if (selIndex < 0) {
+        g_houSelKey.clear();     // the house is not in the list any more
+    }
+    if (g_houShowSel) {
+        g_houShowSel = false;
+        if (selIndex >= 0) {
+            g_houPage = selIndex / HOUSE_ROWS;
+        }
+    }
+    setText(g_houTitle, trf(T_HOUSES_TITLE, num(n), num(withFunction)));
+    setPara(g_houHint, tr(!v.known ? T_HOUSES_NOT_READ
+                                   : (n == 0 ? T_HOUSES_NONE : T_HOUSES_HINT)));
+    int pages = 1;
+    clampPage(g_houPage, n, HOUSE_ROWS, pages);
+    for (int i = 0; i < HOUSE_ROWS; ++i) {
+        const int idx = g_houPage * HOUSE_ROWS + i;
+        if (idx >= n) {
+            g_houRowKey[i].clear();
+            show(g_houRow[i], false);
+            continue;
+        }
+        const features::HouseLine& h = v.houses[idx];
+        g_houRowKey[i] = h.key;
+        // The function is read from the state at paint time: a click shows
+        // at once, also while the game is paused.
+        std::string label = houseLabel(h.key);
+        if (label.empty()) {
+            label = tr(T_HOUSE_FN_NONE);
+        }
+        std::string content;
+        if (h.found) {
+            content = trf(T_HOUSE_CONTENT, num(h.stationsInside),
+                          num(h.storages), num(h.beds));
+            if (h.stationsOutside > 0) {
+                content += trf(T_HOUSE_OUTSIDE, num(h.stationsOutside));
+            }
+        } else {
+            content = tr(T_HOUSE_MISSING);
+        }
+        content += trf(T_HOUSE_PEOPLE, num(core::houseResidentCount(h.key)));
+        setChoice(g_houRow[i], trf(T_HOUSE_ROW, label, plain(h.name), content),
+                  idx == selIndex);
+        show(g_houRow[i], true);
+    }
+    setCaption(g_houPrev, tr(T_RES_PREV));
+    setCaption(g_houNext, tr(T_RES_NEXT));
+    show(g_houPrev, pages > 1);
+    show(g_houNext, pages > 1);
+    setText(g_houPageLabel, pages > 1
+        ? trf(T_RES_PAGE, num(g_houPage + 1), num(pages)) : std::string());
+    setText(g_houStations, v.known
+        ? trf(T_HOUSES_STATIONS, num(v.stations), num(v.stationsWithHouse),
+              num(v.stations - v.stationsWithHouse))
+        : std::string());
+    if (selIndex < 0) {
+        setText(g_houSel, n > 0 ? std::string(tr(T_HOUSE_SEL_NONE))
+                                : std::string());
+        setPara(g_houDesc, std::string());
+        for (int k = 0; k < HOUSE_FN_BUTTONS; ++k) {
+            show(g_houFn[k], false);
+        }
+        return;
+    }
+    const features::HouseLine& sel = v.houses[selIndex];
+    const int fn = core::houseFunction(sel.key);
+    std::string label = houseLabel(sel.key);
+    if (label.empty()) {
+        label = tr(T_HOUSE_FN_NONE);
+    }
+    setText(g_houSel, trf(T_HOUSE_SEL, label, plain(sel.name)));
+    std::string desc = tr(houseFunctionDescText(fn));
+    if (!sel.stationNames.empty()) {
+        addLine(desc, trf(T_HOUSE_SEL_STATIONS, plain(sel.stationNames)));
+    }
+    setPara(g_houDesc, desc);
+    for (int k = 0; k < HOUSE_FN_BUTTONS; ++k) {
+        setChoice(g_houFn[k], tr(houseFunctionText(HOUSE_FN_ORDER[k])),
+                  HOUSE_FN_ORDER[k] == fn);
+        show(g_houFn[k], true);
+    }
+}
+
 void paintResidentsPeople() {
     const std::vector<core::RosterEntry>& r = core::roster();
     const int n = static_cast<int>(r.size());
@@ -1451,12 +1686,14 @@ void paintCarriers() {
         const core::RosterEntry& e = r[who[idx]];
         g_carRowHand[i] = e.h;
         std::string status = tr(T_CAR_UNKNOWN);
+        std::string backpack;
         const std::string key = e.h.toString();
         for (size_t k = 0; k < lv.carriers.size(); ++k) {
             const features::CarrierLine& c = lv.carriers[k];
             if (c.h.toString() != key) {
                 continue;
             }
+            backpack = tr(c.backpack ? T_CAR_BACKPACK : T_CAR_NO_BACKPACK);
             status = c.status == features::CARRIER_ON_TRIP
                 ? trf(T_CAR_TRIP, qtyItem(c.tripQty, c.tripItem))
                 : std::string(tr(carrierStatusText(c.status)));
@@ -1466,6 +1703,7 @@ void paintCarriers() {
         const std::string postName = core::porterPostName(e.h);
         cap += postName.empty() ? std::string(tr(T_CAR_NO_POST))
                                 : trf(T_CAR_POST, plain(postName));
+        cap += backpack;
         setCaption(g_carRow[i], cap);
         show(g_carRow[i], true);
     }
@@ -1616,6 +1854,7 @@ void repaint() {
     }
     paintColony(g);
     paintTerritory(g);
+    paintHouses();
     paintResidents();
     for (int a = 0; a < core::AREA_COUNT; ++a) {
         paintArea(a, g);
@@ -1660,6 +1899,7 @@ void createMainMenu(MyGUI::Gui* gui) {
     }
     buildColony(g_page[PAGE_COLONY]);
     buildTerritory(g_page[PAGE_TERRITORY]);
+    buildHouses(g_page[PAGE_HOUSES]);
     buildResidents(g_page[PAGE_RESIDENTS]);
     for (int a = 0; a < core::AREA_COUNT; ++a) {
         buildArea(g_page[PAGE_WORK + a], a);
@@ -1670,6 +1910,9 @@ void createMainMenu(MyGUI::Gui* gui) {
     g_current = PAGE_COLONY;
     g_resPage = 0;
     g_carPage = 0;
+    g_houPage = 0;
+    g_houSelKey.clear();
+    g_houShowSel = false;
     g_resVetoView = false;
     g_resBoardView = true;
     g_giveBackArmed = false;

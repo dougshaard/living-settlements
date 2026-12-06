@@ -1,7 +1,9 @@
 // Living Settlements -- ui/ResidentBoard.h
 // The board of residents ("quadro de moradores") of the Moradores page: one
-// column per role, each person a portrait with the name. Dragging a portrait
-// to another column gives that role; a click shows what the mod gave to that
+// column per role and one per house with a function, each person a portrait
+// with the name. Dragging a portrait to a role column gives that role;
+// dragging it to a house column makes the person live there, with the role
+// of the function of the house; a click shows what the mod gave to that
 // person.
 //
 // Same rule as the rest of the menu: a drop only changes the state of the
