@@ -17,6 +17,7 @@
 #include "pocs/Poc029_Carregador.h"
 #include "pocs/Poc030_LimparCargos.h"
 #include "pocs/Poc031_Medicos.h"
+#include "pocs/Poc032_TerritoryProbe.h"
 #include "ui/BuildingPanel.h"
 #include "ui/ControlPanel.h"
 #include "core/PocEnv.h"
@@ -132,6 +133,13 @@ void runPocRound(GameWorld* world, float accumulated) {
         } catch (...) {
             diag::error("POC-003 lancou excecao C++ -- POC-003 abortada");
         }
+    }
+    // Step 0.1: territory probe (read only). Runs every round, before
+    // anything that writes, so step 0.2 can gate on its answer.
+    try {
+        pocs::poc032TerritoryProbe(world);
+    } catch (...) {
+        diag::error("TERRITORIO (sonda) lancou excecao C++ -- abortada");
     }
     if (LS_ENABLE_POC020) {
         try {

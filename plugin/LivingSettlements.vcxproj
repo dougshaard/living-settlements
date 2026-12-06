@@ -121,6 +121,7 @@
     <ClCompile Include="src\pocs\Poc029_Carregador.cpp" />
     <ClCompile Include="src\pocs\Poc030_LimparCargos.cpp" />
     <ClCompile Include="src\pocs\Poc031_Medicos.cpp" />
+    <ClCompile Include="src\pocs\Poc032_TerritoryProbe.cpp" />
     <ClCompile Include="src\ui\ControlPanel.cpp" />
     <ClCompile Include="src\ui\BuildingPanel.cpp" />
   </ItemGroup>
@@ -160,6 +161,7 @@
     <ClInclude Include="src\pocs\Poc029_Carregador.h" />
     <ClInclude Include="src\pocs\Poc030_LimparCargos.h" />
     <ClInclude Include="src\pocs\Poc031_Medicos.h" />
+    <ClInclude Include="src\pocs\Poc032_TerritoryProbe.h" />
     <ClInclude Include="src\ui\ControlPanel.h" />
     <ClInclude Include="src\ui\BuildingPanel.h" />
   </ItemGroup>
