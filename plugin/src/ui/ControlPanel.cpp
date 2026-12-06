@@ -10,11 +10,15 @@
 #include "core/Porters.h"
 #include "core/Demands.h"
 #include "core/Diagnostics.h"
+#include "core/LsConfig.h"
+#include "core/SaveState.h"
+#include "core/TickHost.h"
 
 #include <kenshi/gui/TitleScreen.h>
 #include <kenshi/Globals.h>          // global ou (GameWorld*)
 #include <kenshi/GameWorld.h>        // ou->player
 #include <kenshi/PlayerInterface.h>  // focusCamera(pos) -- clique foca a camera
+#include <kenshi/Character.h>        // selected character (resident test button)
 #include <ogre/OgreVector3.h>
 #include <mygui/MyGUI_Gui.h>
 #include <mygui/MyGUI_Window.h>
@@ -41,6 +45,12 @@ MyGUI::Button* g_btnTur = 0;
 MyGUI::Button* g_btnWipe = 0;
 MyGUI::Button* g_btnPorters = 0;
 MyGUI::Button* g_btnDemands = 0;
+
+// --- "Base" window (steps 0.2 and 0.4): shows the territory gate state and
+// carries the test button that marks the selected character as resident.
+MyGUI::Window* g_stateWin = 0;
+MyGUI::Button* g_btnGateState = 0;
+MyGUI::Button* g_btnResident = 0;
 
 // --- Janela "Demandas": espelho do quadro que o transporte publica por
 // rodada (core/Demands). v2 (dono, 28/07): cada linha ganha COR por estado
@@ -265,6 +275,46 @@ void refreshCaptions() {
     if (g_btnDemands != 0) {
         g_btnDemands->setCaption("Demandas da colonia");
     }
+    if (g_btnGateState != 0) {
+        const core::GateView g = core::gateView();
+        std::ostringstream cap;
+        if (!g.roundSeen) {
+            cap << "Aguardando o mundo";
+        } else if (g.open) {
+            cap << "Acordado: na base (" << g.playerBaseCount << ")";
+        } else if (g.playerBaseCount > 0) {
+            cap << "Dormindo: fora da base";
+        } else {
+            cap << "Dormindo: sem base";
+        }
+        g_btnGateState->setCaption(cap.str());
+    }
+    if (g_btnResident != 0) {
+        std::ostringstream cap;
+        cap << "Morador: marcar selecionado (" << core::residentCount() << ")";
+        g_btnResident->setCaption(cap.str());
+    }
+}
+
+// Test button of step 0.4. Reads the selected character (same pattern as the
+// official KillButton example) and flips its resident mark in the mod state.
+// Nothing in the game is changed.
+void onResident(MyGUI::WidgetPtr /*sender*/) {
+    Character* c = 0;
+    if (ou != 0 && ou->player != 0) {
+        c = ou->player->selectedCharacter.getCharacter();
+    }
+    if (c == 0) {
+        diag::milestone("PAINEL: Morador -- nenhum personagem selecionado");
+    } else {
+        core::toggleResident(c);
+    }
+    refreshCaptions();
+    diag::flush();
+}
+
+void onGateState(MyGUI::WidgetPtr /*sender*/) {
+    refreshCaptions();
 }
 
 void onToggle(MyGUI::WidgetPtr sender) {
@@ -413,6 +463,27 @@ TitleScreen* titleHook(TitleScreen* thisptr) {
         g_demandRefresh->eventMouseButtonClick += MyGUI::newDelegate(onDemandRefresh);
     }
     g_demandWin->setVisible(false);
+
+    // "Base" window, right under the main panel.
+    g_stateWin = gui->createWidgetReal<MyGUI::Window>(
+        "Kenshi_WindowCX", 0.78f, 0.73f, 0.20f, 0.16f,
+        MyGUI::Align::Default, "Window", "LSStateWindow");
+    g_stateWin->setCaption("Living Settlements - Base");
+    {
+        MyGUI::Widget* sc = g_stateWin->getClientWidget();
+        g_btnGateState = sc->createWidgetReal<MyGUI::Button>(
+            "Kenshi_Button1", 0.05f, 0.04f, 0.90f, 0.40f,
+            MyGUI::Align::Default, "LSBtnGateState");
+        g_btnGateState->eventMouseButtonClick += MyGUI::newDelegate(onGateState);
+        if (LS_ENABLE_SAVE_STATE) {
+            g_btnResident = sc->createWidgetReal<MyGUI::Button>(
+                "Kenshi_Button1", 0.05f, 0.52f, 0.90f, 0.40f,
+                MyGUI::Align::Default, "LSBtnResident");
+            g_btnResident->eventMouseButtonClick += MyGUI::newDelegate(onResident);
+        } else {
+            g_btnResident = 0;
+        }
+    }
     refreshCaptions();
     diag::milestone("PAINEL de controle criado (janela 'Living Settlements'; "
                     "toggles ao vivo -- poc.txt e so o default de boot)");

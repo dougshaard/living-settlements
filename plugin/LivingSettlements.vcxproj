@@ -94,6 +94,7 @@
     <ClCompile Include="src\core\PocEnv.cpp" />
     <ClCompile Include="src\core\Porters.cpp" />
     <ClCompile Include="src\core\Demands.cpp" />
+    <ClCompile Include="src\core\SaveState.cpp" />
     <ClCompile Include="src\domain\ReservationManager.cpp" />
     <ClCompile Include="src\domain\WorkModel.cpp" />
     <ClCompile Include="src\domain\OperatorReconciler.cpp" />
@@ -134,6 +135,7 @@
     <ClInclude Include="src\core\PocEnv.h" />
     <ClInclude Include="src\core\Porters.h" />
     <ClInclude Include="src\core\Demands.h" />
+    <ClInclude Include="src\core\SaveState.h" />
     <ClInclude Include="src\domain\ReservationManager.h" />
     <ClInclude Include="src\domain\WorkModel.h" />
     <ClInclude Include="src\domain\OperatorReconciler.h" />

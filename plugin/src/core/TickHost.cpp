@@ -18,6 +18,7 @@
 #include "features/ClearJobs.h"
 #include "features/Medics.h"
 #include "core/Territory.h"
+#include "core/SaveState.h"
 #include "ui/BuildingPanel.h"
 #include "ui/ControlPanel.h"
 #include "core/PocEnv.h"
@@ -63,6 +64,7 @@ bool g_modCensusDone = false;
 // is written on a change, not every round.
 bool g_gateLogged = false;
 bool g_gateOpen = false;
+int  g_gateBaseCount = 0;
 
 void logModCensus(GameWorld* world) {
     lektor<ModInfo*>& mods = world->activeMods;
@@ -169,6 +171,16 @@ void runPocRound(GameWorld* world, float accumulated) {
         }
         g_gateLogged = true;
         g_gateOpen = gateOpen;
+    }
+    g_gateBaseCount = territory.known ? territory.playerBaseCount : 0;
+
+    // Step 0.4: after a load, resolve the saved residents back to characters.
+    if (LS_ENABLE_SAVE_STATE) {
+        try {
+            core::saveStateRound(world);
+        } catch (...) {
+            diag::error("ESTADO (rodada) lancou excecao C++ -- ignorado");
+        }
     }
     if (LS_PROBE_WORK_SNAPSHOT) {
         try {
@@ -303,6 +315,17 @@ void mainLoopHook(GameWorld* thisptr, float time) {
         }
     }
 
+    // Step 0.4: report what the save and load hooks did (they never log
+    // themselves) and empty the state when a new game starts. Every frame,
+    // before the pause guard: saving and loading happen while paused.
+    if (LS_ENABLE_SAVE_STATE && thisptr != 0) {
+        try {
+            core::saveStateFrame(thisptr);
+        } catch (...) {
+            diag::error("ESTADO (frame) lancou excecao C++ -- ignorado");
+        }
+    }
+
     // Painel por predio (teste): poll por FRAME, ANTES do gate de pausa, p/
     // abrir a janela mesmo com o jogo pausado (Kenshi deixa clicar pausado).
     // Barato: so age quando a selecao muda p/ um predio novo. Nunca derruba.
@@ -330,6 +353,14 @@ void mainLoopHook(GameWorld* thisptr, float time) {
 }
 
 } // namespace
+
+GateView gateView() {
+    GateView v;
+    v.roundSeen = g_gateLogged;
+    v.open = g_gateOpen;
+    v.playerBaseCount = g_gateBaseCount;
+    return v;
+}
 
 bool installTickHook() {
     // Variante _NV_ obrigatória: GetRealAddress não resolve virtuais

@@ -18,6 +18,15 @@ namespace core {
 // GOAL-006).
 bool installTickHook();
 
+// What the territory gate decided in the last round, for the panel to show.
+// roundSeen is false until the first round of the current session.
+struct GateView {
+    bool roundSeen;
+    bool open;
+    int  playerBaseCount;
+};
+GateView gateView();
+
 } // namespace core
 } // namespace ls
 

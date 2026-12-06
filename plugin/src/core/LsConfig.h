@@ -11,6 +11,12 @@ namespace ls {
 static const char* const LS_NAME = "LivingSettlements";
 static const char* const LS_VERSION = "0.1.0-etapa0";
 
+// Step 0.4: POC of the mod state inside the save (ADR-032). When true the
+// plugin hooks FactionManager::saveGameState and GameWorld::loadAllPlatoons
+// and writes ONE record of its own into every save. Set to false to play
+// without touching saves.
+static const bool LS_ENABLE_SAVE_STATE = true;
+
 // Cadência das POCs (segundos de tempo real acumulado no tick).
 static const float LS_POC_INTERVAL_SECONDS = 10.0f;
 

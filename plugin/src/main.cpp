@@ -19,6 +19,7 @@
 #include "core/VersionGate.h"
 #include "core/TickHost.h"
 #include "core/PocEnv.h"
+#include "core/SaveState.h"
 #include "ui/ControlPanel.h"
 #include "probes/JobHookProbe.h"
 
@@ -47,6 +48,12 @@ __declspec(dllexport) void startPlugin() {
     // EXPERIMENTO: hook das funcoes da UI de jobs (atras de LS_ENABLE_JOBHOOK).
     // Falha aqui NAO derruba o plugin -- so nao capturamos a chamada.
     ls::probes::installJobHooks();
+
+    // Step 0.4: mod state inside the save. A failure here does not stop
+    // the plugin; the mod just does not persist anything.
+    if (ls::LS_ENABLE_SAVE_STATE) {
+        ls::core::installSaveStateHooks();
+    }
 
     // GUI v1 (diretriz 14): painel de controle com toggles ao vivo. Falha
     // nao derruba o plugin (poc.txt segue valendo como default de boot).
