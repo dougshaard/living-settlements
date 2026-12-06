@@ -26,6 +26,7 @@
 // Orders are written only through OrderEmitter. The scripted transfer runs
 // whole in one tick with the write fence open and the thread queues clear.
 #include "features/Logistics.h"
+#include "features/Houses.h"   // houseOfBuilding
 #include "core/RunSwitches.h"
 #include "core/Roster.h"
 #include "core/Diagnostics.h"
@@ -1036,11 +1037,16 @@ DispatchResult dispatchOne(PlayerInterface* pl, core::CoordMode mode,
     Ogre::Vector3 dpos(static_cast<float>(r.x), static_cast<float>(r.y),
                        static_cast<float>(r.z));
 
-    // Destination: a storage with ROOM for the item (the engine judges it),
-    // in three layers -- made for the item > already keeps it > only has
-    // room -- and inside the layer the nearest to who asked.
+    // Destination: a storage with ROOM for the item (the engine judges it).
+    // First the storages of the asker's own house (owner, 2026-12-06: the
+    // workshop keeps "um pouco do que ele vai usar" in its own small
+    // storage; glossary: Estacao da casa). Then three layers -- made for the
+    // item > already keeps it > only has room -- and inside the layer the
+    // nearest to who asked.
+    const std::string askerHouse = houseOfBuilding(r.ownerKey);
     ScanBuilding* dst = 0;
     int dstTier = 0;
+    bool dstHome = false;
     double dstD2 = 0.0;
     for (size_t i = 0; i < scan.buildings.size(); ++i) {
         ScanBuilding& sb = scan.buildings[i];
@@ -1057,9 +1063,13 @@ DispatchResult dispatchOne(PlayerInterface* pl, core::CoordMode mode,
             tier = 1;
         }
         const double d2 = dist2(sb.pos, dpos);
+        const bool home = !askerHouse.empty()
+            && houseOfBuilding(sb.uid) == askerHouse;
         bool better;
         if (dst == 0) {
             better = true;
+        } else if (home != dstHome) {
+            better = home;
         } else if (tier != dstTier) {
             better = tier > dstTier;
         } else {
@@ -1068,6 +1078,7 @@ DispatchResult dispatchOne(PlayerInterface* pl, core::CoordMode mode,
         if (better) {
             dst = &sb;
             dstTier = tier;
+            dstHome = home;
             dstD2 = d2;
         }
     }
@@ -1075,7 +1086,10 @@ DispatchResult dispatchOne(PlayerInterface* pl, core::CoordMode mode,
         return DISPATCH_SKIPPED;
     }
 
-    // Carrier: the free one nearest to the source, idle first.
+    // Carrier: idle first; then the one wearing a backpack (owner,
+    // 2026-12-06: the carriers are "pessoas com MOCHILAS boas");
+    // then the nearest to the source.
+    // Character::hasABackpackOn()  Character.h:382
     const bool allowJobs = !acting;
     const std::string haulKey = ls::domain::requestKey(r.ownerKey, r.itemKey);
     // A trip the player approved is done by the person the proposal showed:
@@ -1116,7 +1130,9 @@ DispatchResult dispatchOne(PlayerInterface* pl, core::CoordMode mode,
             if (body != 0) {
                 idle = body->isIdle();
             }
-            double score = d2 + (idle ? 0.0 : 1.0e8);
+            const bool backpack = c->hasABackpackOn() != 0;
+            double score = d2 + (idle ? 0.0 : 1.0e12)
+                              + (backpack ? 0.0 : 1.0e10);
             if (hauler == 0 || score < bestScore) {
                 hauler = c;
                 bestScore = score;
@@ -1245,8 +1261,11 @@ DispatchResult dispatchOne(PlayerInterface* pl, core::CoordMode mode,
       << "\" (" << dst->uid
       << (dstTier == 2 ? ", feito para o item"
                        : (dstTier == 1 ? ", ja guarda o item" : ", so tem espaco"))
+      << (dstHome ? ", na casa de quem pediu" : "")
       << ") | quem pediu: \"" << r.ownerName << "\" | carregador: \""
-      << haulerName << "\" | reservas OK; a caminho da fonte.";
+      << haulerName << "\" ("
+      << (hauler->hasABackpackOn() != 0 ? "com mochila" : "sem mochila")
+      << ") | reservas OK; a caminho da fonte.";
     diag::milestone(s.str());
     // Last: r may point into the book, and this changes that entry.
     g_book.tripStarted(r.id, wrkRes, haulerName, dst->uid, dst->name, batch,
@@ -1656,6 +1675,7 @@ void publishCarriers(PlayerInterface* pl, bool allowJobs) {
         l.name = c->getName();
         l.status = carrierStatusOf(pl, c, allowJobs);
         l.postName = core::porterPostName(l.h);
+        l.backpack = c->hasABackpackOn() != 0;
         for (int k = 0; k < HAUL_MAX_ACTIVE; ++k) {
             if (g_plans[k].active && g_plans[k].haulerHand.isValid()
                 && g_plans[k].haulerHand.getCharacter() == c) {

@@ -109,6 +109,8 @@
     <ClCompile Include="src\domain\Requests.cpp" />
     <ClCompile Include="src\domain\HousePolicy.cpp" />
     <ClCompile Include="src\features\BaseSurvey.cpp" />
+    <ClCompile Include="src\features\Houses.cpp" />
+    <ClCompile Include="src\features\Construction.cpp" />
     <ClCompile Include="src\features\DevKit.cpp" />
     <ClCompile Include="src\adapters\SnapshotBuilder.cpp" />
     <ClCompile Include="src\adapters\OrderEmitter.cpp" />
@@ -157,6 +159,8 @@
     <ClInclude Include="src\domain\Requests.h" />
     <ClInclude Include="src\domain\HousePolicy.h" />
     <ClInclude Include="src\features\BaseSurvey.h" />
+    <ClInclude Include="src\features\Houses.h" />
+    <ClInclude Include="src\features\Construction.h" />
     <ClInclude Include="src\features\DevKit.h" />
     <ClInclude Include="src\adapters\SnapshotBuilder.h" />
     <ClInclude Include="src\adapters\OrderEmitter.h" />

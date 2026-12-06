@@ -49,7 +49,8 @@ struct CarrierLine {
     std::string postName;     // "" = no post
     std::string tripItem, tripDest;
     int         tripQty;
-    CarrierLine() : status(CARRIER_FREE), tripQty(0) {}
+    bool        backpack;     // wears a backpack (preferred for trips)
+    CarrierLine() : status(CARRIER_FREE), tripQty(0), backpack(false) {}
 };
 
 enum NoticeKind {

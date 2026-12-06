@@ -16,6 +16,19 @@
 //                      mineiro sem forca.
 // Limitacao honesta: a escolha e gulosa por-estacao (nao uma atribuicao global otima);
 // e uma melhora clara sobre o v1, nao o otimo teorico. Ver docs/design/cerebro-declarativo.md sec.7.
+//
+// v3 (owner, 2026-12-06: "Funcao do predio"; glossary, section 24 of the
+// vision document): the rules of who works where are in domain/HousePolicy.
+//   - the people of a house with a work function take the stations of that
+//     house, and only those; they share them (up to 4 jobs each);
+//   - a station with no house, or of a house with nobody living in it, goes
+//     to the idle people without a work house: best skill, then the nearest;
+//   - a job of the mod that no longer fits (role changed, moved to another
+//     house, the house of the station got its own people) is taken back;
+//   - Troca por habilidade: an idle person at least 5 points better than
+//     the holder of a slot takes the place (area Agindo only).
+// A base with no house function set behaves as in v2, plus the distance
+// tie-break and the swap.
 #include "features/Staffing.h"
 #include "core/LsConfig.h"
 #include "core/RunSwitches.h"
@@ -25,7 +38,10 @@
 #include "adapters/OrderEmitter.h"
 #include "adapters/BuildingKey.h"
 #include "core/SaveState.h"   // isResident (ADR-034)
-#include "core/JobLedger.h"   // isVetoed (ADR-036)
+#include "core/JobLedger.h"   // isVetoed (ADR-036), takeBackJob
+#include "domain/HousePolicy.h"
+#include "features/Construction.h"   // constructionPlansFor
+#include "features/Houses.h"         // houseOfBuilding
 
 #include <kenshi/GameWorld.h>
 #include <kenshi/PlayerInterface.h>
@@ -47,6 +63,7 @@
 #include <cstdlib>   // free()
 #include <algorithm> // std::sort
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 #include <sstream>
@@ -62,6 +79,9 @@ static const int      ORG_MAX_CLEAR_PER   = 128; // remocoes por personagem
 static const int      ORG_MAX_AVAIL       = 256; // ociosos coletados por rodada
 static const int      ORG_MAX_STATIONS    = 512; // estacoes candidatas por rodada
 static const int      ORG_MAX_ASSIGN      = 64;  // atribuicoes por rodada
+static const int      ORG_MAX_TAKE_BACK   = 4;   // cargos devolvidos por rodada
+static const unsigned long ORG_SWAP_COOLDOWN = 30; // rodadas entre trocas na
+                                                   // mesma estacao (~5 min)
 
 enum OrgPhase { ORG_CLEAR = 0, ORG_RUN };
 OrgPhase      g_phase = ORG_CLEAR;
@@ -75,17 +95,50 @@ unsigned long g_lastLog = 0;
 // defasagem entre atribuir e o worker chegar fisicamente ao currentOperators (sem
 // isso, super-atribuiria enquanto o worker faz pathing). Reset natural ao recarregar a DLL.
 std::map<std::string, int> g_assignedTo;
+// Round of the last "Troca por habilidade" at each station.
+std::map<std::string, unsigned long> g_swappedAt;
 
 // Candidata a receber operadores nesta rodada (lida atras da cerca de thread).
 struct Cand {
     Building*   b;
     std::string uid;
+    std::string name;
+    std::string house;     // key of the house the station belongs to; "" = none
+    bool        houseHasPeople; // that house has people living in it
     int         dt;        // TaskType default da estacao (getDefaultTask)
     int         statUsed;  // stat exigido (-1 = n/a)
-    int         freeSlots; // vagas efetivas (>=0), ja descontando nativos + nossos
-    int         tier;      // 3=produtiva 2=faminta 1=entupida (impossivel e descartada)
+    int         freeSlots; // vagas efetivas, ja descontando nativos + nossos
+                           // (<= 0: cheia)
+    int         tier;      // 3=produtiva 2=faminta 1=entupida 0=impossivel
     double      vein;      // riqueza do veio (desempate; -1 = n/a)
     double      dist2;     // distancia^2 ao centro da base (ultimo desempate)
+    Ogre::Vector3 pos;
+    Cand() : b(0), houseHasPeople(false), dt(0), statUsed(-1), freeSlots(0),
+             tier(0), vein(-1.0), dist2(0.0), pos(0.0f, 0.0f, 0.0f) {}
+};
+
+// One person Work may use this round.
+struct Worker {
+    Character*  c;
+    std::string handKey;
+    std::string home;      // key of the house the person lives in; "" = none
+    int         homeFn;    // domain::HouseFunction of that house
+    bool        ofWorkHouse;
+    int         jobs;      // permanent jobs now
+    int         playerJobs;// of those, not given by the mod
+    int         planned;   // jobs given or proposed in this round
+    bool        resting;
+    bool        builderPlanned; // Construction proposed the builder job
+    bool        skip;      // the writer refused this person this round
+    std::set<std::string> plannedAt;    // stations of this round
+    Worker() : c(0), homeFn(0), ofWorkHouse(false), jobs(0), playerJobs(0),
+               planned(0), resting(false), builderPlanned(false), skip(false) {}
+};
+
+// A station job the mod gave, with the station it is at.
+struct HeldJob {
+    core::JobRecord rec;
+    int             cand;  // index of the station in the list of this round
 };
 
 // Ordena por NECESSIDADE (maior primeiro): produtiva antes de faminta; maior
@@ -165,6 +218,54 @@ int skillOf(Character* c, int statUsed) {
     return static_cast<int>(lvl);
 }
 
+double dist2Of(const Ogre::Vector3& a, const Ogre::Vector3& b) {
+    const double dx = a.x - b.x, dy = a.y - b.y, dz = a.z - b.z;
+    return dx * dx + dy * dy + dz * dz;
+}
+
+// Does this person hold a job of the mod at this station?
+bool holds(const std::vector<HeldJob>& jobs, const std::string& worker,
+           int cand) {
+    for (size_t j = 0; j < jobs.size(); ++j) {
+        if (jobs[j].cand == cand && jobs[j].rec.worker == worker) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Is there a person of this house who could take one more of its jobs now?
+bool houseHasFreeHand(const std::vector<Worker>& workers,
+                      const std::string& house) {
+    for (size_t w = 0; w < workers.size(); ++w) {
+        const Worker& wk = workers[w];
+        if (wk.home == house && wk.ofWorkHouse && !wk.resting
+            && wk.playerJobs == 0
+            && wk.jobs + wk.planned < domain::HOUSE_MAX_JOBS_PER_PERSON) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Books after the mod took a job back: the person has one job less. The
+// slot is not counted as free in this round: the person may still be
+// standing at the station.
+void noteTakenBack(const Cand& cd, std::vector<Worker>& workers,
+                   const std::string& workerKey) {
+    if (!cd.uid.empty()) {
+        std::map<std::string, int>::iterator it = g_assignedTo.find(cd.uid);
+        if (it != g_assignedTo.end() && it->second > 0) {
+            --it->second;
+        }
+    }
+    for (size_t w = 0; w < workers.size(); ++w) {
+        if (workers[w].handKey == workerKey && workers[w].jobs > 0) {
+            --workers[w].jobs;
+        }
+    }
+}
+
 // FASE 1: remove TODOS os permajobs de TODOS os chars do jogador (one-shot).
 void clearAllJobs(PlayerInterface* pl, core::CoordMode mode,
                   const core::WriteFence& fence, int& charsHit, int& totalCleared) {
@@ -197,6 +298,7 @@ void clearAllJobs(PlayerInterface* pl, core::CoordMode mode,
     }
     // Limpou tudo: zera tambem a contabilidade das nossas atribuicoes (recomeco limpo).
     g_assignedTo.clear();
+    g_swappedAt.clear();
 }
 
 } // namespace
@@ -252,11 +354,15 @@ void staffingTick(GameWorld* world) {
         }
     }
 
-    // ---- FASE 2: ORGANIZAR (cerebro inteligente; idempotente) ----
-    // 1) coleta trabalhadores OCIOSOS (0 permajobs, elegiveis).
-    Character* avail[ORG_MAX_AVAIL];
-    bool       used[ORG_MAX_AVAIL];
-    int navail = 0;
+    // ---- FASE 2: ORGANIZAR (idempotente) ----
+    // Since "Funcao do predio" (owner, 2026-12-06): the people of a house
+    // work the stations of that house and share them; everybody else takes
+    // the stations left, the best skill first and then the nearest; a job
+    // of the mod that no longer fits the person is taken back; an idle
+    // person clearly better than the holder of a slot takes the place.
+    //
+    // 1) the people Work may use this round.
+    std::vector<Worker> workers;
     int skippedSelected = 0;
     int skippedResting = 0;
     {
@@ -265,13 +371,12 @@ void staffingTick(GameWorld* world) {
         if (nc > ORG_MAX_CHARS) {
             nc = ORG_MAX_CHARS;
         }
-        for (uint32_t i = 0; i < nc && navail < ORG_MAX_AVAIL; ++i) {
+        for (uint32_t i = 0; i < nc
+                          && static_cast<int>(workers.size()) < ORG_MAX_AVAIL;
+             ++i) {
             Character* c = chars[i];
             if (!eligible(c)) {
                 continue;
-            }
-            if (c->getPermajobCount() != 0) {
-                continue; // ja tem cargo (nosso desta sessao / pathing)
             }
             if (!core::mayWorkIn(c, core::AREA_WORK)) {
                 continue; // ADR-034: only residents, and only the roles
@@ -282,23 +387,24 @@ void staffingTick(GameWorld* world) {
                 ++skippedSelected; // R1: nao mexer em quem o jogador esta comandando
                 continue;
             }
-            // Diretriz 12(c): ferido descansa antes de trabalhar. Leitura
-            // threaded -> so quando as filas estao limpas (e a atribuicao
-            // adiante ja exige isso de qualquer forma).
-            if (fence.threadsClear && needsRestBeforeWork(c)) {
-                ++skippedResting;
-                continue;
+            Worker w;
+            w.c = c;
+            const hand h = c->getHandle();
+            w.handKey = h.toString();
+            w.home = core::homeOfHand(h);
+            w.homeFn = core::houseFunction(w.home);
+            w.ofWorkHouse = !w.home.empty() && domain::isWorkHouse(w.homeFn);
+            w.jobs = c->getPermajobCount();
+            w.playerJobs = w.jobs - core::modJobCountOf(h);
+            if (w.playerJobs < 0) {
+                w.playerJobs = 0;
             }
-            used[navail] = false;
-            avail[navail++] = c;
+            // Diretriz 12(c): ferido descansa antes de trabalhar. Leitura
+            // threaded -> so quando as filas estao limpas.
+            w.resting = fence.threadsClear && needsRestBeforeWork(c);
+            w.builderPlanned = constructionPlansFor(c);
+            workers.push_back(w);
         }
-    }
-    if (navail == 0) {
-        if (g_round - g_lastLog >= 10) {
-            diag::log("ORG: nenhum trabalhador ocioso -- base organizada (no-op).");
-            g_lastLog = g_round;
-        }
-        return;
     }
 
     // GATE DE THREAD (inv.21): a fase de atribuicao le currentOperators (std::set
@@ -315,7 +421,7 @@ void staffingTick(GameWorld* world) {
         return;
     }
 
-    // 2) coleta as estacoes de PRODUCAO da base como candidatas, com sua NECESSIDADE.
+    // 2) every production station of the base, with its NEED and its house.
     Ogre::Vector3 center = town->getPosition();
     float radius = LS_M0_RADIUS;
     {
@@ -376,12 +482,9 @@ void staffingTick(GameWorld* world) {
             }
         }
         int occupied = (cur > ours) ? cur : ours;
-        int freeSlots = us->numOperatorsMax - occupied;
-        if (freeSlots <= 0) {
-            continue; // ja cheia (nativos + nossos)
-        }
 
-        // Tier de necessidade (R3): produtiva > faminta > entupida; impossivel descartada.
+        // Tier de necessidade (R3): produtiva > faminta > entupida; a
+        // impossivel fica na lista (tier 0) so para se saber de que casa e.
         int tier;
         switch (pb->productionState) {
             case ProductionBuilding::PRODUCTION_NORMAL:     tier = 3; break;
@@ -390,20 +493,22 @@ void staffingTick(GameWorld* world) {
             case ProductionBuilding::PRODUCTION_IMPOSSIBLE: tier = 0; break;
             default:                                        tier = 3; break; // operavel
         }
-        if (tier == 0) {
-            continue; // cadeia quebrada: um operador so ficaria parado
-        }
 
         Cand cd;
         cd.b = b;
         cd.uid = uid;
+        cd.name = b->getName();
+        cd.house = houseOfBuilding(uid);
+        cd.houseHasPeople = !cd.house.empty()
+            && core::houseResidentCount(cd.house) > 0;
         cd.dt = static_cast<int>(dt);
         cd.statUsed = static_cast<int>(us->getStatUsed());
-        cd.freeSlots = freeSlots;
+        cd.freeSlots = us->numOperatorsMax - occupied;
         cd.tier = tier;
         cd.vein = pb->getMiningResourceLevel();
-        Ogre::Vector3 bp = b->getPosition();
-        double ddx = bp.x - center.x, ddy = bp.y - center.y, ddz = bp.z - center.z;
+        cd.pos = b->getPosition();
+        double ddx = cd.pos.x - center.x, ddy = cd.pos.y - center.y,
+               ddz = cd.pos.z - center.z;
         cd.dist2 = ddx * ddx + ddy * ddy + ddz * ddz;
         cands.push_back(cd);
     }
@@ -413,87 +518,291 @@ void staffingTick(GameWorld* world) {
         results.count = 0;
         results.maxSize = 0;
     }
-
-    // 3) ranqueia por necessidade e ENCHE cada estacao ate a capacidade (concentracao),
-    //    escolhendo o worker de MAIOR skill no stat exigido (R4), antes da proxima.
     std::sort(cands.begin(), cands.end(), CandMoreNeedy());
 
-    int assigned = 0;
+    // The station jobs the mod gave: who holds what. The place of a job is
+    // kept as the text of a hand; it is matched to a station by the object
+    // it resolves to, not by the text.
+    std::vector<HeldJob> stationJobs;
+    {
+        const std::vector<core::JobRecord> jobs = core::jobRecords();
+        for (size_t j = 0; j < jobs.size(); ++j) {
+            if (jobs[j].area != core::AREA_WORK || jobs[j].subject.empty()) {
+                continue;
+            }
+            hand sh;
+            sh.fromString(jobs[j].subject);
+            Building* sb = sh.getBuilding();
+            if (sb == 0) {
+                continue;
+            }
+            HeldJob hj;
+            hj.rec = jobs[j];
+            hj.cand = -1;
+            for (size_t ci = 0; ci < cands.size(); ++ci) {
+                if (cands[ci].b == sb) {
+                    hj.cand = static_cast<int>(ci);
+                    break;
+                }
+            }
+            if (hj.cand >= 0) {
+                stationJobs.push_back(hj);
+            }
+        }
+    }
+
+    // 3) jobs of the mod that no longer fit the person: the role changed, the
+    //    person moved to another house, or the house of the station now has
+    //    its own people. The first two follow directly from what the player
+    //    did on the board, so they are written also while the area observes.
+    //    The third is a choice of the mod: only while the area acts.
+    const bool observing = adapters::isObserving();
+    int takenBack = 0;
+    for (size_t j = 0; j < stationJobs.size() && takenBack < ORG_MAX_TAKE_BACK;
+         ++j) {
+        const core::JobRecord& rec = stationJobs[j].rec;
+        const int ci = stationJobs[j].cand;
+        hand h;
+        h.fromString(rec.worker);
+        Character* c = h.getCharacter();
+        if (c == 0 || !core::isResidentHand(h) || isSelectedByPlayer(pl, c)) {
+            continue;   // gone, out of the mod, or under the player's hand
+        }
+        const char* why = 0;
+        if (!core::mayWorkIn(c, core::AREA_WORK)) {
+            why = "o papel da pessoa nao e mais de trabalho";
+        } else {
+            const std::string home = core::homeOfHand(h);
+            const int cls = domain::classifyWorker(
+                home, core::houseFunction(home), cands[ci].house);
+            if (cls == domain::WORKER_NOT_ALLOWED) {
+                why = "a pessoa mora noutra casa de trabalho";
+            } else if (!observing && cls == domain::WORKER_FLOATING
+                       && cands[ci].houseHasPeople
+                       && houseHasFreeHand(workers, cands[ci].house)) {
+                why = "a casa da estacao tem moradores para ela";
+            }
+        }
+        if (why == 0) {
+            continue;
+        }
+        adapters::ApprovedWrite approved;
+        if (core::takeBackJob(world, rec)) {
+            ++takenBack;
+            noteTakenBack(cands[ci], workers, rec.worker);
+            diag::milestone(std::string("ORG devolve: \"") + rec.workerName
+                            + "\" sai de \"" + cands[ci].name + "\" -- " + why);
+            stationJobs[j].rec.worker.clear(); // no longer a holder
+        }
+    }
+
+    // 4) ENCHE cada estacao ate a capacidade (concentracao), na ordem da
+    //    necessidade.
+    int assigned = 0, proposed = 0;
     for (size_t ci = 0; ci < cands.size() && assigned < ORG_MAX_ASSIGN; ++ci) {
         Cand& cd = cands[ci];
+        if (cd.tier == 0) {
+            continue; // cadeia quebrada: um operador so ficaria parado
+        }
         while (cd.freeSlots > 0 && assigned < ORG_MAX_ASSIGN) {
-            // seleciona o ocioso disponivel de maior skill no stat da estacao (R4).
-            int best = -1, bestSkill = -0x7fffffff;
-            for (int w = 0; w < navail; ++w) {
-                if (used[w]) {
+            int best = -1;
+            domain::PickCandidate bestPick;
+            for (size_t w = 0; w < workers.size(); ++w) {
+                Worker& wk = workers[w];
+                if (wk.resting || wk.builderPlanned || wk.skip) {
                     continue;
+                }
+                const int cls = domain::classifyWorker(wk.home, wk.homeFn,
+                                                       cd.house);
+                if (cd.houseHasPeople) {
+                    // A station of a house with people: only they take it,
+                    // and they share the stations of the house.
+                    if (cls != domain::WORKER_OF_HOUSE || wk.playerJobs > 0
+                        || wk.jobs + wk.planned
+                               >= domain::HOUSE_MAX_JOBS_PER_PERSON) {
+                        continue;
+                    }
+                } else {
+                    // Anybody without a work house, idle.
+                    if (cls != domain::WORKER_FLOATING
+                        || wk.jobs + wk.planned != 0) {
+                        continue;
+                    }
+                }
+                if (holds(stationJobs, wk.handKey, static_cast<int>(ci))
+                    || wk.plannedAt.count(cd.uid) != 0) {
+                    continue;   // already at this station
                 }
                 // ADR-036: a veto forbids this person at this station
                 // (job removed by hand, or proposal refused): next best one.
-                if (core::isVetoed(avail[w], cd.b,
-                                   static_cast<TaskType>(cd.dt))) {
+                if (core::isVetoed(wk.c, cd.b, static_cast<TaskType>(cd.dt))) {
                     continue;
                 }
-                int sk = skillOf(avail[w], cd.statUsed);
-                if (sk > bestSkill) {
-                    bestSkill = sk;
-                    best = w;
+                const domain::PickCandidate pick(
+                    skillOf(wk.c, cd.statUsed), wk.jobs + wk.planned,
+                    dist2Of(wk.c->getPosition(), cd.pos));
+                const bool better = best < 0
+                    || (cd.houseHasPeople
+                            ? domain::betterHousePick(pick, bestPick)
+                            : domain::betterFloatingPick(pick, bestPick));
+                if (better) {
+                    best = static_cast<int>(w);
+                    bestPick = pick;
                 }
             }
             if (best < 0) {
-                break; // acabaram os ociosos -> encerra o preenchimento
+                break; // ninguem para esta estacao -> a proxima
             }
-            Character* worker = avail[best];
-            hand wh(worker); // Character* -> RootObjectBase*
+            Worker& wk = workers[best];
+            hand wh(wk.c); // Character* -> RootObjectBase*
             UseableStuff* us = cd.b->getUseableStuff();
             if (us == 0 || !us->isFreeSlot(wh)) {
                 // guarda final por-worker: sem vaga real p/ este worker nesta estacao.
                 // Nao consome o worker; encerra esta estacao (a contagem discorda do nativo).
                 break;
             }
-            Ogre::Vector3 bp = cd.b->getPosition();
+            const core::Why why = cd.houseHasPeople
+                ? core::Why(core::WHY_HOUSE_STATION,
+                            cd.statUsed < 0 ? -1 : bestPick.skill, bestPick.jobs)
+                : core::Why(core::WHY_STATION_VACANT,
+                            cd.statUsed < 0 ? -1 : bestPick.skill, cd.freeSlots);
             adapters::EmitResult r =
-                adapters::emitAddPermajob(mode, fence, worker, cd.b,
-                                          static_cast<TaskType>(cd.dt), bp,
-                                          core::Why(core::WHY_STATION_VACANT,
-                                                    cd.statUsed < 0 ? -1 : bestSkill,
-                                                    cd.freeSlots));
+                adapters::emitAddPermajob(mode, fence, wk.c, cd.b,
+                                          static_cast<TaskType>(cd.dt), cd.pos,
+                                          why);
             if (r == adapters::EMIT_OK) {
-                used[best] = true;
+                ++wk.planned;
+                wk.plannedAt.insert(cd.uid);
                 --cd.freeSlots;
                 ++assigned;
                 if (!cd.uid.empty()) {
                     g_assignedTo[cd.uid] += 1;
                 }
                 std::ostringstream s;
-                s << "  ORG staff: \"" << worker->getName() << "\" (skill=";
+                s << "  ORG staff: \"" << wk.c->getName() << "\" (skill=";
                 if (cd.statUsed < 0) {
                     s << "n/a";
                 } else {
-                    s << bestSkill;
+                    s << bestPick.skill;
                 }
                 s << ") -> predio " << (cd.uid.empty() ? std::string("?") : cd.uid)
                   << " tier=" << cd.tier << " vaga_restante=" << cd.freeSlots
-                  << " task=" << cd.dt;
+                  << " task=" << cd.dt << " \"" << cd.name << "\" -- "
+                  << (cd.houseHasPeople
+                          ? "morador da casa da estacao"
+                          : (cd.house.empty() ? "estacao sem casa"
+                                              : "casa sem moradores"))
+                  << ", cargos que ja tinha=" << bestPick.jobs;
                 diag::log(s.str());
             } else if (r == adapters::EMIT_PROPOSED) {
                 // Observando (ADR-035): became a proposal. Person and slot
                 // count as planned for this round; nothing was written.
-                used[best] = true;
+                ++wk.planned;
+                wk.plannedAt.insert(cd.uid);
                 --cd.freeSlots;
+                ++proposed;
             } else {
-                // worker problematico (nao-autoridade): consome-o (nao trava a estacao).
-                used[best] = true;
+                // worker problematico (nao-autoridade): fora desta rodada
+                // (nao trava a estacao).
+                wk.skip = true;
             }
         }
     }
 
-    if (assigned > 0) {
+    // 5) TROCA POR HABILIDADE (glossary): an idle person clearly better than
+    //    the holder of a slot. One per round, only when the area acts by
+    //    itself, and never twice in a row at the same station. The slot is
+    //    only vacated here: next round the best idle person takes it.
+    if (!adapters::isObserving() && takenBack < ORG_MAX_TAKE_BACK) {
+        int bestJob = -1, bestCand = -1, bestGain = 0;
+        std::string bestName;
+        int bestIdleSkill = 0, bestHolderSkill = 0;
+        for (size_t w = 0; w < workers.size(); ++w) {
+            const Worker& wk = workers[w];
+            if (wk.resting || wk.builderPlanned || wk.skip || wk.ofWorkHouse
+                || wk.jobs + wk.planned != 0) {
+                continue;   // only idle people without a work house
+            }
+            for (size_t j = 0; j < stationJobs.size(); ++j) {
+                const core::JobRecord& rec = stationJobs[j].rec;
+                if (rec.worker.empty() || rec.worker == wk.handKey) {
+                    continue;
+                }
+                const int ci = stationJobs[j].cand;
+                if (cands[ci].houseHasPeople
+                    || cands[ci].statUsed < 0 || cands[ci].tier == 0) {
+                    continue;
+                }
+                std::map<std::string, unsigned long>::const_iterator sw =
+                    g_swappedAt.find(cands[ci].uid);
+                if (sw != g_swappedAt.end()
+                    && g_round - sw->second < ORG_SWAP_COOLDOWN) {
+                    continue;
+                }
+                hand hh;
+                hh.fromString(rec.worker);
+                Character* holder = hh.getCharacter();
+                if (holder == 0 || !eligible(holder)
+                    || isSelectedByPlayer(pl, holder)
+                    || !core::mayWorkIn(holder, core::AREA_WORK)) {
+                    continue;
+                }
+                if (core::isVetoed(wk.c, cands[ci].b,
+                                   static_cast<TaskType>(cands[ci].dt))) {
+                    continue;
+                }
+                const int idleSkill = skillOf(wk.c, cands[ci].statUsed);
+                const int holderSkill = skillOf(holder, cands[ci].statUsed);
+                if (!domain::shouldSwap(idleSkill, holderSkill)) {
+                    continue;
+                }
+                const int gain = idleSkill - holderSkill;
+                if (bestJob < 0 || gain > bestGain) {
+                    bestJob = static_cast<int>(j);
+                    bestCand = ci;
+                    bestGain = gain;
+                    bestName = wk.c->getName();
+                    bestIdleSkill = idleSkill;
+                    bestHolderSkill = holderSkill;
+                }
+            }
+        }
+        if (bestJob >= 0
+            && core::takeBackJob(world, stationJobs[bestJob].rec)) {
+            ++takenBack;
+            g_swappedAt[cands[bestCand].uid] = g_round;
+            noteTakenBack(cands[bestCand], workers,
+                          stationJobs[bestJob].rec.worker);
+            std::ostringstream s;
+            s << "ORG troca: \"" << stationJobs[bestJob].rec.workerName
+              << "\" (skill=" << bestHolderSkill << ") sai de \""
+              << cands[bestCand].name << "\" para dar lugar a \"" << bestName
+              << "\" (skill=" << bestIdleSkill << "), que esta livre";
+            diag::milestone(s.str());
+        }
+    }
+
+    int idle = 0, withVacancy = 0;
+    for (size_t w = 0; w < workers.size(); ++w) {
+        if (workers[w].jobs + workers[w].planned == 0) {
+            ++idle;
+        }
+        if (workers[w].resting) {
+            ++skippedResting;
+        }
+    }
+    for (size_t ci = 0; ci < cands.size(); ++ci) {
+        if (cands[ci].tier != 0 && cands[ci].freeSlots > 0) {
+            ++withVacancy;
+        }
+    }
+    if (assigned > 0 || takenBack > 0) {
         std::ostringstream s;
-        s << "ORG RUN #" << g_round << ": " << assigned << " operadores alocados nesta "
-          << "rodada (" << navail << " ociosos; " << cands.size()
-          << " estacoes com vaga; ranqueadas por necessidade, cheias ate a capacidade, "
-          << "skill-aware";
+        s << "ORG RUN #" << g_round << ": " << assigned << " operadores alocados"
+          << ", " << takenBack << " cargo(s) devolvido(s) nesta rodada ("
+          << workers.size() << " pessoas de trabalho, " << idle
+          << " ainda sem cargo; " << cands.size() << " estacoes, " << withVacancy
+          << " ainda com vaga; casa primeiro, depois habilidade e distancia";
         if (skippedSelected > 0) {
             s << "; pulou " << skippedSelected << " selecionado(s) [R1]";
         }
@@ -504,8 +813,10 @@ void staffingTick(GameWorld* world) {
         diag::milestone(s.str());
     } else if (g_round - g_lastLog >= 10) {
         std::ostringstream s;
-        s << "ORG RUN #" << g_round << ": 0 alocacoes (" << navail
-          << " ociosos, mas nenhuma estacao de producao com vaga na base).";
+        s << "ORG RUN #" << g_round << ": 0 alocacoes (" << workers.size()
+          << " pessoas de trabalho, " << idle << " sem cargo; " << cands.size()
+          << " estacoes, " << withVacancy << " com vaga; " << proposed
+          << " proposta(s)).";
         diag::log(s.str());
         g_lastLog = g_round;
     }
@@ -513,6 +824,7 @@ void staffingTick(GameWorld* world) {
 
 void resetStaffingAssignments() {
     g_assignedTo.clear();
+    g_swappedAt.clear();
 }
 
 } // namespace features

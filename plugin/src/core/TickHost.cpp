@@ -12,6 +12,8 @@
 #include "features/Garrison.h"
 #include "features/Logistics.h"
 #include "features/BaseSurvey.h"
+#include "features/Houses.h"
+#include "features/Construction.h"
 #include "features/DevKit.h"
 #include "features/ClearJobs.h"
 #include "features/Medics.h"
@@ -128,6 +130,8 @@ void forgetWorld() {
     core::ledgerForgetWorld();
     features::logisticsForgetWorld();
     features::baseSurveyForgetWorld();
+    features::housesForgetWorld();
+    features::constructionForgetWorld();
     features::devKitForgetWorld();
     // A click of the previous world must not act on this one.
     runSwitchesMutable().clearJobs = false;
@@ -348,6 +352,15 @@ void runPocRound(GameWorld* world, float accumulated) {
             diag::error("LEVANTAMENTO DA BASE lancou excecao C++ -- abortado");
         }
         diag::flush();
+        // The houses and what is inside each one (glossary: Casa, Funcao do
+        // predio). Read only; Work and Logistics ask it which house a
+        // station or a storage belongs to, so it runs before them.
+        try {
+            features::housesTick(world);
+        } catch (...) {
+            diag::error("CASAS lancou excecao C++ -- abortado");
+        }
+        diag::flush();
     }
     if (gateOpen && runSwitches().medicRole && !runSwitches().clearJobs) {
         try {
@@ -360,6 +373,15 @@ void runPocRound(GameWorld* world, float accumulated) {
     }
     if (gateOpen && (LS_ENABLE_ORGANIZER || runSwitches().orchestrator)
         && !runSwitches().clearJobs) {
+        // Builders first: while there is a construction site, the best
+        // builders are taken before the stations are filled.
+        try {
+            AreaScope scope(AREA_WORK);
+            features::constructionTick(world);
+        } catch (...) {
+            diag::error("OBRAS lancou excecao C++ -- abortado");
+        }
+        diag::flush();
         try {
             AreaScope scope(AREA_WORK);
             features::staffingTick(world);
@@ -474,6 +496,12 @@ void mainLoopHook(GameWorld* thisptr, float time) {
             ui::pollBuildingSelection(thisptr);
         } catch (...) {
             diag::error("PAINEL-PREDIO lancou excecao C++ -- ignorado");
+        }
+        // Which house the player clicked, for the page "Casas" of the menu.
+        try {
+            features::housesFrame(thisptr);
+        } catch (...) {
+            diag::error("CASAS (clique) lancou excecao C++ -- ignorado");
         }
         // Test kit of the dev tools: does nothing unless that window is
         // open or one of its buttons was clicked. Also runs while paused.
