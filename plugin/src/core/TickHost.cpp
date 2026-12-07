@@ -6,6 +6,7 @@
 #include "features/Staffing.h"
 #include "features/Garrison.h"
 #include "features/Patrols.h"
+#include "features/Barracks.h"
 #include "features/CombatStance.h"
 #include "features/Logistics.h"
 #include "features/BaseSurvey.h"
@@ -131,6 +132,7 @@ void forgetWorld() {
     features::constructionForgetWorld();
     features::resetStaffingAssignments();
     features::patrolsForgetWorld();
+    features::barracksForgetWorld();
     features::combatStanceForgetWorld();
     features::devKitForgetWorld();
     core::forgetActiveBase();
@@ -385,6 +387,14 @@ void runRound(GameWorld* world, float accumulated) {
                 features::garrisonTick(world);
             } catch (...) {
                 diag::error("GUARNICAO lancou excecao C++ -- abortada");
+            }
+            // After the patrols (which say whether the Reserva was called
+            // out) and the garrison (a guard it just put on a turret is
+            // not of the Reserva).
+            try {
+                features::barracksTick(world);
+            } catch (...) {
+                diag::error("QUARTEL lancou excecao C++ -- abortado");
             }
         } catch (...) {
             diag::error("DEFESA (area) lancou excecao C++ -- abortada");

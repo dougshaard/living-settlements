@@ -21,7 +21,13 @@
 //
 // 0.8.0 (owner, 2026-12-07): a patrol is a group of guards the player
 // makes ("group:N"). It walks the whole base without standing and
-// attacks an enemy inside the base. The Ronda da base does the same.
+// attacks an enemy inside the base.
+//
+// 1.1.0 (owner, 2026-12-07, decision 3 of the Quartel proposal): the Ronda
+// da base is gone. The guards with no patrol and no turret are the RESERVA:
+// in peace this module sends them nowhere (features/Barracks has them
+// training or resting); with an enemy inside the base or a resident in
+// trouble they go out as one group, as the Ronda da base did.
 //
 // 0.7.1: the guards of one patrol move TOGETHER (one goal for the group, a
 // spot of a small formation for each guard), the places of the round are
@@ -29,6 +35,7 @@
 // in the real scale of the game (about 10 units to the metre). The rules
 // are in domain/PatrolRoute (advanceSquad, standPoint).
 #include "features/Patrols.h"
+#include "features/Barracks.h"
 #include "core/RunSwitches.h"
 #include "core/Diagnostics.h"
 #include "core/Territory.h"
@@ -76,9 +83,8 @@ static const int      PAT_MAX_SPOTS      = 64;  // job buildings of one group
 // An idle guard who is not at the own spot is sent again only after this
 // many rounds (the first order may still be starting; ~30 s).
 static const unsigned long PAT_RESEND_ROUNDS = 3;
-// Ronda da base (glossary): the group of the guards with no round and no
-// turret. Not a target the player picks, so it is never stored.
-static const char* const PAT_BASE_TARGET = "base";
+// Reserva (glossary): the group of the guards with no round and no turret.
+static const char* const PAT_BASE_TARGET = PATROL_RESERVE_TARGET;
 static const size_t   PAT_MAX_DOWN       = 256; // people down remembered
 static const int      PAT_MAX_BUILDINGS  = 512; // buildings of the base read
 static const int      PAT_MAX_NEAR       = 256; // characters read in the base
@@ -157,7 +163,7 @@ struct Group {
     std::string name;
     int         profession;     // domain::Profession, or 0 for a house
     std::string houseKey;       // "" for a profession
-    bool        base;           // Ronda da base: everybody who works
+    bool        base;           // Reserva: everybody who works
     int         number;         // Patrulha N the player made; 0 = not one
     bool        walksBase;      // base or Patrulha N: the round is the
                                 // whole base
@@ -228,7 +234,7 @@ bool memberOf(const Group& g, const hand& h) {
 
 std::string groupName(const Group& g) {
     if (g.base) {
-        return "Base";
+        return "Reserva";
     }
     if (g.number > 0) {
         std::ostringstream s;
@@ -344,8 +350,8 @@ void patrolsTick(GameWorld* world) {
         std::string target = core::patrolOfHand(h);
         if (target.empty()) {
             // No round chosen. A guard with a job (a turret of the
-            // garrison, or one the player gave) is busy; one with none
-            // walks the round of the base instead of standing around.
+            // garrison, or one the player gave) is busy; one with none is
+            // of the Reserva.
             if (c->getPermajobCount() != 0) {
                 continue;
             }
@@ -369,6 +375,13 @@ void patrolsTick(GameWorld* world) {
                 g.idle = action == 0
                     || static_cast<int>(action->priority)
                            < static_cast<int>(TP_OBEDIENCE);
+            }
+            // A guard of the Reserva on a training equipment (or on the
+            // way to it) by the mod's own order is free to be called: the
+            // training is the mod's, not the player's.
+            if (!g.idle && target == PAT_BASE_TARGET
+                && barracksTrainingByMod(g.key)) {
+                g.idle = true;
             }
         }
         guards.push_back(g);
@@ -593,7 +606,7 @@ void patrolsTick(GameWorld* world) {
     {
         bool wanted = false;
         for (size_t gi = 0; gi < groups.size() && !wanted; ++gi) {
-            wanted = groups[gi].walksBase;
+            wanted = groups[gi].walksBase && !groups[gi].base;
         }
         if (wanted) {
             std::vector<domain::RoutePoint> spots;
@@ -745,11 +758,16 @@ void patrolsTick(GameWorld* world) {
                 ++k;
             }
         }
+        if (gr.base) {
+            // Reserva: no round. It only goes to an enemy inside the base
+            // or to a resident in trouble (step 5).
+            continue;
+        }
         if (gr.walksBase) {
-            // Patrulha, Ronda da base (0.8.0): the whole base, not only
-            // where people work now, so the group keeps walking. Every
-            // other group goes round the other way, so two groups do not
-            // walk one behind the other.
+            // Patrulha (0.8.0): the whole base, not only where people work
+            // now, so the group keeps walking. Every other group goes
+            // round the other way, so two groups do not walk one behind
+            // the other.
             gr.places = basePlaces;
             if (gr.number % 2 == 0) {
                 std::reverse(gr.places.begin(), gr.places.end());
@@ -790,7 +808,23 @@ void patrolsTick(GameWorld* world) {
             }
         }
         int change = domain::SQUAD_KEEP;
-        if (!view.observing && present > 0) {
+        // The Reserva is called out by an enemy inside the base or by a
+        // resident in trouble; in peace it has no goal and nobody is sent.
+        const bool reservePeace = gr.base && foes.empty() && gr.alarms.empty();
+        if (gr.base) {
+            view.reserveCalled = !reservePeace;
+            if (reservePeace && memo.st.goal != domain::GOAL_NONE) {
+                memo.st = domain::SquadState();
+                memo.foeKey.clear();
+                memo.foeRounds = 0;
+                if (!view.observing) {
+                    diag::milestone("RESERVA: nada mais a acudir -- os "
+                                    "guardas voltam ao Quartel (treino e "
+                                    "descanso)");
+                }
+            }
+        }
+        if (!view.observing && present > 0 && !reservePeace) {
             const domain::RoutePoint squadAt(sx / present, sy / present,
                                              sz / present);
             // A patrol that watches a group of people (miners, a house)
@@ -865,7 +899,9 @@ void patrolsTick(GameWorld* world) {
         line.alarms = static_cast<int>(gr.alarms.size());
         line.present = present;
         line.arrived = arrived;
-        if (view.observing || memo.st.goal == domain::GOAL_NONE) {
+        if (reservePeace) {
+            line.state = PATROL_RESERVE;
+        } else if (view.observing || memo.st.goal == domain::GOAL_NONE) {
             line.state = PATROL_WAITING;
         } else if (present == 0) {
             line.state = PATROL_NO_FREE_GUARD;
@@ -882,10 +918,21 @@ void patrolsTick(GameWorld* world) {
         view.lines.push_back(line);
 
         std::ostringstream s;
-        s << "PATRULHA '" << gr.name << "': " << gr.guards << " guarda(s), "
-          << gr.members << " pessoa(s) no grupo, " << gr.places.size()
-          << (gr.walksBase ? " lugar(es) na volta pela base"
-                           : " lugar(es) com gente trabalhando");
+        if (gr.base) {
+            s << "RESERVA: " << gr.guards << " guarda(s) sem patrulha e sem "
+              << "torre"
+              << (reservePeace ? " -- em paz: treino e descanso no Quartel"
+                               : " -- CHAMADA: sai em grupo");
+            if (!foes.empty()) {
+                s << ", " << foes.size() << " inimigo(s) dentro da base";
+            }
+        } else {
+            s << "PATRULHA '" << gr.name << "': " << gr.guards
+              << " guarda(s), " << gr.members << " pessoa(s) no grupo, "
+              << gr.places.size()
+              << (gr.walksBase ? " lugar(es) na volta pela base"
+                               : " lugar(es) com gente trabalhando");
+        }
         if (!gr.alarms.empty()) {
             s << ", " << gr.alarms.size() << " pessoa(s) em apuros";
         }

@@ -101,6 +101,7 @@
     <ClCompile Include="src\domain\Requests.cpp" />
     <ClCompile Include="src\domain\CarrierRoute.cpp" />
     <ClCompile Include="src\domain\HaulPolicy.cpp" />
+    <ClCompile Include="src\domain\BarracksPolicy.cpp" />
     <ClCompile Include="src\domain\HousePolicy.cpp" />
     <ClCompile Include="src\domain\PatrolRoute.cpp" />
     <ClCompile Include="src\domain\VeinList.cpp" />
@@ -112,6 +113,7 @@
     <ClCompile Include="src\probes\LifecycleProbe.cpp" />
     <ClCompile Include="src\features\Staffing.cpp" />
     <ClCompile Include="src\features\Garrison.cpp" />
+    <ClCompile Include="src\features\Barracks.cpp" />
     <ClCompile Include="src\features\Patrols.cpp" />
     <ClCompile Include="src\features\CombatStance.cpp" />
     <ClCompile Include="src\features\Logistics.cpp" />
@@ -144,6 +146,7 @@
     <ClInclude Include="src\domain\Requests.h" />
     <ClInclude Include="src\domain\CarrierRoute.h" />
     <ClInclude Include="src\domain\HaulPolicy.h" />
+    <ClInclude Include="src\domain\BarracksPolicy.h" />
     <ClInclude Include="src\domain\HousePolicy.h" />
     <ClInclude Include="src\domain\PatrolRoute.h" />
     <ClInclude Include="src\domain\VeinList.h" />
@@ -155,6 +158,7 @@
     <ClInclude Include="src\probes\LifecycleProbe.h" />
     <ClInclude Include="src\features\Staffing.h" />
     <ClInclude Include="src\features\Garrison.h" />
+    <ClInclude Include="src\features\Barracks.h" />
     <ClInclude Include="src\features\Patrols.h" />
     <ClInclude Include="src\features\CombatStance.h" />
     <ClInclude Include="src\features\Logistics.h" />

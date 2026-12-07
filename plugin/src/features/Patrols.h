@@ -41,7 +41,10 @@ enum PatrolState {
     PATROL_HELPING = 3,         // going to somebody of the group in trouble
     PATROL_AT_BASE = 4,         // nobody of the group working: at the base
     PATROL_NO_FREE_GUARD = 5,   // every guard is busy, fighting or selected
-    PATROL_ATTACKING = 6        // going to an enemy inside the base
+    PATROL_ATTACKING = 6,       // going to an enemy inside the base
+    PATROL_RESERVE = 7          // the Reserva in peace: nobody is sent
+                                // anywhere by the patrols (features/Barracks
+                                // has them training or resting)
 };
 
 // One patrolled group, for the menu.
@@ -59,13 +62,21 @@ struct PatrolLine {
                    arrived(0), state(PATROL_WAITING) {}
 };
 
+// The target of the line of the Reserva (glossary): the guards with no
+// patrol and no turret. Not a target the player picks, so it is never
+// stored.
+static const char* const PATROL_RESERVE_TARGET = "base";
+
 struct PatrolsView {
     bool known;             // false = no round of the patrols ran yet
     bool observing;         // Defesa is not in "Agindo": nobody is sent
     int  guards;            // guards on a round, all groups
     int  enemies;           // enemies on their feet inside the base
+    bool reserveCalled;     // the Reserva is out as a group: an enemy is
+                            // inside the base or a resident is in trouble
     std::vector<PatrolLine> lines;
-    PatrolsView() : known(false), observing(false), guards(0), enemies(0) {}
+    PatrolsView() : known(false), observing(false), guards(0), enemies(0),
+                    reserveCalled(false) {}
 };
 
 // Once per round, inside the Defense area, before the garrison (a turret a
