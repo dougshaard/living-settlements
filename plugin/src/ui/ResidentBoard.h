@@ -28,6 +28,19 @@ void buildResidentBoard(MyGUI::Gui* gui, MyGUI::Widget* page, float x,
 typedef void (*BoardChangedFn)();
 void setResidentBoardChanged(BoardChangedFn fn);
 
+// What the board shows (glossary: Papel, Casa, Profissao, Patrulha).
+//   BOARD_RESIDENTS: everyone; a column per role, per house with a function
+//     and per profession. This is the Moradores page.
+//   BOARD_PATROLS: only the people with the role Guarda; the first column is
+//     the garrison of the base, the others the groups a guard may watch on a
+//     round (the Mineradores, the Refinadores, the people of each house). A
+//     drop gives the guard that round.
+enum BoardMode {
+    BOARD_RESIDENTS = 0,
+    BOARD_PATROLS = 1
+};
+void setResidentBoardMode(BoardMode mode);
+
 // Shows or hides the board. Hiding also ends a drag in course.
 void showResidentBoard(bool visible);
 

@@ -223,7 +223,7 @@ TER_UNFINISHED	Em obra (com Trabalho ligado, o mod põe construtores; o material
 RQ_REFUSED	você recusou esta viagem; em Observando ela não volta nesta sessão	you refused this trip; while Observing it does not come back in this session
 RQ_STUCK	PRECISA DE VOCÊ: há {0} em depósito e a estação segue vazia; veja se ela tem operador	NEEDS YOU: {0} in storage and the station stays empty; check that it has an operator
 RQ_E_GAVE_WAY	cancelado: a lista encheu e um pedido crítico entrou no lugar	cancelled: the list was full and a critical request took its place
-BOARD_HINT	Arraste o retrato para a coluna de um papel ou de uma casa; clique no retrato para ver os cargos. Livre: Trabalho, Defesa e Saúde podem usar. Coluna de casa: a pessoa mora lá e o papel vem da função da casa. Fora do mod: ninguém mexe.	Drag the portrait to the column of a role or of a house; click a portrait to see its jobs. Free: Work, Defense and Health may use the person. House column: the person lives there and the role comes from the function of the house. Outside the mod: nobody touches.
+BOARD_HINT	Arraste o retrato para a coluna de um papel, de uma casa ou de uma profissão; clique nele para ver os cargos. Casa: mora lá e o papel vem da função. Minerador e Refinador (últimas colunas, botão colunas >): trabalham sem casa. Fora do mod: ninguém mexe.	Drag the portrait to the column of a role, a house or a profession; click it to see its jobs. House: lives there and the role comes from its function. Miner and Refiner (last columns, button columns >): work with no house. Outside the mod: nobody touches.
 BOARD_COL	{0} ({1})	{0} ({1})
 BOARD_COL_MORE	{0} ({1}) >	{0} ({1}) >
 BOARD_DROP_HERE	(arraste aqui)	(drop here)
@@ -275,6 +275,8 @@ WHY_BUILDER_HOME	mora numa casa de Obras, construção {0}	lives in a Builders h
 WHY_SITE	{1} obra(s) esperando, construção {0}; o cargo sai quando não houver obra	{1} site(s) waiting, construction {0}; the job goes when no site is left
 WHY_HOUSE	estação da casa onde mora, habilidade {0}, já tem {1} cargo(s)	station of the house they live in, skill {0}, already has {1} job(s)
 WHY_HOUSE_NOSKILL	estação da casa onde mora, já tem {0} cargo(s)	station of the house they live in, already has {0} job(s)
+WHY_TRADE	estação da profissão da pessoa, habilidade {0}, já tem {1} cargo(s)	station of the person's profession, skill {0}, already has {1} job(s)
+WHY_TRADE_NOSKILL	estação da profissão da pessoa, já tem {0} cargo(s)	station of the person's profession, already has {0} job(s)
 JOB_BUILDER	construir as obras da base	build the construction sites of the base
 CAR_BACKPACK	 - com mochila	 - with backpack
 CAR_NO_BACKPACK	 - sem mochila	 - no backpack
@@ -286,3 +288,21 @@ HOUSE_SEL_COVERED	 Enquanto isso, {0} vaga(s) da casa estão com gente de fora.	
 WORK_DEMAND	Casas pedindo moradores: {0}	Houses asking for residents: {0}
 WORK_DEMAND_ITEM	{0} (faltam {1})	{0} ({1} missing)
 COL_HOUSE_DEMAND	Casas pedindo moradores: {0}. Veja a página Casas.	Houses asking for residents: {0}. See the Houses page.
+PROF_MINER	Minerador	Miner
+PROF_REFINER	Refinador	Refiner
+WORK_PROFS	Profissões: {0} minerador(es), {1} refinador(es)	Professions: {0} miner(s), {1} refiner(s)
+PATROL_COL_BASE	Guarnição	Garrison
+PATROL_COL_MINERS	Mineradores	Miners
+PATROL_COL_REFINERS	Refinadores	Refiners
+PATROL_TITLE	Patrulhas: {0} de {1} guarda(s) em ronda	Patrols: {0} of {1} guard(s) on a round
+PATROL_HINT	Arraste um Guarda para o grupo que ele vigia. Ele faz a ronda pelos lugares onde o grupo trabalha e fica por perto, sem seguir ninguém. Guarnição: fica com as torres. As rondas só andam com a Defesa em Agindo.	Drag a Guard to the group to watch. The guard walks a round through the places where the group works and stays near, without following anyone. Garrison: stays with the turrets. Rounds only move while Defense is Acting.
+PATROL_NO_GUARDS	Nenhum Guarda ainda. Em Moradores, arraste alguém para a coluna Guarda; depois volte aqui para escolher a ronda.	No Guard yet. In Residents, drag someone to the Guard column; then come back here to choose the round.
+PATROL_SEL_NONE	Arraste o retrato de um guarda para a coluna do grupo que ele vai vigiar.	Drag the portrait of a guard to the column of the group to watch.
+PATROL_BACK	< Defesa	< Defense
+DEF_PATROLS_BTN	Patrulhas ({0})	Patrols ({0})
+DEF_PATROLS_NONE	Rondas: nenhuma. O botão Patrulhas põe guardas para vigiar quem trabalha.	Rounds: none. The Patrols button puts guards to watch the people who work.
+DEF_PATROLS_WAIT	Rondas: {0} guarda(s) escolhido(s); esperando a próxima rodada.	Rounds: {0} guard(s) chosen; waiting for the next round.
+DEF_PATROL_LINE	Ronda {0}: {1} guarda(s), {2} lugar(es)	Round {0}: {1} guard(s), {2} place(s)
+DEF_PATROL_MEMBERS	, {0} pessoa(s) no grupo	, {0} people in the group
+DEF_PATROL_ALARM	 - {0} em apuros	 - {0} in trouble
+DEF_PATROL_OBSERVING	Defesa em Observando: os guardas não são enviados às rondas.	Defense is Observing: the guards are not sent on the rounds.

@@ -35,6 +35,7 @@
 #include "features/Construction.h"
 #include "features/Houses.h"
 #include "features/Logistics.h"
+#include "features/Patrols.h"
 
 #include <kenshi/Enums.h>            // JOB_MEDIC, USE_TURRET
 #include <kenshi/util/hand.h>
@@ -216,6 +217,10 @@ MyGUI::Button*  g_resMode = 0;             // board <-> list
 int             g_resPage = 0;
 bool            g_resVetoView = false;
 bool            g_resBoardView = true;     // the board is the first view
+// The Patrulhas view (glossary: Patrulha): the same page and the same board,
+// with only the guards and one column per round. Opened from Defesa.
+bool            g_resPatrolView = false;
+MyGUI::Button*  g_defPatrols = 0;          // on the Defesa page
 
 // ---- the four area pages ----
 struct AreaPage {
@@ -386,6 +391,9 @@ std::string whyText(const core::Why& w) {
         case core::WHY_HOUSE_STATION:
             return w.a >= 0 ? trf(T_WHY_HOUSE, num(w.a), num(w.b))
                             : trf(T_WHY_HOUSE_NOSKILL, num(w.b));
+        case core::WHY_TRADE_STATION:
+            return w.a >= 0 ? trf(T_WHY_TRADE, num(w.a), num(w.b))
+                            : trf(T_WHY_TRADE_NOSKILL, num(w.b));
         default:
             return std::string();
     }
@@ -620,11 +628,33 @@ std::string workContent() {
     if (!demand.empty()) {
         addLine(text, trf(T_WORK_DEMAND, demand));
     }
+    // Profissoes (glossary): how many miners and refiners the base has.
+    int miners = 0;
+    int refiners = 0;
+    {
+        const std::vector<core::RosterEntry>& r = core::roster();
+        for (size_t i = 0; i < r.size(); ++i) {
+            if (!r[i].h.isValid()) {
+                continue;
+            }
+            const int prof = core::professionOfHand(r[i].h);
+            if (prof == domain::PROF_MINER) {
+                ++miners;
+            } else if (prof == domain::PROF_REFINER) {
+                ++refiners;
+            }
+        }
+    }
+    const bool profLine = miners + refiners > 0;
+    if (profLine) {
+        addLine(text, trf(T_WORK_PROFS, num(miners), num(refiners)));
+    }
     // Stations that need attention first (a free slot, or stopped).
     int shown = 0;
     const int n = static_cast<int>(v.stations.size());
     // Room for the lines above.
-    const int stationLines = STATION_LINES - 2 - (demand.empty() ? 0 : 1);
+    const int stationLines = STATION_LINES - 2 - (demand.empty() ? 0 : 1)
+                             - (profLine ? 1 : 0);
     for (int pass = 0; pass < 2; ++pass) {
         for (int i = 0; i < n && shown < stationLines; ++i) {
             const features::StationLine& s = v.stations[i];
@@ -658,6 +688,37 @@ std::string workContent() {
     return text;
 }
 
+// Guards the player put on a round (from the state of the mod: it is right
+// even before the next round of the game).
+int guardsOnPatrol() {
+    const std::vector<core::RosterEntry>& r = core::roster();
+    int n = 0;
+    for (size_t i = 0; i < r.size(); ++i) {
+        if (r[i].h.isValid() && r[i].role == core::ROLE_GUARD
+            && !core::patrolOfHand(r[i].h).empty()) {
+            ++n;
+        }
+    }
+    return n;
+}
+
+// "Mineradores", "Refinadores" or the label of the house.
+std::string patrolGroupLabel(const features::PatrolLine& p) {
+    int prof = 0;
+    std::string houseKey;
+    if (core::patrolTargetIsProfession(p.target, prof)) {
+        return tr(prof == domain::PROF_MINER ? T_PATROL_COL_MINERS
+                                             : T_PATROL_COL_REFINERS);
+    }
+    if (core::patrolTargetIsHouse(p.target, houseKey)) {
+        const std::string label = houseLabel(houseKey);
+        if (!label.empty()) {
+            return label;
+        }
+    }
+    return plain(p.name);
+}
+
 std::string defenseContent() {
     const features::BaseSurveyView& v = features::baseSurvey();
     if (!v.known) {
@@ -666,10 +727,42 @@ std::string defenseContent() {
     std::string text;
     addLine(text, trf(T_DEF_SUMMARY, num(static_cast<int>(v.turrets.size())),
                       num(v.turretsManned)));
+    // The rounds (glossary: Patrulha).
+    const features::PatrolsView& pv = features::patrolsView();
+    int patrolLines = 0;
+    if (guardsOnPatrol() == 0) {
+        addLine(text, tr(T_DEF_PATROLS_NONE));
+        patrolLines = 1;
+    } else if (!pv.known || pv.lines.empty()) {
+        addLine(text, trf(T_DEF_PATROLS_WAIT, num(guardsOnPatrol())));
+        patrolLines = 1;
+    } else {
+        for (size_t i = 0; i < pv.lines.size() && i < 3; ++i) {
+            const features::PatrolLine& p = pv.lines[i];
+            std::string line = trf(T_DEF_PATROL_LINE, patrolGroupLabel(p),
+                                   num(p.guards), num(p.places))
+                               + trf(T_DEF_PATROL_MEMBERS, num(p.members));
+            if (p.alarms > 0) {
+                line += trf(T_DEF_PATROL_ALARM, num(p.alarms));
+            }
+            addLine(text, line);
+            ++patrolLines;
+        }
+        if (pv.lines.size() > 3) {
+            addLine(text, trf(T_MORE_LINES,
+                              num(static_cast<int>(pv.lines.size()) - 3)));
+            ++patrolLines;
+        }
+        if (pv.observing) {
+            addLine(text, tr(T_DEF_PATROL_OBSERVING));
+            ++patrolLines;
+        }
+    }
     int shown = 0;
     const int n = static_cast<int>(v.turrets.size());
+    const int turretLines = 8 - patrolLines;   // room for the lines above
     for (int pass = 0; pass < 2; ++pass) {   // empty turrets first
-        for (int i = 0; i < n && shown < 7; ++i) {
+        for (int i = 0; i < n && shown < turretLines; ++i) {
             const features::TurretLine& t = v.turrets[i];
             if (t.gunner.empty() != (pass == 0)) {
                 continue;
@@ -828,7 +921,16 @@ void onNav(MyGUI::Widget* sender) {
             break;
         }
     }
+    g_resPatrolView = false;   // "Moradores" on the left opens the residents
     g_giveBackArmed = false;   // a confirmation does not survive leaving
+    repaint();
+}
+
+// Defesa -> the Patrulhas view (the board of the guards).
+void onOpenPatrols(MyGUI::Widget* /*sender*/) {
+    g_resPatrolView = true;
+    g_resVetoView = false;
+    g_current = PAGE_RESIDENTS;
     repaint();
 }
 
@@ -937,15 +1039,26 @@ void onResidentNav(MyGUI::Widget* sender) {
     repaint();
 }
 
+// In the Patrulhas view this button is "Ver moradores".
 void onResidentView(MyGUI::Widget* /*sender*/) {
-    g_resVetoView = !g_resVetoView;
+    if (g_resPatrolView) {
+        g_resPatrolView = false;
+    } else {
+        g_resVetoView = !g_resVetoView;
+    }
     g_resPage = 0;
     repaint();
 }
 
-// Board of portraits <-> the list with one button per person.
+// Board of portraits <-> the list with one button per person. In the
+// Patrulhas view this button goes back to Defesa.
 void onResidentMode(MyGUI::Widget* /*sender*/) {
-    g_resBoardView = !g_resBoardView;
+    if (g_resPatrolView) {
+        g_resPatrolView = false;
+        g_current = PAGE_DEFENSE;
+    } else {
+        g_resBoardView = !g_resBoardView;
+    }
     g_resPage = 0;
     repaint();
 }
@@ -1209,6 +1322,11 @@ void buildArea(MyGUI::Widget* page, int a) {
     AreaPage& p = g_area[a];
     const bool logistics = (a == core::AREA_LOGISTICS);
     p.title = makeLine(page, 0.0f, 0.00f, 1.0f, 0.07f, true);
+    if (a == core::AREA_DEFENSE) {
+        // At the right of the title: opens the Patrulhas view.
+        g_defPatrols = makeButton(page, SKIN_BUTTON, 0.68f, 0.00f, 0.32f,
+                                  0.07f, onOpenPatrols);
+    }
     for (int s = 0; s < 3; ++s) {
         p.state[s] = makeButton(page, SKIN_TOGGLE, 0.34f * s, 0.08f, 0.32f,
                                 0.07f, onAreaState);
@@ -1684,22 +1802,56 @@ void paintResidentsBoard() {
     }
 }
 
+// The Patrulhas view: the board, with only the guards and the rounds.
+void paintPatrolBoard() {
+    const std::vector<core::RosterEntry>& r = core::roster();
+    int guards = 0;
+    for (size_t i = 0; i < r.size(); ++i) {
+        if (r[i].h.isValid() && r[i].role == core::ROLE_GUARD) {
+            ++guards;
+        }
+    }
+    setText(g_resTitle, trf(T_PATROL_TITLE, num(guardsOnPatrol()),
+                            num(guards)));
+    setPara(g_resHint, tr(guards == 0 ? T_PATROL_NO_GUARDS : T_PATROL_HINT));
+    for (int i = 0; i < RESIDENT_ROWS; ++i) {
+        g_resRowHand[i] = hand();
+        g_resRowName[i].clear();
+        g_resRowHasVeto[i] = false;
+        show(g_resName[i], false);
+        show(g_resVetoText[i], false);
+        show(g_resRole[i], false);
+        show(g_resGive[i], false);
+    }
+    show(g_resAll, false);
+    show(g_resNone, false);
+    setCaption(g_resView, tr(T_RES_SHOW_PEOPLE));
+    if (g_current == PAGE_RESIDENTS) {
+        paintResidentBoard();
+    }
+}
+
 void paintResidents() {
     setCaption(g_resPrev, tr(T_RES_PREV));
     setCaption(g_resNext, tr(T_RES_NEXT));
     setCaption(g_resAll, tr(T_RES_ALL));
     setCaption(g_resNone, tr(T_RES_NONE));
-    const bool board = g_resBoardView && !g_resVetoView;
+    const bool patrol = g_resPatrolView;
+    const bool board = patrol || (g_resBoardView && !g_resVetoView);
+    setResidentBoardMode(patrol ? BOARD_PATROLS : BOARD_RESIDENTS);
     // Off the page the board is hidden too: that also ends a drag whose
     // release would never come (the menu changed page by itself).
     showResidentBoard(board && g_current == PAGE_RESIDENTS);
     show(g_resPrev, !board);
     show(g_resNext, !board);
     show(g_resPageLabel, !board);
-    show(g_resMode, !g_resVetoView);
-    setCaption(g_resMode, tr(g_resBoardView ? T_RES_SHOW_LIST
-                                            : T_RES_SHOW_BOARD));
-    if (board) {
+    show(g_resMode, patrol || !g_resVetoView);
+    setCaption(g_resMode, tr(patrol ? T_PATROL_BACK
+                                    : (g_resBoardView ? T_RES_SHOW_LIST
+                                                      : T_RES_SHOW_BOARD)));
+    if (patrol) {
+        paintPatrolBoard();
+    } else if (board) {
         paintResidentsBoard();
     } else if (g_resVetoView) {
         paintResidentsVetoes();
@@ -1780,6 +1932,10 @@ void paintArea(int a, const core::GateView& g) {
     const core::Area area = static_cast<core::Area>(a);
     const core::AreaState st = core::areaState(area);
     setText(p.title, tr(NAV_TEXT[PAGE_WORK + a]));
+    if (area == core::AREA_DEFENSE) {
+        setCaption(g_defPatrols, trf(T_DEF_PATROLS_BTN,
+                                     num(guardsOnPatrol())));
+    }
     for (int s = 0; s < 3; ++s) {
         setChoice(p.state[s], tr(stateText(static_cast<core::AreaState>(s))),
                   static_cast<int>(st) == s);
@@ -1981,6 +2137,7 @@ void createMainMenu(MyGUI::Gui* gui) {
     g_houShowSel = false;
     g_resVetoView = false;
     g_resBoardView = true;
+    g_resPatrolView = false;
     g_giveBackArmed = false;
     g_lastPhase = core::PHASE_NO_WORLD;
     // Painted once while visible so every widget has its text, then hidden:

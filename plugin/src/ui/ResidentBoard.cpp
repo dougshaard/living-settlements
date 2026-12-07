@@ -15,9 +15,15 @@
 //   the other places scroll through: one column per house with a function
 //   (in the order the player gave the functions), then Trabalhador,
 //   Carregador, Guarda and Medico (the people with that role and no house).
-// With no house function set the list is the six columns of step 0.6.1.
+//   then Minerador and Refinador (glossary: Profissao): workers with no
+//   house who take only the stations of that trade.
 // A drop on a house column makes the person live there (the role comes from
-// the function); a drop on a role column takes the person out of the house.
+// the function); a drop on a role column takes the person out of the house
+// and out of the profession; a drop on a profession column gives it.
+//
+// The same board is the Patrulhas view (BOARD_PATROLS, opened from Defesa):
+// only the people with the role Guarda, and the columns are the garrison of
+// the base and the groups a guard may watch on a round.
 //
 // Drag, done by hand with three events of MyGUI (mygui/MyGUI_WidgetInput.h):
 //   eventMouseButtonPressed  (:154)  remember who was pressed
@@ -41,6 +47,7 @@
 #include "core/JobLedger.h"
 #include "core/Roster.h"
 #include "core/SaveState.h"
+#include "domain/HousePolicy.h"   // Profession
 
 #include <kenshi/util/hand.h>
 #include <mygui/MyGUI_Gui.h>
@@ -65,16 +72,27 @@ const int BOARD_PINNED = 2;        // "Fora do mod" and "Livre" never scroll
 const int BOARD_ROWS = 8;
 const int DRAG_START_PIXELS = 6;   // less than this is a click, not a drag
 
+enum ColumnKind {
+    COL_ROLE = 0,       // a role
+    COL_HOUSE = 1,      // a house with a function
+    COL_PROF = 2,       // a profession
+    COL_PATROL = 3      // BOARD_PATROLS: a round, or the garrison
+};
+
 // One column of the list behind the board.
 struct Column {
-    bool        house;      // a house with a function; otherwise a role
-    core::Role  role;       // when !house
-    std::string houseKey;   // when house
+    ColumnKind  kind;
+    core::Role  role;       // COL_ROLE
+    std::string houseKey;   // COL_HOUSE
+    int         prof;       // COL_PROF: domain::Profession
+    std::string patrol;     // COL_PATROL: the target; "" = the garrison
     std::string id;         // stable name of the column: its page is kept by it
     std::string caption;    // shown in the header
     std::string logName;    // ASCII, for the log
-    Column() : house(false), role(core::ROLE_FREE) {}
+    Column() : kind(COL_ROLE), role(core::ROLE_FREE), prof(0) {}
 };
+
+BoardMode g_mode = BOARD_RESIDENTS;
 
 TextId roleText(core::Role r) {
     switch (r) {
@@ -96,6 +114,28 @@ Column roleColumn(core::Role r) {
     return c;
 }
 
+Column profColumn(int prof) {
+    Column c;
+    c.kind = COL_PROF;
+    c.prof = prof;
+    c.id = std::string("prof:") + domain::professionLogName(prof);
+    c.caption = tr(prof == domain::PROF_MINER ? T_PROF_MINER
+                                              : T_PROF_REFINER);
+    c.logName = domain::professionLogName(prof);
+    return c;
+}
+
+Column patrolColumn(const std::string& target, const std::string& caption,
+                    const std::string& logName) {
+    Column c;
+    c.kind = COL_PATROL;
+    c.patrol = target;
+    c.id = "patrol:" + target;
+    c.caption = caption;
+    c.logName = logName;
+    return c;
+}
+
 std::vector<Column> g_cols;        // the whole list, rebuilt at every paint
 int g_scroll = 0;                  // first scrolling column on screen
 int g_placeCol[BOARD_COLS] = { 0, 1, 2, 3, 4, 5 };  // column of each place;
@@ -105,22 +145,40 @@ std::map<std::string, int> g_pageOf;   // column id -> page of that column
 // Rebuilds the list of columns from the state of the mod.
 void rebuildColumns() {
     g_cols.clear();
-    g_cols.push_back(roleColumn(core::ROLE_OUTSIDE));
-    g_cols.push_back(roleColumn(core::ROLE_FREE));
     const std::vector<core::HouseRecord> houses = core::houseRecords();
-    for (size_t i = 0; i < houses.size(); ++i) {
-        Column c;
-        c.house = true;
-        c.houseKey = houses[i].key;
-        c.id = "house:" + houses[i].key;
-        c.caption = houseLabelAt(houses, i);
-        c.logName = houseLogLabelAt(houses, i);
-        g_cols.push_back(c);
+    if (g_mode == BOARD_PATROLS) {
+        g_cols.push_back(patrolColumn(std::string(), tr(T_PATROL_COL_BASE),
+                                      "guarnicao"));
+        g_cols.push_back(patrolColumn(
+            core::patrolTargetOfProfession(domain::PROF_MINER),
+            tr(T_PATROL_COL_MINERS), "Mineradores"));
+        g_cols.push_back(patrolColumn(
+            core::patrolTargetOfProfession(domain::PROF_REFINER),
+            tr(T_PATROL_COL_REFINERS), "Refinadores"));
+        for (size_t i = 0; i < houses.size(); ++i) {
+            g_cols.push_back(patrolColumn(
+                core::patrolTargetOfHouse(houses[i].key),
+                houseLabelAt(houses, i), houseLogLabelAt(houses, i)));
+        }
+    } else {
+        g_cols.push_back(roleColumn(core::ROLE_OUTSIDE));
+        g_cols.push_back(roleColumn(core::ROLE_FREE));
+        for (size_t i = 0; i < houses.size(); ++i) {
+            Column c;
+            c.kind = COL_HOUSE;
+            c.houseKey = houses[i].key;
+            c.id = "house:" + houses[i].key;
+            c.caption = houseLabelAt(houses, i);
+            c.logName = houseLogLabelAt(houses, i);
+            g_cols.push_back(c);
+        }
+        g_cols.push_back(roleColumn(core::ROLE_WORKER));
+        g_cols.push_back(roleColumn(core::ROLE_CARRIER));
+        g_cols.push_back(roleColumn(core::ROLE_GUARD));
+        g_cols.push_back(roleColumn(core::ROLE_MEDIC));
+        g_cols.push_back(profColumn(domain::PROF_MINER));
+        g_cols.push_back(profColumn(domain::PROF_REFINER));
     }
-    g_cols.push_back(roleColumn(core::ROLE_WORKER));
-    g_cols.push_back(roleColumn(core::ROLE_CARRIER));
-    g_cols.push_back(roleColumn(core::ROLE_GUARD));
-    g_cols.push_back(roleColumn(core::ROLE_MEDIC));
 
     const int total = static_cast<int>(g_cols.size());
     const int window = BOARD_COLS - BOARD_PINNED;
@@ -223,23 +281,47 @@ void endDrag() {
     lightColumn(-1);
 }
 
+// Is this person on the board in the mode it is in?
+bool onBoard(const hand& h) {
+    return g_mode != BOARD_PATROLS
+        || core::roleOfHand(h) == core::ROLE_GUARD;
+}
+
 // Column of the list a person belongs to: the house the person lives in,
-// otherwise the role.
+// otherwise the profession, otherwise the role. In the Patrulhas view: the
+// round the guard is on (the garrison when none, or when the group is gone).
 int columnOfHand(const hand& h) {
+    if (g_mode == BOARD_PATROLS) {
+        const std::string target = core::patrolOfHand(h);
+        for (size_t c = 0; c < g_cols.size(); ++c) {
+            if (g_cols[c].kind == COL_PATROL && g_cols[c].patrol == target) {
+                return static_cast<int>(c);
+            }
+        }
+        return 0;
+    }
     if (!core::isResidentHand(h)) {
         return 0;
     }
     const std::string home = core::homeOfHand(h);
     if (!home.empty()) {
         for (size_t c = 0; c < g_cols.size(); ++c) {
-            if (g_cols[c].house && g_cols[c].houseKey == home) {
+            if (g_cols[c].kind == COL_HOUSE && g_cols[c].houseKey == home) {
+                return static_cast<int>(c);
+            }
+        }
+    }
+    const int prof = core::professionOfHand(h);
+    if (prof != domain::PROF_NONE) {
+        for (size_t c = 0; c < g_cols.size(); ++c) {
+            if (g_cols[c].kind == COL_PROF && g_cols[c].prof == prof) {
                 return static_cast<int>(c);
             }
         }
     }
     const core::Role role = core::roleOfHand(h);
     for (size_t c = 0; c < g_cols.size(); ++c) {
-        if (!g_cols[c].house && g_cols[c].role == role) {
+        if (g_cols[c].kind == COL_ROLE && g_cols[c].role == role) {
             return static_cast<int>(c);
         }
     }
@@ -289,14 +371,24 @@ void dropOn(int place) {
     }
     rebuildColumns();    // the state may have changed during the drag
     const int col = g_placeCol[place];
+    if (!onBoard(h)) {
+        return;          // not a guard any more (Patrulhas view)
+    }
     const int from = columnOfHand(h);
     if (col < 0 || col == from) {
         return;
     }
     const Column to = g_cols[col];
-    diag::milestone("QUADRO: \"" + name + "\" arrastado de '"
+    diag::milestone(std::string(g_mode == BOARD_PATROLS ? "PATRULHAS" : "QUADRO")
+                    + ": \"" + name + "\" arrastado de '"
                     + g_cols[from].logName + "' para '" + to.logName + "'");
-    if (to.house) {
+    if (to.kind == COL_PATROL) {
+        // The round of the guard; "" = back to the garrison of the base.
+        core::setPatrolHand(h, to.patrol, name.c_str());
+    } else if (to.kind == COL_PROF) {
+        // A worker with no house, for the stations of that trade only.
+        core::setProfessionHand(h, to.prof, name.c_str());
+    } else if (to.kind == COL_HOUSE) {
         // Lives there from now on; the role comes from the function.
         core::moveToHouse(h, to.houseKey, name.c_str());
     } else if (to.role == core::ROLE_OUTSIDE) {
@@ -304,9 +396,10 @@ void dropOn(int place) {
             core::toggleResidentHand(h, name.c_str());
         }
     } else {
-        // A role column: out of the house, with that role. Creates the
-        // record of the resident when the person had none.
+        // A role column: out of the house and of the profession, with that
+        // role. Creates the record of the resident when the person had none.
         core::leaveHouseHand(h, name.c_str());
+        core::setProfessionHand(h, domain::PROF_NONE, name.c_str());
         core::setRoleHand(h, to.role, name.c_str());
     }
     g_selHand = h;       // who was moved stays selected
@@ -455,6 +548,24 @@ void setResidentBoardChanged(BoardChangedFn fn) {
     g_changed = fn;
 }
 
+void setResidentBoardMode(BoardMode mode) {
+    if (mode == g_mode) {
+        return;
+    }
+    if (g_pressed) {
+        endDrag();
+    }
+    g_mode = mode;
+    g_scroll = 0;
+    g_selHand = hand();
+    g_selName.clear();
+    for (int c = 0; c < BOARD_COLS; ++c) {
+        for (int r = 0; r < BOARD_ROWS; ++r) {
+            g_tileShown[c][r] = hand();   // every portrait is asked again
+        }
+    }
+}
+
 void buildResidentBoard(MyGUI::Gui* gui, MyGUI::Widget* page, float x,
                         float y, float w, float h) {
     g_board = 0;
@@ -566,7 +677,7 @@ void paintResidentBoard() {
     std::vector<std::vector<int> > inList(g_cols.size());
     bool selAlive = false;
     for (size_t i = 0; i < roster.size(); ++i) {
-        if (!roster[i].h.isValid()) {
+        if (!roster[i].h.isValid() || !onBoard(roster[i].h)) {
             continue;
         }
         inList[columnOfHand(roster[i].h)].push_back(static_cast<int>(i));
@@ -651,10 +762,14 @@ void paintResidentBoard() {
         if (g_selGive != 0) {
             g_selGive->setCaption(tr(T_RES_GIVEBACK));
         }
-        show(g_selGive, jobs > 0);
+        // Giving back takes the person out of the mod: a thing of the
+        // Moradores view only.
+        show(g_selGive, jobs > 0 && g_mode == BOARD_RESIDENTS);
     } else {
         if (g_selText != 0) {
-            g_selText->setCaption(tr(T_BOARD_SEL_NONE));
+            g_selText->setCaption(tr(g_mode == BOARD_PATROLS
+                                         ? T_PATROL_SEL_NONE
+                                         : T_BOARD_SEL_NONE));
         }
         show(g_selGive, false);
     }
