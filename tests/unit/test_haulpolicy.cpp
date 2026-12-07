@@ -39,6 +39,24 @@ static void testArrived() {
     CHECK(HAUL_NEAR_UNITS > HAUL_ARRIVE_UNITS);
 }
 
+// A vein has no "full" state the mod can read: ore that stands there for a
+// minute is ore nobody is taking.
+static void testStandsStill() {
+    CHECK(!standsStill(5, 0));
+    CHECK(!standsStill(5, DRAIN_STILL_ROUNDS - 1));
+    CHECK(standsStill(5, DRAIN_STILL_ROUNDS));
+    CHECK(standsStill(5, DRAIN_STILL_ROUNDS + 40));
+    // One or two units: not worth a trip, however long they lie there.
+    CHECK(!standsStill(DRAIN_MIN_UNITS - 1, 100));
+    CHECK(standsStill(DRAIN_MIN_UNITS, DRAIN_STILL_ROUNDS));
+    CHECK(!standsStill(0, 100));
+    // The owner's vein, miners on it, a storage for iron far away: the
+    // game leaves it to the miner, the miner does not go -- after a minute
+    // the carriers take it.
+    CHECK(!shouldDrain(5, standsStill(5, 2), true, 2));
+    CHECK(shouldDrain(5, standsStill(5, DRAIN_STILL_ROUNDS), true, 2));
+}
+
 static void testDrain() {
     // Nothing standing there: nothing to carry.
     CHECK(!shouldDrain(0, false, false, 0));
@@ -95,6 +113,7 @@ static void testInput() {
 int main() {
     testArrived();
     testDrain();
+    testStandsStill();
     testStore();
     testInput();
     std::cout << "test_haulpolicy: " << g_checks << " verificacoes, "

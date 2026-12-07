@@ -30,6 +30,10 @@ bool shouldDrain(int units, bool full, bool itemStorageHasRoom,
     return units >= DRAIN_MIN_UNITS;
 }
 
+bool standsStill(int units, unsigned long roundsSame) {
+    return units >= DRAIN_MIN_UNITS && roundsSame >= DRAIN_STILL_ROUNDS;
+}
+
 int storeTier(bool hasRoom, bool madeForItem, bool keepsItem) {
     if (!hasRoom) {
         return STORE_NONE;

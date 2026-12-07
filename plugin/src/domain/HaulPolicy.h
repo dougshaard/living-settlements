@@ -56,6 +56,16 @@ static const int DRAIN_BATCH_MAX = 20;   // units per trip (the weight the
 bool shouldDrain(int units, bool full, bool itemStorageHasRoom,
                  int operators);
 
+// A natural vein keeps the ore in itself (five units in the base game, ten
+// of stone) and nobody mines it while it is full; the miner carries the ore
+// away only to a storage made for it, within a distance the game does not
+// tell (players' reports, Steam forum, 2018-2022). The game gives the mod no
+// "full" state for a vein, so: the same units, DRAIN_MIN_UNITS or more,
+// standing there for DRAIN_STILL_ROUNDS rounds (a minute) = nobody is taking
+// it, and it counts as full.
+static const unsigned long DRAIN_STILL_ROUNDS = 6;
+bool standsStill(int units, unsigned long roundsSame);
+
 // ---- where a load goes ----
 enum StoreTier {
     STORE_NONE = 0,         // no room, or not a place for it

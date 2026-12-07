@@ -202,6 +202,13 @@ std::map<std::string, unsigned long> g_noDirect;
 std::vector<Stranded> g_stranded;
 // What the log said last about product standing with no storage for it.
 std::string g_drainNoRoomLogged;
+// A vein (a producer the game gives no "full" state for): the units of its
+// product, and the round they were first seen at that number.
+struct StillMemo {
+    int           units;
+    unsigned long since;
+};
+std::map<std::string, StillMemo> g_still;
 ls::domain::Debouncer g_blockedDeb(HAUL_BLOCKED_DEBOUNCE);
 std::vector<LogisticsNotice> g_notices;
 LogisticsView g_view;
@@ -709,6 +716,7 @@ void coldReset(const char* why) {
     g_noDirect.clear();
     g_stranded.clear();
     g_drainNoRoomLogged.clear();
+    g_still.clear();
     // A one-shot click belongs to the world it was clicked in.
     core::runSwitchesMutable().haulOnce = false;
     publishView(false);
@@ -1122,7 +1130,8 @@ void readScan(PlayerInterface* pl, TownBase* town, bool allowJobs, BaseScan& sca
         }
         // A vein the game gives no "product" for: what lies in it is the
         // ore -- the item with the most units.
-        const bool guessProduct = !sb.storage && sb.outside
+        // (handText: every natural vein has it, in the town or outside.)
+        const bool guessProduct = !sb.storage && !sb.handText.empty()
             && sb.productSid.empty();
         std::map<std::string, int> lying;
         std::map<std::string, GameData*> lyingGD;
@@ -1159,6 +1168,25 @@ void readScan(PlayerInterface* pl, TownBase* town, bool allowJobs, BaseScan& sca
                         scan.itemGD[l->first] = gd;
                     }
                 }
+            }
+        }
+        if (!sb.storage && sb.pb == 0) {
+            // A vein keeps its ore in itself and stops when it is full, and
+            // the game gives no "full" state for it: no room for one more
+            // unit, or the same units standing there for a minute
+            // (domain::standsStill).
+            if (sb.productSid.empty() || sb.productUnits <= 0) {
+                g_still.erase(sb.uid);
+            } else {
+                StillMemo& m = g_still[sb.uid];
+                if (m.since == 0 || m.units != sb.productUnits) {
+                    m.units = sb.productUnits;
+                    m.since = g_round;
+                }
+                GameData* pgd = scan.itemGD[sb.productSid];
+                sb.full = ls::domain::standsStill(sb.productUnits,
+                                                  g_round - m.since)
+                    || (pgd != 0 && !sb.inv->hasRoomForItem(pgd));
             }
         }
         if (sb.storage) {
@@ -1870,7 +1898,10 @@ bool planDrain(PlayerInterface* pl, core::CoordMode mode,
                                       std::string(), tier, itemRoom, busy);
         // "Full" only after it stayed full for a few rounds: with a storage
         // made for the product the operator empties it by itself.
-        const bool full = sb.full && g_blockedDeb.isStable(sb.uid);
+        // (A vein has no state to flicker: readScan already waited.)
+        const bool full = sb.pb != 0
+            ? (sb.full && g_blockedDeb.isStable(sb.uid))
+            : sb.full;
         if (!ls::domain::shouldDrain(avail, full, itemRoom, sb.operators)) {
             continue;
         }
