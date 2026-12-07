@@ -40,3 +40,6 @@ docs/
 HANDOFF.md
 tools/docs/
 tests/unit/verify_logic_mirror.py
+
+# pacote montado (dist\LivingSettlements-<versao>\ e o .zip)
+dist/
