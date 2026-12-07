@@ -63,8 +63,19 @@ static const int    PATROL_PLACE_KEEP_ROUNDS = 6; // a place stays in the round
                                               // this long after the last
                                               // person left it (~1 min)
 
+static const int    PATROL_DOWN_ROUNDS = 6;   // a person lying knocked out
+                                              // in the open calls the group
+                                              // for this long (~1 min)
+
 // Squared distance on the ground.
 double groundDist2(const RoutePoint& a, const RoutePoint& b);
+
+// Somebody of the group is down in the open: is that still a call for the
+// group? Only for the first PATROL_DOWN_ROUNDS rounds: the group goes
+// there, stays a while and returns to its round, instead of standing beside
+// a person who may lie there for minutes (play session of 0.7.1). A person
+// who is FIGHTING always calls the group; that is not asked here.
+bool downIsAlarm(unsigned long roundsDown);
 
 // Adds a work spot to the places of the route. Returns the index of the
 // place it is part of: a place already within PATROL_MERGE of it, or the

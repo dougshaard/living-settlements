@@ -192,7 +192,9 @@ void RequestBook::resolveOne(std::size_t index, const BaseFacts& facts,
             r.sourceKey = s.key;
             r.sourceName = s.name;
             done = true;
-            if (facts.storageRoom.count(r.itemKey) == 0) {
+            if (facts.storageRoom.count(r.itemKey) == 0
+                && facts.directRoom.count(requestKey(r.ownerKey, r.itemKey))
+                       == 0) {
                 newState = RQ_NEEDS_YOU;
                 r.resolver = RV_PLAYER;
                 r.reason = RR_NO_STORAGE_ROOM;

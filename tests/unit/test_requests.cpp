@@ -65,6 +65,39 @@ static const Request* get(const RequestBook& b, const std::string& owner,
     return b.findByOwnerItem(owner, item);
 }
 
+// ---- Entrega direta (glossary): with no storage for the item, a source is
+// still a trip when the station that asked takes the item itself -- and
+// only for that station. ----
+static void testDirectRoom() {
+    RequestBook b;
+    BaseFacts f = base();
+    f.needs.push_back(need("millA", "wheat", true));
+    f.needs.push_back(need("millB", "wheat", true));
+    addOwners(f);
+    f.sources.push_back(source("chest", "wheat", 40, true));
+    f.directRoom.insert(requestKey("millA", "wheat"));
+    b.sync(f, 1);
+    const Request* ra = get(b, "millA", "wheat");
+    const Request* rb = get(b, "millB", "wheat");
+    CHECK(ra != 0);
+    CHECK(rb != 0);
+    if (ra != 0 && rb != 0) {
+        CHECK_EQ(ra->state, static_cast<int>(RQ_READY));
+        CHECK_EQ(ra->reason, static_cast<int>(RR_SOURCE_FOUND));
+        CHECK_EQ(rb->state, static_cast<int>(RQ_NEEDS_YOU));
+        CHECK_EQ(rb->reason, static_cast<int>(RR_NO_STORAGE_ROOM));
+    }
+    // The station stops taking it: its request needs the player too.
+    f.directRoom.clear();
+    b.sync(f, 2);
+    ra = get(b, "millA", "wheat");
+    CHECK(ra != 0);
+    if (ra != 0) {
+        CHECK_EQ(ra->state, static_cast<int>(RQ_NEEDS_YOU));
+        CHECK_EQ(ra->reason, static_cast<int>(RR_NO_STORAGE_ROOM));
+    }
+}
+
 // ---- 1. A need becomes a request; nothing in the base -> needs you. ----
 static void testNobodyMakesIt() {
     RequestBook b;
@@ -566,6 +599,7 @@ int main() {
     testTripAndEnds();
     testEndsAndCaps();
     testRefusedStuckAndCap();
+    testDirectRoom();
     std::cout << "test_requests: " << g_checks << " verificacoes, "
               << g_fails << " falha(s)\n";
     return g_fails == 0 ? 0 : 1;

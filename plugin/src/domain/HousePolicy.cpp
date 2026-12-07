@@ -102,6 +102,24 @@ bool isOreResource(int worldResource) {
         || worldResource == WORLD_RES_CARBON;
 }
 
+bool mayTakeOddJob(int profession, int jobsHeld, bool tradeHasFreeSlot,
+                   int stationTrade, bool stationHasHouse) {
+    if (clampProfession(profession) == PROF_NONE) {
+        return false;   // no profession: an ordinary floating person
+    }
+    if (stationHasHouse || stationTrade != TRADE_NONE) {
+        return false;   // only the common stations
+    }
+    return jobsHeld == 0 && !tradeHasFreeSlot;
+}
+
+bool oddJobEnds(int profession, bool holdsTradeJob, bool tradeHasFreeSlot) {
+    if (clampProfession(profession) == PROF_NONE) {
+        return false;
+    }
+    return holdsTradeJob || tradeHasFreeSlot;
+}
+
 int maxJobsFor(int profession) {
     return profession == PROF_MINER ? MINER_MAX_JOBS
                                     : HOUSE_MAX_JOBS_PER_PERSON;

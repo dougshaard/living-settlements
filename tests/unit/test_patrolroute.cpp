@@ -367,7 +367,19 @@ static void testSquadSidesWithThreePlaces() {
     CHECK_EQ(s2.visit, 2);
 }
 
+// A person down in the open calls the group for about a minute only.
+void testDownAlarm() {
+    CHECK(downIsAlarm(0));
+    CHECK(downIsAlarm(1));
+    CHECK(downIsAlarm(static_cast<unsigned long>(PATROL_DOWN_ROUNDS)));
+    CHECK(!downIsAlarm(static_cast<unsigned long>(PATROL_DOWN_ROUNDS) + 1));
+    CHECK(!downIsAlarm(600));
+    // About a minute, at one round every ten seconds.
+    CHECK(PATROL_DOWN_ROUNDS >= 4 && PATROL_DOWN_ROUNDS <= 12);
+}
+
 int main() {
+    testDownAlarm();
     testScale();
     testPlaces();
     testLoop();

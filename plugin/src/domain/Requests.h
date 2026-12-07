@@ -153,6 +153,9 @@ struct BaseFacts {
     std::vector<ProducerFact>  producers;
     std::map<std::string, int> inStorage;    // item -> units in storages
     std::set<std::string>      storageRoom;  // items some storage has room for
+    // requestKey(owner, item) of the needs whose own station takes the item
+    // straight from a carrier (glossary: Entrega direta).
+    std::set<std::string>      directRoom;
     std::set<std::string>      owners;       // every station seen
     int  carriersTotal;
     int  carriersFree;

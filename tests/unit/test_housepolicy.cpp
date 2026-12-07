@@ -304,7 +304,34 @@ static void testProfessions() {
     CHECK(!minerShouldMove(0, 400.0, 3, 900.0, 0));     // ... but no slot
 }
 
+// Trabalho avulso (glossary): a person with a profession at a common
+// station while the profession has no slot.
+void testOddJob() {
+    // A refiner with no job, no refinery slot: the well (no house, no trade).
+    CHECK(mayTakeOddJob(PROF_REFINER, 0, false, TRADE_NONE, false));
+    CHECK(mayTakeOddJob(PROF_MINER, 0, false, TRADE_NONE, false));
+    // A slot of the profession is open: that one first.
+    CHECK(!mayTakeOddJob(PROF_REFINER, 0, true, TRADE_NONE, false));
+    // Already with a job: no odd job on top.
+    CHECK(!mayTakeOddJob(PROF_REFINER, 1, false, TRADE_NONE, false));
+    // Never a station of a house, nor one of another trade.
+    CHECK(!mayTakeOddJob(PROF_REFINER, 0, false, TRADE_NONE, true));
+    CHECK(!mayTakeOddJob(PROF_REFINER, 0, false, TRADE_MINE, false));
+    CHECK(!mayTakeOddJob(PROF_MINER, 0, false, TRADE_REFINERY, false));
+    // Somebody without a profession is not an odd-job person at all.
+    CHECK(!mayTakeOddJob(PROF_NONE, 0, false, TRADE_NONE, false));
+    CHECK(!mayTakeOddJob(99, 0, false, TRADE_NONE, false));
+
+    // It ends when the profession has a slot, or already a job.
+    CHECK(!oddJobEnds(PROF_MINER, false, false));
+    CHECK(oddJobEnds(PROF_MINER, false, true));
+    CHECK(oddJobEnds(PROF_REFINER, true, false));
+    CHECK(oddJobEnds(PROF_REFINER, true, true));
+    CHECK(!oddJobEnds(PROF_NONE, true, true));
+}
+
 int main() {
+    testOddJob();
     testNumbersOfTheSave();
     testClamp();
     testRoles();

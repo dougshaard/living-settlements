@@ -135,6 +135,10 @@ double standoffOf(int goal) {
     return goal == GOAL_ALARM ? PATROL_ALARM_STANDOFF : PATROL_STANDOFF;
 }
 
+bool downIsAlarm(unsigned long roundsDown) {
+    return roundsDown <= static_cast<unsigned long>(PATROL_DOWN_ROUNDS);
+}
+
 int advanceSquad(SquadState& st, const std::vector<RoutePoint>& places,
                  const std::vector<RoutePoint>& alarms,
                  const RoutePoint& centre, const RoutePoint& squadAt,

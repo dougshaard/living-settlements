@@ -134,6 +134,16 @@ int maxJobsFor(int profession);
 bool minerShouldMove(int fromTier, double fromDist2, int toTier,
                      double toDist2, int toFreeSlots);
 
+// Trabalho avulso (glossary; owner, 2026-12-06: "o trabalho nao e
+// distribuido"): a person with a profession and no job takes a common
+// station -- one of no house and of no trade -- while no station of the
+// profession has a slot for that person.
+bool mayTakeOddJob(int profession, int jobsHeld, bool tradeHasFreeSlot,
+                   int stationTrade, bool stationHasHouse);
+// The odd job is given back when a slot of the profession opens, or when
+// the person already holds a job of the profession.
+bool oddJobEnds(int profession, bool holdsTradeJob, bool tradeHasFreeSlot);
+
 // One person considered for one slot.
 struct PickCandidate {
     int    skill;   // in the stat the station asks for; -1 = not known
