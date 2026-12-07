@@ -1,4 +1,4 @@
-﻿// Living Settlements — core/LsConfig.h
+// Living Settlements — core/LsConfig.h
 // Configuração da Etapa 0. Constantes de compilação: simples e sem I/O.
 // (PRINC-002 pede dados configuráveis; para a prova técnica, toggles de
 // compilação bastam — um arquivo de config entra na Etapa 1.)
@@ -9,7 +9,7 @@ namespace ls {
 
 // Identidade
 static const char* const LS_NAME = "LivingSettlements";
-static const char* const LS_VERSION = "0.7.4";
+static const char* const LS_VERSION = "0.8.0";
 
 // Step 0.4: POC of the mod state inside the save (ADR-032). When true the
 // plugin hooks FactionManager::saveGameState and GameWorld::loadAllPlatoons
