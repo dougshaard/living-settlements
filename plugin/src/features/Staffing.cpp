@@ -39,14 +39,32 @@
 // before the free people at them. Mines are filled the nearest to the centre
 // of the base first, and for the miners the list also has the natural veins
 // around the base, within the miner reach (domain::MINER_REACH_FACTOR).
+//
+// 0.7.1 (owner's play session of 0.7.0, 2026-12-06):
+//   - a mine is a mine of ORE (adapters/MineKind.h): the Well and the farms
+//     have the same building function and are ordinary stations again;
+//   - a Minerador holds ONE mine, and the miners get together: every slot
+//     of the nearest mine is filled before the next one is opened; a miner
+//     with several mines gives back all but the nearest, and one alone at a
+//     far mine moves to a nearer one with a free slot (area Agindo only);
+//   - a natural vein is for the miners only, wherever the game says it
+//     belongs (the game counted some veins as part of the town, and they
+//     vanished from the list);
+//   - research benches are stations too. They have no ProductionBuilding
+//     (ResearchBuilding : UseableStuff, Building/ResearchBuilding.h:25), so
+//     the scan never saw them. A bench asks for a person while the game's
+//     research queue has something (Research::current, Research.h:89, of
+//     PlayerInterface::technology, PlayerInterface.h:185), and comes first.
 #include "features/Staffing.h"
 #include "core/LsConfig.h"
 #include "core/RunSwitches.h"
 #include "core/Roster.h"
 #include "core/Diagnostics.h"
+#include "core/Territory.h"
 #include "core/LifecycleGate.h"
 #include "adapters/OrderEmitter.h"
 #include "adapters/BuildingKey.h"
+#include "adapters/MineKind.h"       // buildingMinesOre
 #include "core/SaveState.h"   // isResident (ADR-034)
 #include "core/JobLedger.h"   // isVetoed (ADR-036), takeBackJob
 #include "domain/HousePolicy.h"
@@ -64,6 +82,7 @@
 #include <kenshi/Building/Building.h>
 #include <kenshi/Building/UseableStuff.h>
 #include <kenshi/Building/ProductionBuilding.h>
+#include <kenshi/Research.h>
 #include <kenshi/Enums.h>
 #include <kenshi/util/hand.h>
 #include <kenshi/util/lektor.h>
@@ -96,6 +115,9 @@ static const unsigned long ORG_SWAP_PAUSE = 3;     // rounds without any swap
                                                    // after one
 static const unsigned long ORG_VACATED_HOLD = 6;   // rounds a vacated slot is
                                                    // kept for the house (~1 min)
+static const unsigned long ORG_RESEARCH_IDLE = 6;  // rounds with nothing to
+                                                   // research before the
+                                                   // researcher is freed
 
 enum OrgPhase { ORG_CLEAR = 0, ORG_RUN };
 OrgPhase      g_phase = ORG_CLEAR;
@@ -120,8 +142,16 @@ std::map<std::string, unsigned long> g_swapWaiting;    // person -> round
 // person does not take it back just because the resident was under the
 // player's hand, or resting, in one round.
 std::map<std::string, unsigned long> g_vacatedFor;
-// What the log said last about the veins outside the base.
+// What the log said last about the veins around the base, about what each
+// "mine" of the game is, and about research.
 std::string g_veinsLogged;
+std::string g_minesLogged;
+std::string g_researchLogged;
+// Rounds in a row with nothing in the game's research queue.
+unsigned long g_researchIdle = 0;
+// Research bench -> round in which somebody was taken off another station
+// to research at it (step 3g): not again for a while.
+std::map<std::string, unsigned long> g_researchPulled;
 
 // Candidata a receber operadores nesta rodada (lida atras da cerca de thread).
 struct Cand {
@@ -132,7 +162,9 @@ struct Cand {
     int         trade;     // domain::StationTrade: the profession it is for
     std::string group;     // who comes first at it: the house, else the
                            // people of the trade ("prof:N"); "" = nobody
-    bool        outside;   // a natural vein outside the base (miners only)
+    bool        outside;   // a natural vein: for the miners only
+    bool        research;  // a research bench
+    int         incoming;  // miners being moved to it in this round
     bool        houseHasPeople; // a person Work may use lives in that house
     int         dt;        // TaskType default da estacao (getDefaultTask)
     int         statUsed;  // stat exigido (-1 = n/a)
@@ -146,7 +178,8 @@ struct Cand {
     double      vein;      // riqueza do veio (desempate; -1 = n/a)
     double      dist2;     // distancia^2 ao centro da base (ultimo desempate)
     Ogre::Vector3 pos;
-    Cand() : b(0), trade(0), outside(false), houseHasPeople(false), dt(0),
+    Cand() : b(0), trade(0), outside(false), research(false), incoming(0),
+             houseHasPeople(false), dt(0),
              statUsed(-1), maxSlots(0),
              cur(0), held(0), freed(0), freeSlots(0),
              tier(0), vein(-1.0), dist2(0.0), pos(0.0f, 0.0f, 0.0f) {}
@@ -320,12 +353,13 @@ bool holds(const std::vector<HeldJob>& jobs, const std::string& worker,
 // The profession a station is for (glossary: Minerador, Refinador), from the
 // function the game gives the building: Enums.h:123-153 (BF_MINE,
 // BF_REFINERY, BF_MINE_NATURAL), Building::getSpecialFunction() (virtual,
-// Building/Building.h:204).
+// Building/Building.h:204). A mine is a mine of ore: the Well and the farms
+// have BF_MINE too (adapters/MineKind.h).
 int tradeOf(Building* b) {
-    const BuildingFunction f = b->getSpecialFunction();
-    if (f == BF_MINE || f == BF_MINE_NATURAL) {
+    if (adapters::buildingMinesOre(b)) {
         return domain::TRADE_MINE;
     }
+    const BuildingFunction f = b->getSpecialFunction();
     if (f == BF_REFINERY) {
         return domain::TRADE_REFINERY;
     }
@@ -356,9 +390,8 @@ bool housePersonCanTake(const Worker& wk, const Cand& cd, int ci,
     if (wk.resting || wk.builderPlanned || wk.playerJobs > 0) {
         return false;
     }
-    if (wk.jobs + wk.planned + wk.reserved
-            >= domain::HOUSE_MAX_JOBS_PER_PERSON) {
-        return false;
+    if (wk.jobs + wk.planned + wk.reserved >= domain::maxJobsFor(wk.prof)) {
+        return false;   // a miner: one mine; the others: up to four jobs
     }
     if (holds(jobs, wk.handKey, ci) || wk.plannedAt.count(cd.uid) != 0) {
         return false;   // already at this station
@@ -414,7 +447,19 @@ void clearAllJobs(PlayerInterface* pl, core::CoordMode mode,
     g_vacatedFor.clear();
     g_lastSwapRound = 0;
     g_veinsLogged.clear();
+    g_minesLogged.clear();
+    g_researchLogged.clear();
+    g_researchIdle = 0;
+    g_researchPulled.clear();
 }
+
+// The stations that go first in the order: a research bench with something
+// to research (one person, and research unlocks everything else).
+struct ResearchFirst {
+    bool operator()(const Cand& c) const {
+        return c.research && c.tier != 0;
+    }
+};
 
 } // namespace
 
@@ -439,7 +484,9 @@ void staffingTick(GameWorld* world) {
     if (anchor == 0) {
         return;
     }
-    TownBase* town = anchor->getCurrentTownLocation();
+    // The base the territory gate found this round (the reference
+    // character's): the same one for every feature.
+    TownBase* town = core::activeBase();
     if (town == 0) {
         return;
     }
@@ -571,6 +618,20 @@ void staffingTick(GameWorld* world) {
             radius = tr;
         }
     }
+    // The game's research queue (Research::current, a member): how many
+    // researches wait or run. -1 = the game gave no research object.
+    int researchQueue = -1;
+    if (pl->technology != 0) {
+        researchQueue = static_cast<int>(pl->technology->current.size());
+    }
+    if (researchQueue > 0) {
+        g_researchIdle = 0;
+    } else {
+        ++g_researchIdle;
+    }
+    std::set<std::string> mineKinds;     // for the log: what each "mine" is
+    std::string benchNotes;              // for the log: the research benches
+    int benches = 0;
     std::vector<Cand> cands;
     lektor<RootObject*> results;
     world->getObjectsWithinSphere(results, center, radius, BUILDING,
@@ -584,21 +645,66 @@ void staffingTick(GameWorld* world) {
         Building* b = static_cast<Building*>(o);
         UseableStuff* us = b->getUseableStuff();
         ProductionBuilding* pb = b->getProductionBuilding();
-        if (us == 0 || pb == 0) {
-            continue; // so postos de producao operaveis
+        if (us == 0) {
+            continue;
         }
-        if (!us->needsOperating || us->isBroken()) {
+        // A research bench is no ProductionBuilding (ResearchBuilding :
+        // UseableStuff); the game's class of the building says what it is
+        // (BCTYPE_RESEARCH, Building/Building.h:21).
+        const bool research = pb == 0
+            && b->getBuildingClass() == BCTYPE_RESEARCH;
+        if (pb == 0 && !research) {
+            continue; // so postos de producao operaveis (e as bancadas)
+        }
+        if (us->isBroken()) {
+            continue;
+        }
+        if (!research && !us->needsOperating) {
             continue;
         }
         if (b->getTown() != town) {
             continue; // so a base (a town do anchor)
         }
         TaskType dt = us->getDefaultTask();
+        if (research && adapters::buildingComplete(b)) {
+            // What the game says of each bench, for the log (NOT seen
+            // running in the game before 0.7.1).
+            ++benches;
+            if (benches <= 4) {
+                std::ostringstream n;
+                n << (benchNotes.empty() ? "" : "; ") << "\"" << b->getName()
+                  << "\" vagas=" << us->numOperatorsMax << " tarefa="
+                  << static_cast<int>(dt) << " gente_agora="
+                  << us->currentOperators.size()
+                  << " precisaOperador=" << (us->needsOperating ? "sim" : "nao")
+                  << " jogoDizSemTrabalhoAgora="
+                  << (us->dontNeedWorkRightNow() ? "sim" : "nao");
+                benchNotes += n.str();
+            }
+        }
         if (dt == NULL_TASK) {
             continue;
         }
         if (!adapters::buildingComplete(b)) {
             continue; // em obra: ninguem opera ainda
+        }
+        if (research && us->numOperatorsMax <= 0) {
+            continue;
+        }
+        {
+            const BuildingFunction bf = b->getSpecialFunction();
+            if (bf == BF_MINE || bf == BF_MINE_NATURAL) {
+                std::ostringstream k;
+                k << "\"" << b->getName() << "\": ";
+                if (b->getBuildingClass() == BCTYPE_FARM) {
+                    k << "fazenda (estacao comum)";
+                } else {
+                    k << "recurso " << adapters::worldResourceOf(b)
+                      << (adapters::buildingMinesOre(b)
+                              ? " (mina de minerio)" : " (estacao comum)");
+                }
+                mineKinds.insert(k.str());
+            }
         }
         // uid, or the position when the game gave the building no uid.
         std::string uid = adapters::buildingKey(b);
@@ -609,14 +715,9 @@ void staffingTick(GameWorld* world) {
 
         // Tier de necessidade (R3): produtiva > faminta > entupida; a
         // impossivel fica na lista (tier 0) so para se saber de que casa e.
-        int tier;
-        switch (pb->productionState) {
-            case ProductionBuilding::PRODUCTION_NORMAL:     tier = 3; break;
-            case ProductionBuilding::PRODUCTION_STARVED:    tier = 2; break;
-            case ProductionBuilding::PRODUCTION_FULL:       tier = 1; break;
-            case ProductionBuilding::PRODUCTION_IMPOSSIBLE: tier = 0; break;
-            default:                                        tier = 3; break; // operavel
-        }
+        // A research bench: a person only while there is something to
+        // research.
+        const int tier = research ? (researchQueue > 0 ? 3 : 0) : tierOf(pb);
 
         Cand cd;
         cd.b = b;
@@ -624,8 +725,13 @@ void staffingTick(GameWorld* world) {
         cd.name = b->getName();
         cd.house = houseOfBuilding(uid);
         cd.trade = tradeOf(b);
+        cd.research = research;
         cd.group = !cd.house.empty()
             ? cd.house : core::patrolTargetOfProfession(cd.trade);
+        // A natural vein is for the miners only, also when the game counts
+        // it as part of the town.
+        cd.outside = cd.house.empty() && cd.trade == domain::TRADE_MINE
+            && b->getSpecialFunction() == BF_MINE_NATURAL;
         cd.houseHasPeople = !cd.house.empty()
             && peopledHouses.count(cd.house) != 0;
         cd.dt = static_cast<int>(dt);
@@ -634,7 +740,7 @@ void staffingTick(GameWorld* world) {
         cd.cur = cur;
         cd.freeSlots = cd.maxSlots - cur;   // minus the ledger, below
         cd.tier = tier;
-        cd.vein = pb->getMiningResourceLevel();
+        cd.vein = pb != 0 ? pb->getMiningResourceLevel() : -1.0;
         cd.pos = b->getPosition();
         double ddx = cd.pos.x - center.x, ddy = cd.pos.y - center.y,
                ddz = cd.pos.z - center.z;
@@ -647,6 +753,35 @@ void staffingTick(GameWorld* world) {
         results.count = 0;
         results.maxSize = 0;
     }
+    {
+        std::string kinds;
+        for (std::set<std::string>::const_iterator it = mineKinds.begin();
+             it != mineKinds.end(); ++it) {
+            kinds += (kinds.empty() ? "" : "; ") + *it;
+        }
+        if (!kinds.empty()) {
+            kinds = "MINAS: o que o jogo marca como mina na base -- " + kinds;
+            if (kinds != g_minesLogged) {
+                g_minesLogged = kinds;
+                diag::milestone(g_minesLogged);
+            }
+        }
+        std::ostringstream r;
+        r << "PESQUISA: " << benches << " bancada(s) pronta(s) na base";
+        if (!benchNotes.empty()) {
+            r << " (" << benchNotes << ")";
+        }
+        r << "; fila de pesquisa do jogo: ";
+        if (researchQueue < 0) {
+            r << "desconhecida";
+        } else {
+            r << researchQueue << " item(ns)";
+        }
+        if (benches > 0 && r.str() != g_researchLogged) {
+            g_researchLogged = r.str();
+            diag::milestone(g_researchLogged);
+        }
+    }
     // The natural veins around the base, for the Mineradores only (owner,
     // 2026-12-06): "sempre priorizar minerar proximo da base". Only veins
     // (BF_MINE_NATURAL: a mine somebody built outside our base is not ours),
@@ -654,8 +789,10 @@ void staffingTick(GameWorld* world) {
     // order of its distance to the centre. Read only when the base has a
     // miner, or while somebody still has a job of the mod at a vein (so
     // that job can be taken back when the person is no longer a miner).
-    // NOT seen running in the game yet: the log line says what was found
-    // and why a vein was left out.
+    // Seen in the game (0.7.0): the veins have operator slots and take
+    // permanent jobs, and the game counts some of them as part of the town
+    // after a while -- so the town of a vein is not asked here: every vein
+    // within reach that the scan of the base did not already list.
     {
         bool anyMiner = false;
         for (size_t w = 0; w < workers.size() && !anyMiner; ++w) {
@@ -671,7 +808,7 @@ void staffingTick(GameWorld* world) {
                 hand sh;
                 sh.fromString(jobs[j].subject);
                 Building* sb = sh.getBuilding();
-                anyMiner = sb != 0 && sb->getTown() != town
+                anyMiner = sb != 0
                            && sb->getSpecialFunction() == BF_MINE_NATURAL;
             }
         }
@@ -679,6 +816,7 @@ void staffingTick(GameWorld* world) {
             const float reach =
                 radius * static_cast<float>(domain::MINER_REACH_FACTOR);
             int seen = 0, taken = 0, noUse = 0, noTask = 0, unfinished = 0;
+            int notOre = 0;
             std::string names;
             lektor<RootObject*> veins;
             world->getObjectsWithinSphere(veins, center, reach, BUILDING,
@@ -692,10 +830,14 @@ void staffingTick(GameWorld* world) {
                     continue;
                 }
                 Building* b = static_cast<Building*>(o);
-                if (b->getTown() == town) {
-                    continue;   // of the base: read above
-                }
                 if (b->getSpecialFunction() != BF_MINE_NATURAL) {
+                    continue;
+                }
+                bool listed = false;    // by the scan of the base, above
+                for (size_t k = 0; k < cands.size() && !listed; ++k) {
+                    listed = cands[k].b == b;
+                }
+                if (listed) {
                     continue;
                 }
                 const Ogre::Vector3 bp = b->getPosition();
@@ -704,6 +846,10 @@ void staffingTick(GameWorld* world) {
                     continue;
                 }
                 ++seen;
+                if (!adapters::buildingMinesOre(b)) {
+                    ++notOre;   // the same rule as the scan of the base
+                    continue;
+                }
                 UseableStuff* us = b->getUseableStuff();
                 if (us == 0 || us->isBroken() || us->numOperatorsMax <= 0) {
                     ++noUse;
@@ -750,15 +896,17 @@ void staffingTick(GameWorld* world) {
                 veins.maxSize = 0;
             }
             std::ostringstream s;
-            s << "MINERADORES: veios naturais fora da base, ate "
-              << static_cast<int>(reach) << " m do centro (raio da base "
-              << static_cast<int>(radius) << " m): " << seen << " visto(s), "
+            s << "MINERADORES: veios naturais ao redor da base, ate "
+              << static_cast<int>(reach) << " unidades do centro (raio da "
+                 "base " << static_cast<int>(radius) << "; ~10 unidades = 1 "
+                 "metro): " << seen << " visto(s), "
               << taken << " aproveitavel(is)";
             if (!names.empty()) {
                 s << " (" << names << ")";
             }
             s << "; sem vaga de operador=" << noUse << ", sem tarefa="
               << noTask << ", incompleto(s)=" << unfinished
+              << ", nao e minerio=" << notOre
               << (cut ? "; LEITURA CORTADA pelo limite de predios" : "");
             if (s.str() != g_veinsLogged) {
                 g_veinsLogged = s.str();
@@ -804,6 +952,7 @@ void staffingTick(GameWorld* world) {
         cd.freeSlots = cd.maxSlots - occupied;
     }
     std::sort(cands.begin(), cands.end(), CandMoreNeedy());
+    std::stable_partition(cands.begin(), cands.end(), ResearchFirst());
     putMinesNearestFirst(cands);
     for (size_t j = 0; j < stationJobs.size(); ++j) {
         for (size_t ci = 0; ci < cands.size(); ++ci) {
@@ -825,8 +974,7 @@ void staffingTick(GameWorld* world) {
             || wk.playerJobs > 0) {
             continue;
         }
-        const int left = domain::HOUSE_MAX_JOBS_PER_PERSON - wk.jobs
-                         - wk.planned;
+        const int left = domain::maxJobsFor(wk.prof) - wk.jobs - wk.planned;
         if (left > 0) {
             rooms[wk.group].cap += left;
         }
@@ -848,6 +996,12 @@ void staffingTick(GameWorld* world) {
     //    while the area acts, and never more jobs than the house can really
     //    fill -- per station (people able to take it > slots already free
     //    there) and per house (room of its people > slots already free).
+    //    (d) a Minerador with more than one mine keeps the nearest; (e) a
+    //    Minerador at a mine moves to a nearer one with a free slot, so the
+    //    miners work together; (f) the researcher is freed when the game
+    //    has had nothing to research for a while; (g) with research waiting
+    //    and nobody free, the best free person leaves a station for the
+    //    bench. Choices of the mod: only while the area acts.
     const bool observing = adapters::isObserving();
     int takenBack = 0;
     for (size_t j = 0; j < stationJobs.size() && takenBack < ORG_MAX_TAKE_BACK;
@@ -866,13 +1020,20 @@ void staffingTick(GameWorld* world) {
         }
         const char* why = 0;
         int makeRoomFor = -1;   // (c): the person of the house the slot is for
+        bool ownChoice = false; // (d), (e), (f): written only while acting
+        int moveTo = -1;        // (e): the mine the miner goes to
         if (!core::mayWorkIn(c, core::AREA_WORK)) {
             why = "o papel da pessoa nao e mais de trabalho";
         } else if (cd.outside
                    && core::professionOfHand(h) != domain::PROF_MINER) {
             // Follows from the drag that took the profession away, like
-            // (a) and (b): nobody but a miner works outside the base.
-            why = "veio fora da base: so para quem e Minerador";
+            // (a) and (b): nobody but a miner works a natural vein.
+            why = "veio natural: so para quem e Minerador";
+        } else if (cd.research && !observing && researchQueue == 0
+                   && g_researchIdle >= ORG_RESEARCH_IDLE) {
+            why = "nada na fila de pesquisa do jogo: a pessoa fica livre de "
+                  "novo";
+            ownChoice = true;
         } else if (!housesCut) {
             const std::string home = core::homeOfHand(h);
             const int homeFn = core::houseFunction(home);
@@ -882,6 +1043,71 @@ void staffingTick(GameWorld* world) {
                 why = (!home.empty() && domain::isWorkHouse(homeFn))
                     ? "a pessoa mora noutra casa de trabalho"
                     : "a profissao da pessoa nao e a desta estacao";
+            } else if (cls == domain::WORKER_OF_TRADE && !observing
+                       && cd.trade == domain::TRADE_MINE) {
+                // (d) one mine per miner: the best placed of the ones held
+                // (the list has the mines nearest first).
+                int keep = ci;
+                for (size_t k = 0; k < stationJobs.size(); ++k) {
+                    const int oc = stationJobs[k].cand;
+                    if (oc >= 0 && oc < keep
+                        && stationJobs[k].rec.worker == rec.worker
+                        && cands[oc].trade == domain::TRADE_MINE
+                        && cands[oc].house.empty()) {
+                        keep = oc;
+                    }
+                }
+                if (keep != ci) {
+                    why = "um minerador fica com uma mina so: a mais proxima "
+                          "das que tinha";
+                    ownChoice = true;
+                } else {
+                    // (e) together at the nearest mine. Only a miner who
+                    // can be given the other mine right now.
+                    bool movable = false;
+                    for (size_t w = 0; w < workers.size(); ++w) {
+                        const Worker& wk = workers[w];
+                        if (wk.handKey == rec.worker) {
+                            // ... and whose only job is this mine: with
+                            // another one the miner could not be given
+                            // the nearer mine (one mine per miner).
+                            movable = !wk.resting && !wk.builderPlanned
+                                && !wk.skip && wk.playerJobs == 0
+                                && wk.jobs + wk.planned + wk.reserved == 1;
+                            break;
+                        }
+                    }
+                    for (size_t k = 0; movable && k < cands.size(); ++k) {
+                        const Cand& o = cands[k];
+                        if (static_cast<int>(k) == ci
+                            || o.trade != domain::TRADE_MINE
+                            || !o.house.empty()) {
+                            continue;
+                        }
+                        if (!domain::minerShouldMove(
+                                cd.tier, cd.dist2, o.tier, o.dist2,
+                                o.freeSlots - o.incoming)) {
+                            continue;
+                        }
+                        if (holds(stationJobs, rec.worker,
+                                  static_cast<int>(k))
+                            || core::isVetoed(c, o.b,
+                                              static_cast<TaskType>(o.dt))) {
+                            continue;
+                        }
+                        UseableStuff* ou = o.b->getUseableStuff();
+                        if (ou == 0 || !ou->isFreeSlot(h)) {
+                            continue;
+                        }
+                        moveTo = static_cast<int>(k);
+                        break;
+                    }
+                    if (moveTo >= 0) {
+                        why = "ha vaga numa mina mais perto do centro da "
+                              "base: os mineradores trabalham juntos";
+                        ownChoice = true;
+                    }
+                }
             } else if (cls == domain::WORKER_FLOATING && !observing
                        && !cd.group.empty() && cd.tier != 0) {
                 const HouseRoom& room = rooms[cd.group];
@@ -891,17 +1117,42 @@ void staffingTick(GameWorld* world) {
                 // first): free veins farther out must not keep a free
                 // person at a mine closer to the base.
                 int unclaimed = room.unclaimed;
+                // A free person at a mine placed before this one goes first:
+                // the miner belongs at the best placed mine, whatever the
+                // order of the jobs in the ledger.
+                bool betterPlaced = false;
                 if (cd.house.empty() && cd.trade == domain::TRADE_MINE) {
+                    // "Before" is the order step 4 fills the mines in (the
+                    // list: working ones first, then the nearest).
                     unclaimed = 0;
-                    for (size_t k = 0; k < cands.size(); ++k) {
+                    for (size_t k = 0; k < cands.size()
+                                       && static_cast<int>(k) <= ci; ++k) {
                         const Cand& o = cands[k];
                         if (o.group == cd.group && o.tier != 0
-                            && o.maxSlots > o.held && o.dist2 <= cd.dist2) {
+                            && o.maxSlots > o.held) {
                             unclaimed += o.maxSlots - o.held;
                         }
                     }
+                    for (size_t k = 0; k < stationJobs.size() && !betterPlaced;
+                         ++k) {
+                        const int oc = stationJobs[k].cand;
+                        if (oc < 0 || oc >= ci
+                            || stationJobs[k].rec.worker.empty()
+                            || cands[oc].group != cd.group
+                            || cands[oc].tier == 0) {
+                            continue;
+                        }
+                        hand oh;
+                        oh.fromString(stationJobs[k].rec.worker);
+                        Character* other = oh.getCharacter();
+                        betterPlaced = other != 0 && core::isResidentHand(oh)
+                            && !isSelectedByPlayer(pl, other)
+                            && core::professionOfHand(oh)
+                                   != domain::PROF_MINER;
+                    }
                 }
-                if (room.cap - unclaimed - room.freed > 0) {
+                if (!betterPlaced
+                    && room.cap - unclaimed - room.freed > 0) {
                     int able = 0;
                     int ableRoom = 0;   // jobs those people can still take
                     for (size_t w = 0; w < workers.size(); ++w) {
@@ -911,7 +1162,7 @@ void staffingTick(GameWorld* world) {
                             continue;
                         }
                         ++able;
-                        ableRoom += domain::HOUSE_MAX_JOBS_PER_PERSON
+                        ableRoom += domain::maxJobsFor(wk.prof)
                                     - wk.jobs - wk.planned;
                         if (makeRoomFor < 0
                             || wk.jobs + wk.planned + wk.reserved
@@ -943,8 +1194,8 @@ void staffingTick(GameWorld* world) {
             continue;
         }
         bool done = false;
-        if (makeRoomFor >= 0) {
-            done = core::takeBackJob(world, rec);       // (c): acting only
+        if (makeRoomFor >= 0 || ownChoice) {
+            done = core::takeBackJob(world, rec);       // (c)-(f): acting only
         } else {
             adapters::ApprovedWrite approved;           // (a), (b)
             done = core::takeBackJob(world, rec);
@@ -960,13 +1211,106 @@ void staffingTick(GameWorld* world) {
                 ++workers[makeRoomFor].reserved;
                 g_vacatedFor[cd.uid] = g_round;
             }
+            if (moveTo >= 0) {
+                ++cands[moveTo].incoming;
+            }
             diag::milestone(std::string("ORG devolve: \"") + rec.workerName
                             + "\" sai de \"" + cd.name + "\" -- " + why);
             stationJobs[j].rec.worker.clear(); // no longer a holder
         }
     }
+    // (g) A research bench with something to research and nobody free to
+    //     take it. In a base at work everybody has a job, so "the best
+    //     free person" alone would leave research undone (the owner's
+    //     complaint of 2026-12-06). The free person (no work house, no
+    //     profession) with the best skill for the bench leaves the one
+    //     station held, and step 4 below gives that person the bench. A
+    //     choice of the mod: only while the area acts, one per round, and
+    //     not again for the same bench for a while.
+    if (!observing && takenBack < ORG_MAX_TAKE_BACK) {
+        for (size_t bi = 0; bi < cands.size(); ++bi) {
+            const Cand& bench = cands[bi];
+            if (!bench.research || bench.tier == 0 || bench.freeSlots <= 0) {
+                continue;
+            }
+            std::map<std::string, unsigned long>::const_iterator rp =
+                g_researchPulled.find(bench.uid);
+            if (rp != g_researchPulled.end()
+                && g_round - rp->second < ORG_SWAP_COOLDOWN) {
+                continue;
+            }
+            const TaskType benchTask = static_cast<TaskType>(bench.dt);
+            bool someoneFree = false;
+            for (size_t w = 0; w < workers.size() && !someoneFree; ++w) {
+                const Worker& wk = workers[w];
+                someoneFree = !wk.resting && !wk.builderPlanned && !wk.skip
+                    && wk.jobs + wk.planned == 0
+                    && domain::classifyWorkerOf(wk.home, wk.homeFn, wk.prof,
+                                                bench.house, bench.trade)
+                           == domain::WORKER_FLOATING
+                    && !core::isVetoed(wk.c, bench.b, benchTask);
+            }
+            if (someoneFree) {
+                continue;   // step 4 gives the bench to that person
+            }
+            int bestJob = -1, bestSkill = -1;
+            for (size_t j = 0; j < stationJobs.size(); ++j) {
+                const core::JobRecord& rec = stationJobs[j].rec;
+                const int oc = stationJobs[j].cand;
+                if (rec.worker.empty() || oc < 0 || cands[oc].research) {
+                    continue;
+                }
+                for (size_t w = 0; w < workers.size(); ++w) {
+                    const Worker& wk = workers[w];
+                    if (wk.handKey != rec.worker) {
+                        continue;
+                    }
+                    // Only a free person whose one job is this station.
+                    if (wk.group.empty() && !wk.resting && !wk.builderPlanned
+                        && !wk.skip && wk.playerJobs == 0 && wk.jobs == 1
+                        && wk.planned == 0 && wk.reserved == 0
+                        && !core::isVetoed(wk.c, bench.b, benchTask)) {
+                        const int skill = skillOf(wk.c, bench.statUsed);
+                        if (bestJob < 0 || skill > bestSkill) {
+                            bestJob = static_cast<int>(j);
+                            bestSkill = skill;
+                        }
+                    }
+                    break;
+                }
+            }
+            if (bestJob >= 0) {
+                const core::JobRecord rec = stationJobs[bestJob].rec;
+                Cand& from = cands[stationJobs[bestJob].cand];
+                if (core::takeBackJob(world, rec)) {
+                    ++takenBack;
+                    g_researchPulled[bench.uid] = g_round;
+                    noteTakenBack(workers, rec.worker);
+                    ++from.freed;
+                    if (!from.group.empty()) {
+                        ++rooms[from.group].freed;
+                    }
+                    std::ostringstream s;
+                    s << "ORG devolve: \"" << rec.workerName << "\" sai de \""
+                      << from.name << "\" -- ha pesquisa na fila e ninguem "
+                         "livre: vai para \"" << bench.name
+                      << "\" quem tem a melhor habilidade entre os livres ("
+                      << bestSkill << ")";
+                    diag::milestone(s.str());
+                    stationJobs[bestJob].rec.worker.clear();
+                }
+            }
+            break;  // one bench per round
+        }
+    }
     for (size_t w = 0; w < workers.size(); ++w) {
-        workers[w].reserved = 0;    // only step 3 counts with it
+        // Only step 3 counts with it -- except for a miner a slot was
+        // vacated for: with one mine per miner, taking another mine in
+        // this very round would only be undone in the next one. The miner
+        // waits one round for the slot.
+        if (workers[w].prof != domain::PROF_MINER) {
+            workers[w].reserved = 0;
+        }
     }
 
     // 4) ENCHE cada estacao ate a capacidade (concentracao), na ordem da
@@ -1032,7 +1376,7 @@ void staffingTick(GameWorld* world) {
                         continue;
                     }
                     if (cd.outside) {
-                        continue;   // outside the base: only the miners,
+                        continue;   // a natural vein: only the miners,
                                     // above
                     }
                     if (holds(stationJobs, wk.handKey, static_cast<int>(ci))
@@ -1294,6 +1638,10 @@ void resetStaffingAssignments() {
     g_vacatedFor.clear();
     g_lastSwapRound = 0;
     g_veinsLogged.clear();
+    g_minesLogged.clear();
+    g_researchLogged.clear();
+    g_researchIdle = 0;
+    g_researchPulled.clear();
 }
 
 } // namespace features

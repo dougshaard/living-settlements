@@ -159,6 +159,7 @@
     <ClInclude Include="src\domain\Assignment.h" />
     <ClInclude Include="src\domain\StockPolicy.h" />
     <ClInclude Include="src\adapters\BuildingKey.h" />
+    <ClInclude Include="src\adapters\MineKind.h" />
     <ClInclude Include="src\domain\Requests.h" />
     <ClInclude Include="src\domain\HousePolicy.h" />
     <ClInclude Include="src\domain\PatrolRoute.h" />

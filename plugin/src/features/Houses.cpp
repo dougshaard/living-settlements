@@ -26,10 +26,12 @@
 // game before this step.
 #include "features/Houses.h"
 #include "core/Diagnostics.h"
+#include "core/Territory.h"
 #include "core/LifecycleGate.h"
 #include "core/LsConfig.h"
 #include "core/SaveState.h"
 #include "adapters/BuildingKey.h"
+#include "adapters/MineKind.h"
 #include "domain/HousePolicy.h"
 
 #include <kenshi/GameWorld.h>
@@ -113,9 +115,14 @@ int stationKind(Building* b) {
     if (b->getBuildingClass() == BCTYPE_FARM) {
         return domain::STATION_KIND_FARM;
     }
-    const BuildingFunction f = b->getSpecialFunction();
-    if (f == BF_MINE || f == BF_MINE_NATURAL) {
+    // A mine is a mine of ore (adapters/MineKind.h): the game gives the
+    // Well the function of a mine too. The Well goes with the farms, which
+    // are what its water is for.
+    if (adapters::buildingMinesOre(b)) {
         return domain::STATION_KIND_MINE;
+    }
+    if (adapters::worldResourceOf(b) == domain::WORLD_RES_WATER) {
+        return domain::STATION_KIND_FARM;
     }
     return domain::STATION_KIND_WORKSHOP;
 }
@@ -387,7 +394,9 @@ void housesTick(GameWorld* world) {
     if (anchor == 0) {
         return;
     }
-    TownBase* town = anchor->getCurrentTownLocation();
+    // The base the territory gate found this round (the reference
+    // character's): the same one for every feature.
+    TownBase* town = core::activeBase();
     if (town == 0) {
         return;
     }
