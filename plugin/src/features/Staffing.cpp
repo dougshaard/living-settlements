@@ -108,7 +108,8 @@ static const int      ORG_MAX_CLEAR_PER   = 128; // remocoes por personagem
 static const int      ORG_MAX_AVAIL       = 256; // ociosos coletados por rodada
 static const int      ORG_MAX_STATIONS    = 512; // estacoes candidatas por rodada
 static const int      ORG_MAX_ASSIGN      = 64;  // atribuicoes por rodada
-static const int      ORG_MAX_TAKE_BACK   = 4;   // cargos devolvidos por rodada
+static const int      ORG_MAX_TAKE_BACK   = 8;   // cargos devolvidos por rodada
+static const size_t   ORG_MAX_KNOWN_VEINS = 64;  // veins remembered
 static const unsigned long ORG_SWAP_COOLDOWN = 30; // rodadas entre trocas na
                                                    // mesma estacao (~5 min)
 static const unsigned long ORG_SWAP_PAUSE = 3;     // rounds without any swap
@@ -147,6 +148,12 @@ std::map<std::string, unsigned long> g_vacatedFor;
 std::string g_veinsLogged;
 std::string g_minesLogged;
 std::string g_researchLogged;
+// The natural veins seen around the base in this world (the text of their
+// hands). The game does not list every vein in every round (play sessions
+// of 2026-12-06: 9 veins listed, later 4, the base unchanged), and a vein
+// that leaves the list must not leave the mod's sight while a miner still
+// has a job at it.
+std::set<std::string> g_knownVeins;
 // Rounds in a row with nothing in the game's research queue.
 unsigned long g_researchIdle = 0;
 // Research bench -> round in which somebody was taken off another station
@@ -400,6 +407,27 @@ bool housePersonCanTake(const Worker& wk, const Cand& cd, int ci,
     return !core::isVetoed(wk.c, cd.b, static_cast<TaskType>(cd.dt));
 }
 
+// Is a slot of the stations of this profession open for this person now?
+// Only a station that can work (producing or waiting for an input): a mine
+// full of ore pulls nobody (glossary: Trabalho avulso).
+bool tradeSlotOpen(const std::string& group, Character* c,
+                   const std::vector<Cand>& cands) {
+    if (group.empty()) {
+        return false;
+    }
+    for (size_t k = 0; k < cands.size(); ++k) {
+        const Cand& o = cands[k];
+        if (o.group != group || o.tier < 2 || o.freeSlots - o.incoming <= 0) {
+            continue;
+        }
+        if (core::isVetoed(c, o.b, static_cast<TaskType>(o.dt))) {
+            continue;
+        }
+        return true;
+    }
+    return false;
+}
+
 // Books after the mod took a job back: the person has one job less. The
 // slot is not counted as free in this round: the person may still be
 // standing at the station.
@@ -447,6 +475,7 @@ void clearAllJobs(PlayerInterface* pl, core::CoordMode mode,
     g_vacatedFor.clear();
     g_lastSwapRound = 0;
     g_veinsLogged.clear();
+    g_knownVeins.clear();
     g_minesLogged.clear();
     g_researchLogged.clear();
     g_researchIdle = 0;
@@ -817,14 +846,17 @@ void staffingTick(GameWorld* world) {
                 radius * static_cast<float>(domain::MINER_REACH_FACTOR);
             int seen = 0, taken = 0, noUse = 0, noTask = 0, unfinished = 0;
             int notOre = 0;
+            int remembered = 0;     // of the seen: not in the game's list now
             std::string names;
             lektor<RootObject*> veins;
             world->getObjectsWithinSphere(veins, center, reach, BUILDING,
                                           LS_M0_MAX_RESULTS, 0);
             const bool cut = static_cast<int>(veins.size()) >= LS_M0_MAX_RESULTS;
-            for (uint32_t i = 0; i < veins.size()
-                              && static_cast<int>(cands.size()) < ORG_MAX_STATIONS;
-                 ++i) {
+            // The veins to look at: the ones the game lists around the
+            // base now, the ones it listed in an earlier round, and the
+            // ones somebody has a job of the mod at.
+            std::vector<Building*> look;
+            for (uint32_t i = 0; i < veins.size(); ++i) {
                 RootObject* o = veins[i];
                 if (o == 0) {
                     continue;
@@ -833,6 +865,38 @@ void staffingTick(GameWorld* world) {
                 if (b->getSpecialFunction() != BF_MINE_NATURAL) {
                     continue;
                 }
+                look.push_back(b);
+                if (g_knownVeins.size() < ORG_MAX_KNOWN_VEINS) {
+                    g_knownVeins.insert(b->getHandle().toString());
+                }
+            }
+            const size_t listedNow = look.size();
+            {
+                std::set<std::string> more = g_knownVeins;
+                const std::vector<core::JobRecord> jobs = core::jobRecords();
+                for (size_t j = 0; j < jobs.size(); ++j) {
+                    if (jobs[j].area == core::AREA_WORK
+                        && !jobs[j].subject.empty()) {
+                        more.insert(jobs[j].subject);
+                    }
+                }
+                for (std::set<std::string>::const_iterator it = more.begin();
+                     it != more.end(); ++it) {
+                    hand vh;
+                    vh.fromString(*it);
+                    Building* b = vh.getBuilding();
+                    if (b == 0 || b->getSpecialFunction() != BF_MINE_NATURAL) {
+                        continue;
+                    }
+                    if (std::find(look.begin(), look.end(), b) == look.end()) {
+                        look.push_back(b);
+                    }
+                }
+            }
+            for (size_t i = 0; i < look.size()
+                            && static_cast<int>(cands.size()) < ORG_MAX_STATIONS;
+                 ++i) {
+                Building* b = look[i];
                 bool listed = false;    // by the scan of the base, above
                 for (size_t k = 0; k < cands.size() && !listed; ++k) {
                     listed = cands[k].b == b;
@@ -846,6 +910,9 @@ void staffingTick(GameWorld* world) {
                     continue;
                 }
                 ++seen;
+                if (i >= listedNow) {
+                    ++remembered;
+                }
                 if (!adapters::buildingMinesOre(b)) {
                     ++notOre;   // the same rule as the scan of the base
                     continue;
@@ -907,6 +974,8 @@ void staffingTick(GameWorld* world) {
             s << "; sem vaga de operador=" << noUse << ", sem tarefa="
               << noTask << ", incompleto(s)=" << unfinished
               << ", nao e minerio=" << notOre
+              << "; " << remembered << " deles o jogo nao listou agora (o "
+                 "mod lembra de onde ja viu veio ou ja deu cargo)"
               << (cut ? "; LEITURA CORTADA pelo limite de predios" : "");
             if (s.str() != g_veinsLogged) {
                 g_veinsLogged = s.str();
@@ -1004,6 +1073,70 @@ void staffingTick(GameWorld* world) {
     //    bench. Choices of the mod: only while the area acts.
     const bool observing = adapters::isObserving();
     int takenBack = 0;
+    // (h) Jobs of the mod at a place the base does not list this round: a
+    //     vein beyond the miner reach or one that cannot be worked. The
+    //     person would walk far for it, or stand there. (Play session of
+    //     0.7.1: every miner still held three or four far veins of 0.7.0.)
+    {
+        const std::vector<core::JobRecord> jobs = core::jobRecords();
+        for (size_t j = 0; j < jobs.size() && takenBack < ORG_MAX_TAKE_BACK;
+             ++j) {
+            const core::JobRecord& rec = jobs[j];
+            if (rec.area != core::AREA_WORK || rec.subject.empty()) {
+                continue;
+            }
+            hand sh;
+            sh.fromString(rec.subject);
+            Building* sb = sh.getBuilding();
+            if (sb == 0) {
+                continue;   // the place is gone: the ledger deals with it
+            }
+            bool listed = false;
+            for (size_t ci = 0; ci < cands.size() && !listed; ++ci) {
+                listed = cands[ci].b == sb;
+            }
+            if (listed) {
+                continue;
+            }
+            hand h;
+            h.fromString(rec.worker);
+            Character* c = h.getCharacter();
+            if (c == 0 || !core::isResidentHand(h)
+                || isSelectedByPlayer(pl, c)) {
+                continue;
+            }
+            const bool vein = sb->getSpecialFunction() == BF_MINE_NATURAL;
+            const char* why = 0;
+            bool ownChoice = false;
+            if (!core::mayWorkIn(c, core::AREA_WORK)) {
+                why = "o papel da pessoa nao e mais de trabalho";
+            } else if (vein
+                       && core::professionOfHand(h) != domain::PROF_MINER) {
+                why = "veio natural: so para quem e Minerador";
+            } else if (vein && !observing) {
+                why = "veio que a base nao usa (fora do alcance ou sem vaga "
+                      "de operador): o minerador fica perto";
+                ownChoice = true;
+            }
+            if (why == 0) {
+                continue;
+            }
+            bool done = false;
+            if (ownChoice) {
+                done = core::takeBackJob(world, rec);
+            } else {
+                adapters::ApprovedWrite approved;
+                done = core::takeBackJob(world, rec);
+            }
+            if (done) {
+                ++takenBack;
+                noteTakenBack(workers, rec.worker);
+                diag::milestone(std::string("ORG devolve: \"") + rec.workerName
+                                + "\" sai de \"" + rec.subjectName + "\" -- "
+                                + why);
+            }
+        }
+    }
     for (size_t j = 0; j < stationJobs.size() && takenBack < ORG_MAX_TAKE_BACK;
          ++j) {
         const core::JobRecord& rec = stationJobs[j].rec;
@@ -1039,8 +1172,35 @@ void staffingTick(GameWorld* world) {
             const int homeFn = core::houseFunction(home);
             const int cls = domain::classifyWorkerOf(
                 home, homeFn, core::professionOfHand(h), cd.house, cd.trade);
-            if (cls == domain::WORKER_NOT_ALLOWED) {
-                why = (!home.empty() && domain::isWorkHouse(homeFn))
+            const int prof = core::professionOfHand(h);
+            const bool ofWorkHouse = !home.empty()
+                && domain::isWorkHouse(homeFn);
+            // Trabalho avulso (glossary): a person with a profession at a
+            // common station, while the profession has no slot for them.
+            const bool oddJob = cls == domain::WORKER_NOT_ALLOWED
+                && !ofWorkHouse && prof != domain::PROF_NONE
+                && cd.house.empty() && cd.trade == domain::TRADE_NONE;
+            if (oddJob) {
+                if (!observing) {
+                    const std::string grp =
+                        core::patrolTargetOfProfession(prof);
+                    bool holdsTrade = false;
+                    for (size_t k = 0; k < stationJobs.size() && !holdsTrade;
+                         ++k) {
+                        const int oc = stationJobs[k].cand;
+                        holdsTrade = oc >= 0
+                            && stationJobs[k].rec.worker == rec.worker
+                            && cands[oc].group == grp;
+                    }
+                    if (domain::oddJobEnds(prof, holdsTrade,
+                                           tradeSlotOpen(grp, c, cands))) {
+                        why = "ha vaga na profissao da pessoa: o trabalho "
+                              "avulso termina";
+                        ownChoice = true;
+                    }
+                }
+            } else if (cls == domain::WORKER_NOT_ALLOWED) {
+                why = ofWorkHouse
                     ? "a pessoa mora noutra casa de trabalho"
                     : "a profissao da pessoa nao e a desta estacao";
             } else if (cls == domain::WORKER_OF_TRADE && !observing
@@ -1327,6 +1487,7 @@ void staffingTick(GameWorld* world) {
         while (cd.freeSlots > 0 && assigned < ORG_MAX_ASSIGN) {
             int best = -1;
             bool viaHouse = false;
+            bool bestOdd = false;     // Trabalho avulso (glossary)
             bool houseWaits = false;  // a person of the house could take it,
                                       // but the writer refused them this round
             domain::PickCandidate bestPick;
@@ -1369,11 +1530,24 @@ void staffingTick(GameWorld* world) {
                         continue;
                     }
                     // Anybody without a work house, idle.
+                    if (wk.jobs + wk.planned != 0) {
+                        continue;
+                    }
+                    // ... or somebody with a profession that has no slot
+                    // for them now (Trabalho avulso).
+                    bool odd = false;
                     if (domain::classifyWorkerOf(wk.home, wk.homeFn, wk.prof,
                                                  cd.house, cd.trade)
-                            != domain::WORKER_FLOATING
-                        || wk.jobs + wk.planned != 0) {
-                        continue;
+                            != domain::WORKER_FLOATING) {
+                        odd = !wk.ofWorkHouse && wk.reserved == 0
+                            && wk.playerJobs == 0
+                            && domain::mayTakeOddJob(
+                                   wk.prof, wk.jobs + wk.planned,
+                                   tradeSlotOpen(wk.group, wk.c, cands),
+                                   cd.trade, !cd.house.empty());
+                        if (!odd) {
+                            continue;
+                        }
                     }
                     if (cd.outside) {
                         continue;   // a natural vein: only the miners,
@@ -1392,10 +1566,13 @@ void staffingTick(GameWorld* world) {
                     const domain::PickCandidate pick(
                         skillOf(wk.c, cd.statUsed), 0,
                         dist2Of(wk.c->getPosition(), cd.pos));
-                    if (best < 0
-                        || domain::betterFloatingPick(pick, bestPick)) {
+                    // A free person before an odd job; then the pick.
+                    if (best < 0 || (bestOdd && !odd)
+                        || (bestOdd == odd
+                            && domain::betterFloatingPick(pick, bestPick))) {
                         best = static_cast<int>(w);
                         bestPick = pick;
+                        bestOdd = odd;
                     }
                 }
             }
@@ -1442,7 +1619,11 @@ void staffingTick(GameWorld* world) {
                                  ? (cd.trade != domain::TRADE_NONE
                                         ? "estacao sem casa, e ninguem da "
                                           "profissao pode pegar esta vaga agora"
-                                        : "estacao sem casa")
+                                        : (bestOdd
+                                               ? "trabalho avulso: nao ha "
+                                                 "vaga na profissao da pessoa "
+                                                 "agora"
+                                               : "estacao sem casa"))
                                  : (cd.houseHasPeople
                                         ? "nenhum morador da casa pode pegar "
                                           "esta vaga agora"
@@ -1638,6 +1819,7 @@ void resetStaffingAssignments() {
     g_vacatedFor.clear();
     g_lastSwapRound = 0;
     g_veinsLogged.clear();
+    g_knownVeins.clear();
     g_minesLogged.clear();
     g_researchLogged.clear();
     g_researchIdle = 0;
