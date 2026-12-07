@@ -87,6 +87,13 @@ static const int      KIT_MAX_QUANTITY = 200;
 static const int      KIT_MIN_BUILDINGS = 4;     // buildings built with it
 static const int      KIT_MIN_RESEARCHES = 2;    // researches that cost it
 static const int      KIT_MAX_MONEY = 1000000;   // cats per click
+// Training equipment (owner, 2026-12-07: "os bonecos de treino vao ser
+// usados pelo quartel para os guardas poderem ter algo para treinar"): every
+// item a building with the training function is built with is in its own
+// group, whatever the number of buildings. Read from the game files: the
+// melee dummies and the training turrets take iron plates, steel bars and
+// electrical components; leather and raw meat are for the assassination
+// dummies; hinges, spring steel, tools and cups for the practice boxes.
 
 // One item of the list. The pointers are valid ONLY inside the frame that
 // filled them: they are never kept across frames.
@@ -255,7 +262,8 @@ void logGroup(const char* title, int group) {
     s << "KIT DE TESTE: " << title << " (" << in.size() << "): ";
     for (size_t i = 0; i < in.size(); ++i) {
         s << (i > 0 ? ", " : "") << in[i].gd->name;
-        if (group == KIT_GROUP_BUILD || group == KIT_GROUP_SEED) {
+        if (group == KIT_GROUP_BUILD || group == KIT_GROUP_SEED
+            || group == KIT_GROUP_TRAINING) {
             s << " [" << in[i].builtIn << "]";
         } else if (group == KIT_GROUP_RESEARCH) {
             s << " [" << in[i].paysFor << "]";
@@ -309,6 +317,7 @@ void readCatalogue(GameWorld* world) {
 
     std::map<GameData*, int> materials;
     std::map<GameData*, int> grownBy;   // buildings built with it that make it
+    std::set<GameData*> trainingKit;    // built into training equipment
     std::map<GameData*, int> supplies;
     int counted = 0;
     for (size_t i = 0; i < buildings.size(); ++i) {
@@ -322,16 +331,28 @@ void readCatalogue(GameWorld* world) {
         referencesOf(world, b, "construction", builtWith);
         const Ogre::vector<GameDataReference>::type* fns =
             refsOf(b, "functionality");
+        bool training = false;
         for (size_t f = 0; fns != 0 && f < fns->size(); ++f) {
             GameData* fn = targetOf(world, (*fns)[f]);
             countReferences(world, fn, "consumes", supplies);
             referencesOf(world, fn, "produces", makes);
+            if (fn != 0) {
+                // [BUILDING FUNCTIONALITY] function: the BuildingFunction
+                // number (Enums.h:125-155; training is BF_TRAINING).
+                const auto fi = fn->idata.find("function");
+                if (fi != fn->idata.end() && fi->second == BF_TRAINING) {
+                    training = true;
+                }
+            }
         }
         for (std::set<GameData*>::const_iterator it = builtWith.begin();
              it != builtWith.end(); ++it) {
             ++materials[*it];
             if (makes.count(*it) != 0) {
                 ++grownBy[*it];
+            }
+            if (training) {
+                trainingKit.insert(*it);
             }
         }
     }
@@ -348,6 +369,10 @@ void readCatalogue(GameWorld* world) {
         } else if (it->second >= KIT_MIN_BUILDINGS) {
             found[it->first] |= KIT_GROUP_BUILD;
         }
+    }
+    for (std::set<GameData*>::const_iterator it = trainingKit.begin();
+         it != trainingKit.end(); ++it) {
+        found[*it] |= KIT_GROUP_TRAINING;
     }
     for (std::map<GameData*, int>::const_iterator it = costs.begin();
          it != costs.end(); ++it) {
@@ -386,6 +411,9 @@ void readCatalogue(GameWorld* world) {
              "em quantas)", KIT_GROUP_RESEARCH);
     logGroup("sementes (so as fazendas que as produzem sao feitas com elas; "
              "entre colchetes, quantas)", KIT_GROUP_SEED);
+    logGroup("treino (com o que se fazem bonecos, torres de treino e caixas "
+             "de pratica; entre colchetes, em quantos predios do jogo)",
+             KIT_GROUP_TRAINING);
     logGroup("insumos que as maquinas consomem", KIT_GROUP_SUPPLY);
     diag::flush();
 }

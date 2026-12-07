@@ -32,8 +32,10 @@ enum DevKitGroup {
     KIT_GROUP_RESEARCH = 4,  // what researches are paid with (books, cores)
     KIT_GROUP_SUPPLY = 8,    // what the machines of a base consume (water,
                              // fuel, ore, ...)
-    KIT_GROUP_SEED = 16      // a crop: only the farms that grow it are built
+    KIT_GROUP_SEED = 16,     // a crop: only the farms that grow it are built
                              // with it (and the research of that farm)
+    KIT_GROUP_TRAINING = 32  // what the training equipment (dummies, training
+                             // turrets, practice boxes) is built with
 };
 
 struct DevKitItem {

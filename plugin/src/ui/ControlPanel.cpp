@@ -71,16 +71,17 @@ static const float KIT_ROW_H = 0.058f;
 // The groups of the list. 0 bits = everything.
 static const int KIT_GROUP_BITS[] = {
     features::KIT_GROUP_BUILD, features::KIT_GROUP_RESEARCH,
-    features::KIT_GROUP_SEED, features::KIT_GROUP_SUPPLY,
-    features::KIT_GROUP_BASE, 0
+    features::KIT_GROUP_TRAINING, features::KIT_GROUP_SEED,
+    features::KIT_GROUP_SUPPLY, features::KIT_GROUP_BASE, 0
 };
 static const char* const KIT_GROUP_NAME[] = {
     "Construcao (materiais de obra)", "Tecnologia (o que paga pesquisa)",
+    "Treino (bonecos, torres de treino, caixas)",
     "Sementes (montar e pesquisar fazendas)",
     "Insumos (agua, combustivel, minerio...)",
     "O que a base tem, usa ou faz", "Todos"
 };
-static const int KIT_GROUP_COUNT = 6;
+static const int KIT_GROUP_COUNT = 7;
 int g_kitGroupIndex = 0;
 
 // "1.000.000" (the game writes money with dots too).
@@ -121,6 +122,7 @@ void kitFiltered(const features::DevKitView& v, std::vector<int>& out) {
         }
     }
     if (bits == features::KIT_GROUP_BUILD || bits == features::KIT_GROUP_SEED
+        || bits == features::KIT_GROUP_TRAINING
         || bits == features::KIT_GROUP_RESEARCH) {
         KitByUse by;
         by.v = &v;
@@ -187,7 +189,8 @@ void refreshKit() {
             if (bits == features::KIT_GROUP_RESEARCH) {
                 s << "; paga " << it.paysFor << " pesquisas";
             } else if (bits == features::KIT_GROUP_BUILD
-                       || bits == features::KIT_GROUP_SEED) {
+                       || bits == features::KIT_GROUP_SEED
+                       || bits == features::KIT_GROUP_TRAINING) {
                 s << "; em " << it.builtIn << " predios";
             }
             s << ")";

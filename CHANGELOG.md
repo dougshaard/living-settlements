@@ -1,5 +1,15 @@
 # Histórico de versões
 
+## 1.0.2 — 2026-12-07
+
+Só o kit de teste.
+
+- Grupo novo **Treino**: tudo com que se fazem os prédios de treino do jogo (bonecos de treino,
+  torres de treino, bonecos de assassinato, caixas de arrombamento e de furto). É o material do
+  futuro Quartel. Lido dos arquivos do jogo: Placas de Ferro, Componentes Elétricos, Barras de Aço,
+  Couro, Carne Crua, Ferramentas, Copo, Dobradiça, Aço de Mola, Copo de Pérola, Vaso de Pérola.
+  O couro, que tinha saído da Construção no 1.0.1, volta aqui.
+
 ## 1.0.1 — 2026-12-07
 
 Só o kit de teste (ferramentas de desenvolvimento). Nada muda no que o mod faz com a base.
