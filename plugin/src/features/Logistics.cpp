@@ -227,9 +227,11 @@ struct RouteLeg {
     std::string demandName;
     int         unloadFails;   // of a LEG_UNLOAD: the tries before this one
     std::string avoidUid;      // the storage that did not take it
+    int         dstAtPick;     // units in the destination at the pick-up;
+                               // -1 = not read
     RouteLeg() : kind(LEG_REQUEST), state(LEG_WAITING), direct(false),
                  want(0), aboard(0), delivered(0), requestId(0),
-                 unloadFails(0) {}
+                 unloadFails(0), dstAtPick(-1) {}
 };
 
 struct RouteStopRt {
@@ -323,6 +325,11 @@ bool g_groundProven = false;
 // Loose item (text of its hand) -> what the carriers tried with it.
 std::map<std::string, GroundMemo> g_groundRetry;
 std::string g_groundLogged;
+// The reading of the ground search (line CHAO (leitura)).
+static const unsigned long GROUND_READ_EVERY = 30;   // ~5 min
+std::string   g_groundReadLogged;
+int           g_groundReadLoose = -1;
+unsigned long g_groundReadRound = 0;
 ls::domain::Debouncer g_blockedDeb(HAUL_BLOCKED_DEBOUNCE);
 std::vector<LogisticsNotice> g_notices;
 LogisticsView g_view;
@@ -877,6 +884,9 @@ void coldReset(const char* why) {
     }
     g_groundRetry.clear();
     g_groundLogged.clear();
+    g_groundReadLogged.clear();
+    g_groundReadLoose = -1;
+    g_groundReadRound = 0;
     // A one-shot click belongs to the world it was clicked in.
     core::runSwitchesMutable().haulOnce = false;
     publishView(false);
@@ -2526,6 +2536,14 @@ bool routeStep(GameWorld* world, PlayerInterface* pl, TownBase* town,
             }
             l.aboard = inHaul;
             l.state = LEG_ABOARD;
+            // What the destination holds now: at the drop the mod can tell
+            // "somebody stored it on the way" from "the load was lost".
+            {
+                Building* db = buildingByUid(world, town, l.dstUid);
+                UseableStuff* dus = db != 0 ? db->getUseableStuff() : 0;
+                Inventory* dinv = dus != 0 ? dus->getInventory() : 0;
+                l.dstAtPick = dinv != 0 ? countBySid(dinv, l.sid) : -1;
+            }
             std::ostringstream m;
             m << "ROTA #" << r.seq << " parada " << (r.at + 1) << "/"
               << r.stops.size() << " COLETA OK em \"" << s.name << "\": "
@@ -2553,8 +2571,39 @@ bool routeStep(GameWorld* world, PlayerInterface* pl, TownBase* town,
         const int haulBefore = countBySid(hinv, l.sid);
         const int dstBefore = countBySid(binv, l.sid);
         if (haulBefore <= 0) {
+            // Play session of 0.7.4: "Wee" took 1 stone at the mine, walked
+            // to the stone storage and "arrived without the load" -- the
+            // stone was in the storage: the character stored it by the
+            // game's own rule before the mod's round. That is a delivery.
+            const int was = l.aboard;
             l.aboard = 0;
-            failLeg(r, l, "o carregador chegou sem a carga");
+            if (was > 0 && l.dstAtPick >= 0
+                && dstBefore - l.dstAtPick >= was) {
+                l.delivered += was;
+                core::addCounter(core::COUNTER_DELIVERIES, 1);
+                core::addCounter(core::COUNTER_ITEMS_DELIVERED, was);
+                if (l.requestId != 0) {
+                    g_book.tripDelivered(l.requestId, was, g_round);
+                    l.requestId = 0;
+                }
+                l.state = LEG_DONE;
+                std::ostringstream m;
+                m << "ROTA #" << r.seq << " parada " << (r.at + 1) << "/"
+                  << r.stops.size() << " ENTREGA JA FEITA em \"" << s.name
+                  << "\": " << was << "x \"" << l.itemName
+                  << "\" ja estavam la quando o coletor chegou (destino "
+                  << l.dstAtPick << "->" << dstBefore << " desde a coleta; o "
+                  << "personagem guardou pelo proprio jogo). Contado como "
+                  << "entregue.";
+                diag::milestone(m.str());
+            } else {
+                // Nobody knows where it went. A failed trip: it waits
+                // before the next try and gives up after a few (a job
+                // handed back at once would repeat for ever when the
+                // game stores the load somewhere else).
+                failLeg(r, l, "o coletor chegou sem a carga e ela nao "
+                              "esta no destino");
+            }
             continue;
         }
         const int toDrop = haulBefore < l.aboard ? haulBefore : l.aboard;
@@ -2859,6 +2908,11 @@ void collectGroundJobs(GameWorld* world, TownBase* town, BaseScan& scan,
     }
     int loose = 0, notOurs = 0, noStore = 0, waiting = 0, givenUp = 0;
     int onRoute = 0, offered = 0, noIdentity = 0, gameSaysGround = 0;
+    // What the game's search gave back, before any rule of the mod (play
+    // session of 0.7.4: items were dropped in the base and no CHAO line
+    // came out, so nothing said whether the search or the rules hid them).
+    int raw = 0, rawItem = 0, inInv = 0, equipped = 0, notPhysical = 0;
+    int inContainer = 0, noQuantity = 0;
     std::string example;
     // The storage for an item is looked for once per round, not per stack.
     std::map<std::string, ScanBuilding*> storeOf;
@@ -2868,11 +2922,27 @@ void collectGroundJobs(GameWorld* world, TownBase* town, BaseScan& scan,
                                   0);
     for (uint32_t i = 0; i < res.size(); ++i) {
         RootObject* o = res[i];
-        if (o == 0 || o->getDataType() != ITEM) {
+        if (o == 0) {
             continue;
         }
+        ++raw;
+        if (o->getDataType() != ITEM) {
+            continue;
+        }
+        ++rawItem;
         Item* it = static_cast<Item*>(o);
         if (!looseOnGround(it)) {
+            if (it->isInInventory) {
+                ++inInv;
+            } else if (it->isEquipped) {
+                ++equipped;
+            } else if (!it->isPhysical()) {
+                ++notPhysical;
+            } else if (it->quantity <= 0 || it->data == 0) {
+                ++noQuantity;
+            } else {
+                ++inContainer;
+            }
             continue;
         }
         const std::string sid = sidOf(it);
@@ -2959,6 +3029,28 @@ void collectGroundJobs(GameWorld* world, TownBase* town, BaseScan& scan,
         res.stuff = 0;
         res.count = 0;
         res.maxSize = 0;
+    }
+    {
+        std::ostringstream r;
+        r << "CHAO (leitura): a busca do jogo por itens na base (raio de uns "
+          << static_cast<int>(radius / 10.0f) << " m) devolveu " << raw
+          << " objeto(s), " << rawItem << " do tipo item; soltos no chao="
+          << loose << "; descartados: em inventario=" << inInv
+          << ", equipados=" << equipped << ", sem corpo no mundo="
+          << notPhysical << ", dentro de um recipiente=" << inContainer
+          << ", sem quantidade=" << noQuantity;
+        r << ".";
+        // The counts of what sits in inventories move all the time: the
+        // line comes out when the loose count changes, and now and then.
+        if (loose != g_groundReadLoose
+            || g_round - g_groundReadRound >= GROUND_READ_EVERY) {
+            if (r.str() != g_groundReadLogged) {
+                g_groundReadLogged = r.str();
+                diag::milestone(g_groundReadLogged);
+            }
+            g_groundReadLoose = loose;
+            g_groundReadRound = g_round;
+        }
     }
     std::ostringstream s;
     if (loose > 0) {

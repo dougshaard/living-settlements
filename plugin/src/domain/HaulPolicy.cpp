@@ -24,9 +24,11 @@ bool shouldDrain(int units, bool full, bool itemStorageHasRoom,
     if (full) {
         return true;    // standing still: always
     }
-    if (itemStorageHasRoom && operators > 0) {
-        return false;   // the operator carries it there
-    }
+    // 0.8.0 (owner, 2026-12-07): a producer with an operator and a
+    // storage made for its product is the collectors' business too.
+    // Left to the game, the miner stops mining to carry the ore.
+    (void)itemStorageHasRoom;
+    (void)operators;
     return units >= DRAIN_MIN_UNITS;
 }
 

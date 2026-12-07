@@ -50,10 +50,9 @@ static void testStandsStill() {
     CHECK(!standsStill(DRAIN_MIN_UNITS - 1, 100));
     CHECK(standsStill(DRAIN_MIN_UNITS, DRAIN_STILL_ROUNDS));
     CHECK(!standsStill(0, 100));
-    // The owner's vein, miners on it, a storage for iron far away: the
-    // game leaves it to the miner, the miner does not go -- after a minute
-    // the carriers take it.
-    CHECK(!shouldDrain(5, standsStill(5, 2), true, 2));
+    // The owner's vein, miners on it, a storage for iron: since 0.8.0
+    // the collectors take the ore at once, the miner keeps mining.
+    CHECK(shouldDrain(5, standsStill(5, 2), true, 2));   // 0.8.0
     CHECK(shouldDrain(5, standsStill(5, DRAIN_STILL_ROUNDS), true, 2));
 }
 
@@ -69,9 +68,10 @@ static void testDrain() {
     // Stopped because it is full: always, even one unit.
     CHECK(shouldDrain(1, true, false, 0));
     CHECK(shouldDrain(5, true, true, 2));
-    // A storage made for the product and somebody working: the game's own
-    // operator carries it.
-    CHECK(!shouldDrain(5, false, true, 1));
+    // A storage made for the product and somebody working: until 0.7.4
+    // the game's own operator carried it; now the collectors do.
+    CHECK(shouldDrain(5, false, true, 1));               // 0.8.0
+    CHECK(!shouldDrain(2, false, true, 1));              // too little
     // ... with nobody working it, the product would stand there.
     CHECK(shouldDrain(5, false, true, 0));
     CHECK(DRAIN_BATCH_MAX >= DRAIN_MIN_UNITS);

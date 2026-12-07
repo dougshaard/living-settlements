@@ -50,9 +50,11 @@ static const int DRAIN_BATCH_MAX = 20;   // units per trip (the weight the
 //   full:               the game stopped it because the output is full;
 //   itemStorageHasRoom: a storage made for the item has room;
 //   operators:          people working it now.
-// A producer with an operator and a storage made for its product is the
-// game's own business: the operator carries the product there. Everything
-// else is the carriers'.
+// Until 0.7.4 a producer with an operator and a storage made for its
+// product was left to the game (the operator carries the product there).
+// Since 0.8.0 the collectors empty it too, as soon as DRAIN_MIN_UNITS
+// stand in it: the operator keeps working (owner, 2026-12-07). The two
+// last arguments stay for the callers and no longer change the answer.
 bool shouldDrain(int units, bool full, bool itemStorageHasRoom,
                  int operators);
 
