@@ -34,6 +34,7 @@
 #include "core/Diagnostics.h"
 #include "core/LifecycleGate.h"
 #include "core/LsConfig.h"
+#include "domain/EquipPolicy.h"
 
 #include <kenshi/GameWorld.h>
 #include <kenshi/PlayerInterface.h>
@@ -69,7 +70,7 @@ namespace {
 
 static const uint32_t KIT_MAX_CHARS = 512;
 static const uint32_t KIT_MAX_ITEM_SCAN = 512;   // stacks read per inventory
-static const size_t   KIT_MAX_ITEMS = 600;       // entries in the list
+static const size_t   KIT_MAX_ITEMS = 2000;      // entries in the list
 static const uint32_t KIT_MAX_DATA_SCAN = 20000; // buildings / researches read
 static const int      KIT_REFRESH_FRAMES = 30;   // list and target refresh
 static const int      KIT_CHUNK = 5;             // units per addItem (as the transport)
@@ -395,8 +396,56 @@ void readCatalogue(GameWorld* world) {
         c.paysFor = m != costs.end() ? m->second : 0;
         g_catalogue.push_back(c);
     }
+    // What a guard wears and fights with (glossary: Catalogo de
+    // equipamento): the same records and the same sorting as the Arsenal.
+    //   [WEAPON] skill category, [ARMOUR] slot / class, [CROSSBOW],
+    //   [ITEM] item function == ITEM_AMMO (Enums.h:242)
+    int gear = 0;
+    {
+        static const itemType gearTypes[4] = { WEAPON, ARMOUR, CROSSBOW, ITEM };
+        for (int g = 0; g < 4; ++g) {
+            std::vector<GameData*> records;
+            recordsOf(world, gearTypes[g], records);
+            for (size_t i = 0; i < records.size(); ++i) {
+                GameData* d = records[i];
+                if (d->name.empty()) {
+                    continue;
+                }
+                domain::EquipKind k;
+                if (g == 0) {
+                    const auto it = d->idata.find("skill category");
+                    k = domain::kindOfWeapon(it != d->idata.end() ? it->second
+                                                                  : -1);
+                } else if (g == 1) {
+                    const auto slot = d->idata.find("slot");
+                    const auto cls = d->idata.find("class");
+                    k = domain::kindOfArmour(
+                        slot != d->idata.end() ? slot->second : -1,
+                        cls != d->idata.end() ? cls->second : 0);
+                } else if (g == 2) {
+                    k = domain::kindOfCrossbow();
+                } else {
+                    const auto fn = d->idata.find("item function");
+                    if (fn != d->idata.end()
+                        && fn->second == static_cast<int>(ITEM_AMMO)) {
+                        k = domain::kindOfAmmo();
+                    }
+                }
+                if (!k.known()) {
+                    continue;
+                }
+                CatalogueItem c;
+                c.gd = d;
+                c.groups = KIT_GROUP_GEAR;
+                g_catalogue.push_back(c);
+                ++gear;
+            }
+        }
+    }
     std::ostringstream s;
-    s << "KIT DE TESTE: catalogo do jogo lido -- " << buildings.size()
+    s << "KIT DE TESTE: catalogo do jogo lido -- " << gear
+      << " peca(s) de equipamento (armas, armaduras, bestas, virotes); "
+      << buildings.size()
       << " tipo(s) de predio (" << counted
       << (allBuildings ? " contados: nenhuma pesquisa disse que predios "
                          "libera"
@@ -723,10 +772,18 @@ void doGive(GameWorld* world, const std::vector<Entry>& entries,
     const int before = countBySid(inv, e->sid);
     int left = want;
     bool refused = false;
+    // A weapon, a crossbow or a piece of armour does not stack: one piece
+    // per call (and never more than 20 of them in one click).
+    const bool single = e->gd != 0 && e->gd->type != ITEM;
+    const int perCall = single ? 1 : KIT_CHUNK;
+    if (single && left > 20) {
+        left = 20;
+        want = 20;
+    }
     for (int guard = 0; guard < 64 && left > 0; ++guard) {
-        const int chunk = left < KIT_CHUNK ? left : KIT_CHUNK;
+        const int chunk = left < perCall ? left : perCall;
         Item* piece = master;
-        const bool last = left <= KIT_CHUNK;
+        const bool last = left <= perCall;
         if (!last) {
             piece = factory->copyItem(master);
             if (piece == 0) {
