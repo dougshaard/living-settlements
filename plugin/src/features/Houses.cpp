@@ -580,8 +580,10 @@ void housesTick(GameWorld* world) {
             const int homeFn = core::houseFunction(home);
             if (!home.empty() && domain::isWorkHouse(homeFn)) {
                 ++ableOf[home];
-            } else {
-                freePeople.push_back(c);
+            } else if (core::professionOfHand(c->getHandle())
+                           == domain::PROF_NONE) {
+                freePeople.push_back(c);    // a miner or a refiner is not
+                                            // suggested for a house
             }
         }
         // Slots of each house held, by the ledger, by people who do not

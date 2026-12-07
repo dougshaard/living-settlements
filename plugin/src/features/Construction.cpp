@@ -289,8 +289,11 @@ void constructionTick(GameWorld* world) {
         const std::string home = core::homeOfHand(h);
         const int homeFn = core::houseFunction(home);
         p.ofBuildersHouse = p.mayWork && homeFn == domain::HOUSE_BUILDERS;
+        // A person with a profession is not "anybody": the miners and the
+        // refiners are not taken for construction.
         p.floating = domain::classifyWorker(home, homeFn, std::string())
-                     == domain::WORKER_FLOATING;
+                         == domain::WORKER_FLOATING
+                     && core::professionOfHand(h) == domain::PROF_NONE;
         p.jobs = c->getPermajobCount();
         p.modJobs = core::modJobCountOf(h);
         p.selected = (c == selectedChar);

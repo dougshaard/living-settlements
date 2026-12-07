@@ -53,7 +53,9 @@ enum WhyCode {
     WHY_STOCK_LOW = 6,        // transport: a = units in stock, b = minimum wanted
     WHY_BUILDER_HOME = 7,     // lives in a house of Obras: a = construction skill
     WHY_SITE_WAITING = 8,     // a = construction skill, b = construction sites
-    WHY_HOUSE_STATION = 9     // station of the person's house: a = skill
+    WHY_HOUSE_STATION = 9,    // station of the person's house: a = skill
+                              // (-1 = n/a), b = jobs the person already has
+    WHY_TRADE_STATION = 10    // station of the person's profession: a = skill
                               // (-1 = n/a), b = jobs the person already has
 };
 
