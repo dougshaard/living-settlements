@@ -239,6 +239,32 @@ std::string patrolOfHand(const hand& h);
 bool setPatrolHand(const hand& h, const std::string& target,
                    const char* nameForLog);
 
+// ---------------- guard classes and standard equipment ----------------
+// Glossary: Classe de guarda, Equipamento padrao. The rules and the numbers
+// are in domain/EquipPolicy (GuardClass, LoadSlot); this is the storage.
+static const int GUARD_CLASSES = 5;     // domain::CLASS_COUNT
+static const int LOADOUT_SLOTS = 8;     // domain::LOAD_SLOT_COUNT
+// The class the owner gave a Guarda. domain::CLASS_RECRUIT for a guard with
+// none and for whoever is not a Guarda (the class is kept and comes back
+// with the role).
+int  guardClassOfHand(const hand& h);
+// Only a resident with the role Guarda has a class; false otherwise.
+bool setGuardClassHand(const hand& h, int guardClass, const char* nameForLog);
+// "The mod does not dress this guard": the owner dresses him by hand.
+bool equipLockedHand(const hand& h);
+bool setEquipLockedHand(const hand& h, bool locked, const char* nameForLog);
+// The piece listed for a place of the standard equipment of a class: the
+// stringID of the game's record ("" = nothing listed: the mod leaves that
+// place alone) and its name, for the menu and the log.
+std::string loadoutSid(int guardClass, int slot);
+std::string loadoutName(int guardClass, int slot);
+void setLoadout(int guardClass, int slot, const std::string& sid,
+                const std::string& name);
+// A listed piece nobody has is asked of the workshops (owner, 2026-12-07).
+// On in a new world.
+bool craftDemandOn();
+void setCraftDemand(bool on);
+
 // ---------------- areas (ADR-035) ----------------
 AreaState   areaState(Area a);
 void        setAreaState(Area a, AreaState s);

@@ -1,7 +1,8 @@
 // Living Settlements -- core/SaveState.cpp
 #include "core/SaveState.h"
 #include "core/Diagnostics.h"
-#include "domain/HousePolicy.h"     // HouseFunction, roleOfHouse
+#include "domain/HousePolicy.h"
+#include "domain/EquipPolicy.h"     // HouseFunction, roleOfHouse
 
 #include <kenshi/GameWorld.h>       // savedata (:99), isLoadingFromASaveGame (:136),
                                     // loadAllPlatoons (:231)
@@ -60,8 +61,16 @@ struct ResidentRec {
     std::string home;   // key of the house the person lives in; "" = none
     int         prof;   // domain::Profession; only a Trabalhador with no house
     std::string patrol; // patrol target of a Guarda; "" = none
-    ResidentRec() : role(ROLE_FREE), prof(0) {}
+    int         guardClass; // domain::GuardClass; only counts for a Guarda
+    bool        noEquip;    // the mod does not dress this guard
+    ResidentRec() : role(ROLE_FREE), prof(0), guardClass(0), noEquip(false) {}
 };
+
+static_assert(GUARD_CLASSES == static_cast<int>(ls::domain::CLASS_COUNT)
+              && LOADOUT_SLOTS
+                  == static_cast<int>(ls::domain::LOAD_SLOT_COUNT),
+              "core::GUARD_CLASSES / LOADOUT_SLOTS must follow domain/"
+              "EquipPolicy");
 
 // domain::HouseRole is written with the numbers of Role.
 static_assert(static_cast<int>(ls::domain::HOUSE_ROLE_WORKER)
@@ -87,6 +96,10 @@ struct ModState {
     bool confirmed;                     // base confirmed in the menu
     bool buildingPanel;                 // building window opens on a click
     int  saveCount;                     // how many times this save was written
+    // Standard equipment: [class][place] = stringID and name of the piece.
+    std::string loadSid[GUARD_CLASSES][LOADOUT_SLOTS];
+    std::string loadName[GUARD_CLASSES][LOADOUT_SLOTS];
+    bool craftDemand;                   // ask the workshops for what is missing
 };
 
 // ---- everything below is shared between the hooks and the main thread ----
@@ -139,6 +152,13 @@ void resetState(ModState& st) {
     st.confirmed = false;
     st.buildingPanel = false;
     st.saveCount = 0;
+    for (int c = 0; c < GUARD_CLASSES; ++c) {
+        for (int p = 0; p < LOADOUT_SLOTS; ++p) {
+            st.loadSid[c][p].clear();
+            st.loadName[c][p].clear();
+        }
+    }
+    st.craftDemand = true;
 }
 
 // Call with the lock held.
@@ -258,6 +278,26 @@ void writeRecord(GameData* d, const ModState& st, int language) {
         if (!st.residents[i].home.empty()) {
             putStr(d, keyOf("resident_", i, "_home"), st.residents[i].home);
         }
+        if (st.residents[i].guardClass != 0) {
+            putInt(d, keyOf("resident_", i, "_class"),
+                   st.residents[i].guardClass);
+        }
+        if (st.residents[i].noEquip) {
+            putInt(d, keyOf("resident_", i, "_noequip"), 1);
+        }
+    }
+    // Standard equipment (1.2.0): only the places with a piece listed.
+    putInt(d, "craft_demand", st.craftDemand ? 1 : 0);
+    for (int c = 0; c < GUARD_CLASSES; ++c) {
+        for (int p = 0; p < LOADOUT_SLOTS; ++p) {
+            if (st.loadSid[c][p].empty()) {
+                continue;
+            }
+            std::ostringstream k;
+            k << "loadout_" << c << "_" << p;
+            putStr(d, k.str(), st.loadSid[c][p]);
+            putStr(d, k.str() + "_n", st.loadName[c][p]);
+        }
     }
     const int nh = static_cast<int>(st.houses.size());
     putInt(d, "house_count", nh);
@@ -360,6 +400,9 @@ void readRecord(GameData* d, ModState& st, int& schema, int& declared,
         r.prof = ls::domain::clampProfession(
             getInt(d, keyOf("resident_", i, "_prof"), 0));
         r.patrol = getStr(d, keyOf("resident_", i, "_patrol"));
+        r.guardClass = ls::domain::clampGuardClass(
+            getInt(d, keyOf("resident_", i, "_class"), 0));
+        r.noEquip = getInt(d, keyOf("resident_", i, "_noequip"), 0) != 0;
         if (r.role != ROLE_WORKER || !r.home.empty()) {
             r.prof = 0;         // a profession is of a worker with no house
         }
@@ -367,6 +410,18 @@ void readRecord(GameData* d, ModState& st, int& schema, int& declared,
             r.patrol.clear();   // only a guard patrols
         }
         st.residents.push_back(r);
+    }
+    // Standard equipment: a save written before 1.2.0 has none listed, and
+    // the workshops are asked.
+    st.craftDemand = getInt(d, "craft_demand", 1) != 0;
+    for (int c = 0; c < GUARD_CLASSES; ++c) {
+        for (int p = 0; p < LOADOUT_SLOTS; ++p) {
+            std::ostringstream k;
+            k << "loadout_" << c << "_" << p;
+            st.loadSid[c][p] = getStr(d, k.str());
+            st.loadName[c][p] = st.loadSid[c][p].empty()
+                ? std::string() : getStr(d, k.str() + "_n");
+        }
     }
     // Houses: a save written before "Funcao do predio" has none.
     const int nh = capped(getInt(d, "house_count", 0), MAX_HOUSES);
@@ -1593,6 +1648,163 @@ void setBaseConfirmed(bool confirmed) {
         diag::milestone(confirmed
             ? "ESTADO: base confirmada no menu (vale depois de salvar)"
             : "ESTADO: confirmacao da base desfeita (vale depois de salvar)");
+    }
+}
+
+// ---------------- guard classes and standard equipment ----------------
+int guardClassOfHand(const hand& h) {
+    if (!g_csReady || !h.isValid()) {
+        return ls::domain::CLASS_RECRUIT;
+    }
+    const std::string key = h.toString();
+    Lock l;
+    const int i = findResidentLocked(key);
+    if (i < 0 || g_state.residents[i].role != ROLE_GUARD) {
+        return ls::domain::CLASS_RECRUIT;
+    }
+    return g_state.residents[i].guardClass;
+}
+
+bool setGuardClassHand(const hand& h, int guardClass, const char* nameForLog) {
+    if (!g_csReady || !h.isValid()) {
+        return false;
+    }
+    guardClass = ls::domain::clampGuardClass(guardClass);
+    const std::string key = h.toString();
+    bool changed = false;
+    {
+        Lock l;
+        const int i = findResidentLocked(key);
+        if (i < 0 || g_state.residents[i].role != ROLE_GUARD) {
+            return false;
+        }
+        if (g_state.residents[i].guardClass != guardClass) {
+            g_state.residents[i].guardClass = guardClass;
+            changed = true;
+            ++g_revision;
+        }
+    }
+    if (changed) {
+        std::ostringstream s;
+        s << "CLASSE: \"" << (nameForLog != 0 ? nameForLog : "?") << "\" ["
+          << key << "] agora e " << ls::domain::guardClassLogName(guardClass);
+        diag::milestone(s.str());
+    }
+    return true;
+}
+
+bool equipLockedHand(const hand& h) {
+    if (!g_csReady || !h.isValid()) {
+        return false;
+    }
+    const std::string key = h.toString();
+    Lock l;
+    const int i = findResidentLocked(key);
+    return i >= 0 && g_state.residents[i].noEquip;
+}
+
+bool setEquipLockedHand(const hand& h, bool locked, const char* nameForLog) {
+    if (!g_csReady || !h.isValid()) {
+        return false;
+    }
+    const std::string key = h.toString();
+    bool changed = false;
+    {
+        Lock l;
+        const int i = findResidentLocked(key);
+        if (i < 0) {
+            return false;
+        }
+        if (g_state.residents[i].noEquip != locked) {
+            g_state.residents[i].noEquip = locked;
+            changed = true;
+            ++g_revision;
+        }
+    }
+    if (changed) {
+        std::ostringstream s;
+        s << "ARSENAL: \"" << (nameForLog != 0 ? nameForLog : "?") << "\" ["
+          << key << "] -- "
+          << (locked ? "o mod NAO veste mais este guarda (trava do dono)"
+                     : "o mod volta a vestir este guarda");
+        diag::milestone(s.str());
+    }
+    return true;
+}
+
+std::string loadoutSid(int guardClass, int slot) {
+    if (!g_csReady || guardClass < 0 || guardClass >= GUARD_CLASSES
+        || slot < 0 || slot >= LOADOUT_SLOTS) {
+        return std::string();
+    }
+    Lock l;
+    return g_state.loadSid[guardClass][slot];
+}
+
+std::string loadoutName(int guardClass, int slot) {
+    if (!g_csReady || guardClass < 0 || guardClass >= GUARD_CLASSES
+        || slot < 0 || slot >= LOADOUT_SLOTS) {
+        return std::string();
+    }
+    Lock l;
+    return g_state.loadName[guardClass][slot];
+}
+
+void setLoadout(int guardClass, int slot, const std::string& sid,
+                const std::string& name) {
+    if (!g_csReady || guardClass < 0 || guardClass >= GUARD_CLASSES
+        || slot < 0 || slot >= LOADOUT_SLOTS) {
+        return;
+    }
+    bool changed = false;
+    {
+        Lock l;
+        if (g_state.loadSid[guardClass][slot] != sid) {
+            g_state.loadSid[guardClass][slot] = sid;
+            g_state.loadName[guardClass][slot] =
+                sid.empty() ? std::string() : name;
+            changed = true;
+            ++g_revision;
+        }
+    }
+    if (changed) {
+        std::ostringstream s;
+        s << "EQUIPAMENTO PADRAO: " << ls::domain::guardClassLogName(guardClass)
+          << ", " << ls::domain::loadSlotLogName(slot) << " = ";
+        if (sid.empty()) {
+            s << "(nada: o mod nao mexe nesse lugar)";
+        } else {
+            s << "\"" << name << "\" [" << sid << "]";
+        }
+        diag::milestone(s.str());
+    }
+}
+
+bool craftDemandOn() {
+    if (!g_csReady) {
+        return false;
+    }
+    Lock l;
+    return g_state.craftDemand;
+}
+
+void setCraftDemand(bool on) {
+    if (!g_csReady) {
+        return;
+    }
+    bool changed = false;
+    {
+        Lock l;
+        changed = (g_state.craftDemand != on);
+        g_state.craftDemand = on;
+        if (changed) {
+            ++g_revision;
+        }
+    }
+    if (changed) {
+        diag::milestone(on
+            ? "ARSENAL: pedir as oficinas o que falta -- LIGADO"
+            : "ARSENAL: pedir as oficinas o que falta -- DESLIGADO");
     }
 }
 
