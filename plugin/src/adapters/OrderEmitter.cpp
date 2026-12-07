@@ -105,6 +105,27 @@ EmitResult emitPickup(core::CoordMode mode, const core::WriteFence& fence,
     return EMIT_OK;
 }
 
+EmitResult emitAttack(core::CoordMode mode, const core::WriteFence& fence,
+                      Character* who, Character* enemy) {
+    if (g_observing) {
+        return EMIT_OBSERVING;
+    }
+    if (mode != core::MODE_OBSERVE_AND_ACT) {
+        return EMIT_BLOCKED_MODE;
+    }
+    if (!core::writeGateOpen(mode, fence)) {
+        return EMIT_BLOCKED_FENCE;
+    }
+    if (who == 0 || enemy == 0 || who == enemy || enemy->isDead()) {
+        return EMIT_BLOCKED_NULL;
+    }
+    if (!authorityOk(who)) {
+        return EMIT_BLOCKED_AUTHORITY;
+    }
+    who->attackTarget(enemy);
+    return EMIT_OK;
+}
+
 EmitResult emitPassive(core::CoordMode mode, const core::WriteFence& fence,
                        Character* who, bool on) {
     if (g_observing) {

@@ -132,7 +132,8 @@ bool squadArrived(int present, int arrived) {
 }
 
 double standoffOf(int goal) {
-    return goal == GOAL_ALARM ? PATROL_ALARM_STANDOFF : PATROL_STANDOFF;
+    return (goal == GOAL_ALARM || goal == GOAL_ENEMY)
+               ? PATROL_ALARM_STANDOFF : PATROL_STANDOFF;
 }
 
 bool downIsAlarm(unsigned long roundsDown) {
@@ -209,6 +210,81 @@ int advanceSquad(SquadState& st, const std::vector<RoutePoint>& places,
     }
     setGoal(st, GOAL_PLACE, places[next]);
     return change;
+}
+
+namespace {
+
+struct ByXZ {
+    bool operator()(const RoutePoint& a, const RoutePoint& b) const {
+        if (a.x != b.x) {
+            return a.x < b.x;
+        }
+        if (a.z != b.z) {
+            return a.z < b.z;
+        }
+        return a.y < b.y;
+    }
+};
+
+} // namespace
+
+std::vector<RoutePoint> spreadPlaces(const std::vector<RoutePoint>& spots,
+                                     int maxPlaces) {
+    std::vector<RoutePoint> out;
+    if (maxPlaces <= 0 || spots.empty()) {
+        return out;
+    }
+    std::vector<RoutePoint> sorted(spots);
+    std::sort(sorted.begin(), sorted.end(), ByXZ());
+    double merge = PATROL_MERGE;
+    for (int tries = 0; tries < 24; ++tries) {
+        out.clear();
+        bool fits = true;
+        const double merge2 = merge * merge;
+        for (size_t i = 0; i < sorted.size() && fits; ++i) {
+            bool had = false;
+            for (size_t k = 0; k < out.size() && !had; ++k) {
+                had = groundDist2(out[k], sorted[i]) <= merge2;
+            }
+            if (had) {
+                continue;
+            }
+            if (static_cast<int>(out.size()) >= maxPlaces) {
+                fits = false;
+            } else {
+                out.push_back(sorted[i]);
+            }
+        }
+        if (fits) {
+            return out;
+        }
+        merge *= 1.3;
+    }
+    return out;     // the first maxPlaces of the last try
+}
+
+int advanceSquad(SquadState& st, const std::vector<RoutePoint>& places,
+                 const std::vector<RoutePoint>& alarms,
+                 const std::vector<RoutePoint>& enemies,
+                 const RoutePoint& centre, const RoutePoint& squadAt,
+                 int present, int arrived) {
+    if (present <= 0) {
+        return SQUAD_KEEP;      // nobody to move
+    }
+    if (!enemies.empty()) {
+        if (st.goal == GOAL_ENEMY) {
+            // The same enemy (it moves): follow it.
+            const int k = nearestPlace(enemies, st.place);
+            if (groundDist2(enemies[k], st.place)
+                    <= PATROL_MERGE * PATROL_MERGE) {
+                st.place = enemies[k];
+                return SQUAD_KEEP;
+            }
+        }
+        setGoal(st, GOAL_ENEMY, enemies[nearestPlace(enemies, squadAt)]);
+        return SQUAD_ENEMY;
+    }
+    return advanceSquad(st, places, alarms, centre, squadAt, present, arrived);
 }
 
 } // namespace domain

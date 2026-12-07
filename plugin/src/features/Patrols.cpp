@@ -11,8 +11,17 @@
 //   Character::getPermajobCount/getPermajobData   (as features/Garrison.cpp)
 //   TP_OBEDIENCE                                  Enums.h:1225
 //   PlayerInterface::isObjectSelected(RootObject*) PlayerInterface.h:151
-// The only write is adapters::emitPreposition (Character::setDestination),
-// plus core::takeBackJob for the turret jobs of the mod.
+//   GameWorld::getObjectsWithinSphere (BUILDING)  GameWorld.h:119
+//   GameWorld::getCharactersWithinSphere          GameWorld.h:120
+//   Character::isEnemy(Character*, bool)          Character.h:624
+//   Building::getTown()                           (as features/Garrison.cpp)
+// The writes are adapters::emitPreposition (Character::setDestination)
+// and, since 0.8.0, adapters::emitAttack (Character::attackTarget,
+// Character.h:496), plus core::takeBackJob for the turret jobs of the mod.
+//
+// 0.8.0 (owner, 2026-12-07): a patrol is a group of guards the player
+// makes ("group:N"). It walks the whole base without standing and
+// attacks an enemy inside the base. The Ronda da base does the same.
 //
 // 0.7.1: the guards of one patrol move TOGETHER (one goal for the group, a
 // spot of a small formation for each guard), the places of the round are
@@ -35,6 +44,7 @@
 #include <kenshi/PlayerInterface.h>
 #include <kenshi/Character.h>
 #include <kenshi/CharBody.h>
+#include <kenshi/Faction.h>
 #include <kenshi/Tasker.h>
 #include <kenshi/Town.h>
 #include <kenshi/Building/Building.h>
@@ -44,6 +54,7 @@
 #include <ogre/OgreVector3.h>
 
 #include <cstdint>
+#include <cstdlib>   // free()
 #include <algorithm>
 #include <map>
 #include <sstream>
@@ -69,6 +80,21 @@ static const unsigned long PAT_RESEND_ROUNDS = 3;
 // turret. Not a target the player picks, so it is never stored.
 static const char* const PAT_BASE_TARGET = "base";
 static const size_t   PAT_MAX_DOWN       = 256; // people down remembered
+static const int      PAT_MAX_BUILDINGS  = 512; // buildings of the base read
+static const int      PAT_MAX_NEAR       = 256; // characters read in the base
+static const int      PAT_MAX_FOES       = 32;
+// A guard this near to the enemy of the group is told to attack it
+// (60 m); farther away he walks towards it with the group.
+static const double   PAT_ATTACK_RANGE   = 600.0;
+// The order to attack is not proven in the game: given at most this
+// many times for one enemy, one every PAT_ATTACK_EVERY rounds; a guard
+// it does not put in a fight walks up to the enemy instead.
+static const int      PAT_ATTACK_TRIES   = 3;
+static const unsigned long PAT_ATTACK_EVERY = 2;
+// An enemy the group stood beside this long with no fight (~90 s) is
+// left alone for this long (~5 min).
+static const int      PAT_FOE_GIVE_UP    = 9;
+static const unsigned long PAT_FOE_IGNORE = 30;
 
 // What the mod remembers of one guard on a round. Not saved.
 struct GuardMemo {
@@ -76,7 +102,12 @@ struct GuardMemo {
     unsigned      serial;        // goal of the group the guard was sent for
     unsigned long orderedRound;  // round of the last order (0 = none)
     unsigned long seenRound;
-    GuardMemo() : serial(0), orderedRound(0), seenRound(0) {}
+    std::string   foe;           // enemy the guard was told to attack
+    int           attackTries;   // orders to attack given for that enemy
+    unsigned long attackRound;   // round of the last one (0 = none)
+    unsigned long selectedRound; // last round the player had him selected
+    GuardMemo() : serial(0), orderedRound(0), seenRound(0), attackTries(0),
+                  attackRound(0), selectedRound(0) {}
 };
 
 // A place of a round, and the last round somebody of the group was there.
@@ -93,7 +124,9 @@ struct SquadMemo {
     // Person of the group -> round first seen down in the open.
     std::map<std::string, unsigned long> downSince;
     unsigned long           seenRound;
-    SquadMemo() : seenRound(0) {}
+    std::string             foeKey;     // enemy the group is going for
+    int                     foeRounds;  // rounds on it with nobody fighting
+    SquadMemo() : seenRound(0), foeRounds(0) {}
 };
 
 struct Guard {
@@ -103,8 +136,11 @@ struct Guard {
     int                ordinal;     // place in the formation of its patrol
     bool               present;     // can be moved now or soon
     bool               idle;        // can be given a move order right now
+    bool               fighting;    // in combat mode
+    bool               selected;    // the player has him selected
     domain::RoutePoint here;
-    Guard() : c(0), ordinal(0), present(false), idle(false) {}
+    Guard() : c(0), ordinal(0), present(false), idle(false),
+              fighting(false), selected(false) {}
 };
 
 struct GuardOrder {
@@ -122,6 +158,9 @@ struct Group {
     int         profession;     // domain::Profession, or 0 for a house
     std::string houseKey;       // "" for a profession
     bool        base;           // Ronda da base: everybody who works
+    int         number;         // Patrulha N the player made; 0 = not one
+    bool        walksBase;      // base or Patrulha N: the round is the
+                                // whole base
     bool        hasHouse;       // the house was found: it is a place
     domain::RoutePoint house;
     int         guards;
@@ -130,14 +169,16 @@ struct Group {
     std::vector<domain::RoutePoint> memberAt;   // where its people are now
     std::vector<domain::RoutePoint> places;     // the round, this round
     std::vector<domain::RoutePoint> alarms;
-    Group() : profession(0), base(false), hasHouse(false), guards(0),
-              members(0) {}
+    Group() : profession(0), base(false), number(0), walksBase(false),
+              hasHouse(false), guards(0), members(0) {}
 };
 
 unsigned long g_round = 0;
 std::map<std::string, GuardMemo> g_guards;
 std::map<std::string, SquadMemo> g_squads;          // by target
 std::map<std::string, std::string> g_groupLogged;   // target -> last summary
+bool g_foesInBase = false;                          // enemies seen last round
+std::map<std::string, unsigned long> g_foeIgnoreUntil;  // enemy -> round
 PatrolsView g_view;
 
 domain::RoutePoint pointOf(const Ogre::Vector3& v) {
@@ -173,7 +214,7 @@ bool memberOf(const Group& g, const hand& h) {
     if (!core::isResidentHand(h)) {
         return false;
     }
-    if (g.base) {
+    if (g.walksBase) {
         // Everybody the base has at work: not the guards themselves, and
         // not the people the mod never touches.
         const int role = core::roleOfHand(h);
@@ -188,6 +229,11 @@ bool memberOf(const Group& g, const hand& h) {
 std::string groupName(const Group& g) {
     if (g.base) {
         return "Base";
+    }
+    if (g.number > 0) {
+        std::ostringstream s;
+        s << "Patrulha " << g.number;
+        return s.str();
     }
     if (g.profession == domain::PROF_MINER) {
         return "Mineradores";
@@ -210,6 +256,8 @@ const char* changeText(int change) {
                    "proximo";
         case domain::SQUAD_BACK_TO_ROUND: return "volta a ronda";
         case domain::SQUAD_ALARM:         return "alguem do grupo em apuros";
+        case domain::SQUAD_ENEMY:
+            return "inimigo dentro da base: o grupo vai ate ele e ataca";
         case domain::SQUAD_HOME:
             return "ninguem do grupo trabalhando: de volta ao centro da base";
         default:                          return "";
@@ -246,6 +294,8 @@ void patrolsForgetWorld() {
     g_guards.clear();
     g_squads.clear();
     g_groupLogged.clear();
+    g_foesInBase = false;
+    g_foeIgnoreUntil.clear();
     g_view = PatrolsView();
 }
 
@@ -308,8 +358,9 @@ void patrolsTick(GameWorld* world) {
         g.here = pointOf(c->getPosition());
         // The player's authority and a fight come first: such a guard is
         // not of the group for now, and joins it again afterwards.
-        g.present = ableNow(c) && c != selected && !pl->isObjectSelected(c)
-            && !c->isInCombatMode(true, true);
+        g.selected = c == selected || pl->isObjectSelected(c);
+        g.fighting = c->isInCombatMode(true, true);
+        g.present = ableNow(c) && !g.selected && !g.fighting;
         if (g.present) {
             // Only an idle guard is given a move order.
             CharBody* body = c->getBody();
@@ -430,8 +481,13 @@ void patrolsTick(GameWorld* world) {
             gr.guards = 1;
             int prof = 0;
             std::string houseKey;
+            int number = 0;
             if (gr.target == PAT_BASE_TARGET) {
                 gr.base = true;
+                gr.walksBase = true;
+            } else if (core::patrolTargetIsGroup(gr.target, number)) {
+                gr.number = number;
+                gr.walksBase = true;
             } else if (core::patrolTargetIsProfession(gr.target, prof)) {
                 gr.profession = prof;
             } else if (core::patrolTargetIsHouse(gr.target, houseKey)) {
@@ -467,7 +523,7 @@ void patrolsTick(GameWorld* world) {
             // The round of the base stays inside the base; the others go
             // as far as the miners do.
             const double baseR2 = static_cast<double>(radius) * radius;
-            if (gr.base ? fromCentre2 > baseR2
+            if (gr.walksBase ? fromCentre2 > baseR2
                         : !domain::withinMinerReach(fromCentre2, radius)) {
                 continue;   // far away (taken on a trip): not this round's
             }
@@ -523,13 +579,129 @@ void patrolsTick(GameWorld* world) {
                 const domain::RoutePoint at = pointOf(b->getPosition());
                 const double at2 = domain::groundDist2(at, centre);
                 if (static_cast<int>(gr.spots.size()) < PAT_MAX_SPOTS
-                    && (gr.base ? at2 <= baseR2
+                    && (gr.walksBase ? at2 <= baseR2
                                 : domain::withinMinerReach(at2, radius))) {
                     gr.spots.push_back(at);
                 }
             }
         }
     }
+    // ---- 4b) The whole base, for the patrols that walk it ----
+    // Every building of the base is a spot; the places of the round are
+    // spread over them (domain::spreadPlaces).
+    std::vector<domain::RoutePoint> basePlaces;
+    {
+        bool wanted = false;
+        for (size_t gi = 0; gi < groups.size() && !wanted; ++gi) {
+            wanted = groups[gi].walksBase;
+        }
+        if (wanted) {
+            std::vector<domain::RoutePoint> spots;
+            lektor<RootObject*> results;
+            world->getObjectsWithinSphere(results, center, radius, BUILDING,
+                                          PAT_MAX_BUILDINGS, 0);
+            for (uint32_t i = 0; i < results.size(); ++i) {
+                RootObject* o = results[i];
+                if (o == 0) {
+                    continue;
+                }
+                Building* b = static_cast<Building*>(o);
+                if (b->getTown() != town) {
+                    continue;
+                }
+                spots.push_back(pointOf(b->getPosition()));
+            }
+            if (results.stuff != 0) {
+                free(results.stuff);
+                results.stuff = 0;
+                results.count = 0;
+                results.maxSize = 0;
+            }
+            basePlaces = domain::spreadPlaces(spots, domain::PATROL_MAX_PLACES);
+            domain::orderAsLoop(basePlaces, centre.x, centre.z);
+        }
+    }
+
+    // ---- 4c) Enemies on their feet inside the base ----
+    //   GameWorld::getCharactersWithinSphere          GameWorld.h:120
+    //   Character::isEnemy(Character*, bool)          Character.h:624
+    // (both as probes/ThreatProbe.cpp reads them). Not the ones lying down
+    // nor the ones in a cage or a bed.
+    std::vector<Character*> foes;
+    std::vector<domain::RoutePoint> foeAt;
+    {
+        lektor<RootObject*> nearby;
+        world->getCharactersWithinSphere(nearby, center, radius, radius,
+                                         radius, PAT_MAX_NEAR, PAT_MAX_NEAR,
+                                         0);
+        const double baseR2 = static_cast<double>(radius) * radius;
+        for (uint32_t i = 0; i < nearby.size()
+                          && static_cast<int>(foes.size()) < PAT_MAX_FOES;
+             ++i) {
+            RootObject* o = nearby[i];
+            if (o == 0) {
+                continue;
+            }
+            Character* c = static_cast<Character*>(o);
+            if (c->isDead() || c->isUnconcious()
+                || c->inSomething != IN_NOTHING) {
+                continue;
+            }
+            // Not somebody being carried (to a cage, to a bed) nor in
+            // chains:  Character::isBeingCarried()  Character.h:616,
+            //          Character::isChained         Character.h:594
+            if (c->isBeingCarried() || c->isChained) {
+                continue;
+            }
+            Faction* f = c->getFaction();
+            if (f == 0 || f->isThePlayer() || !anchor->isEnemy(c, false)) {
+                continue;
+            }
+            const domain::RoutePoint at = pointOf(c->getPosition());
+            if (domain::groundDist2(at, centre) > baseR2) {
+                continue;
+            }
+            // One the patrols stood beside for a while with no fight is
+            // left alone for some minutes (see step 5).
+            {
+                std::map<std::string, unsigned long>::iterator ig =
+                    g_foeIgnoreUntil.find(hand(c).toString());
+                if (ig != g_foeIgnoreUntil.end()) {
+                    if (g_round < ig->second) {
+                        continue;
+                    }
+                    g_foeIgnoreUntil.erase(ig);
+                }
+            }
+            foes.push_back(c);
+            foeAt.push_back(at);
+        }
+        if (nearby.stuff != 0) {
+            free(nearby.stuff);
+            nearby.stuff = 0;
+            nearby.count = 0;
+            nearby.maxSize = 0;
+        }
+    }
+    view.enemies = static_cast<int>(foes.size());
+    // One line when enemies appear and one when the last one is gone (not
+    // one per round of a raid).
+    if (!foes.empty() && !g_foesInBase) {
+        Faction* f = foes[0]->getFaction();
+        std::ostringstream s;
+        s << "PATRULHA: " << foes.size() << " inimigo(s) de pe dentro da "
+          << "base (ex.: \"" << foes[0]->getName() << "\""
+          << (f != 0 ? std::string(" de \"") + f->getName() + "\""
+                     : std::string()) << ")"
+          << (view.observing ? " -- Defesa em Observando: ninguem e enviado"
+                             : " -- as patrulhas vao atacar");
+        diag::milestone(s.str());
+    } else if (foes.empty() && g_foesInBase) {
+        diag::milestone("PATRULHA: nenhum inimigo de pe dentro da base agora "
+                        "-- as patrulhas voltam a ronda");
+    }
+    g_foesInBase = !foes.empty();
+
     const double present2 = domain::PATROL_PRESENT * domain::PATROL_PRESENT;
     const double merge2 = domain::PATROL_MERGE * domain::PATROL_MERGE;
     for (size_t gi = 0; gi < groups.size(); ++gi) {
@@ -573,6 +745,17 @@ void patrolsTick(GameWorld* world) {
                 ++k;
             }
         }
+        if (gr.walksBase) {
+            // Patrulha, Ronda da base (0.8.0): the whole base, not only
+            // where people work now, so the group keeps walking. Every
+            // other group goes round the other way, so two groups do not
+            // walk one behind the other.
+            gr.places = basePlaces;
+            if (gr.number % 2 == 0) {
+                std::reverse(gr.places.begin(), gr.places.end());
+            }
+            continue;
+        }
         // The house itself is always a place of its round.
         if (gr.hasHouse) {
             domain::addPlace(gr.places, gr.house);
@@ -586,6 +769,8 @@ void patrolsTick(GameWorld* world) {
     // ---- 5) Each group: one goal for all its guards ----
     std::vector<int> sentOf(groups.size(), 0);
     std::vector<int> changeOf(groups.size(), domain::SQUAD_KEEP);
+    std::vector<int> attackOf(groups.size(), 0);
+    std::vector<std::string> foeNameOf(groups.size());
     for (size_t gi = 0; gi < groups.size(); ++gi) {
         Group& gr = groups[gi];
         SquadMemo& memo = g_squads[gr.target];
@@ -608,8 +793,56 @@ void patrolsTick(GameWorld* world) {
         if (!view.observing && present > 0) {
             const domain::RoutePoint squadAt(sx / present, sy / present,
                                              sz / present);
+            // A patrol that watches a group of people (miners, a house)
+            // goes to its own people in trouble before an enemy that is
+            // only standing in the base.
+            static const std::vector<domain::RoutePoint> noFoes;
+            const std::vector<domain::RoutePoint>& seen =
+                (gr.walksBase || gr.alarms.empty()) ? foeAt : noFoes;
             change = domain::advanceSquad(memo.st, gr.places, gr.alarms,
-                                          centre, squadAt, present, arrived);
+                                          seen, centre, squadAt, present,
+                                          arrived);
+            // The way out of an enemy that does not fight (the order to
+            // attack is not proven, and the enemy may not answer): after
+            // PAT_FOE_GIVE_UP rounds beside the same one with no guard of
+            // the group fighting, it is left alone for PAT_FOE_IGNORE
+            // rounds and the group goes back to its round.
+            if (memo.st.goal == domain::GOAL_ENEMY) {
+                const int k = domain::nearestPlace(foeAt, memo.st.place);
+                const std::string foeKey =
+                    k >= 0 ? hand(foes[static_cast<size_t>(k)]).toString()
+                           : std::string();
+                bool fighting = false;
+                for (size_t g = 0; g < guards.size() && !fighting; ++g) {
+                    fighting = guards[g].target == gr.target
+                        && guards[g].fighting;
+                }
+                if (foeKey != memo.foeKey) {
+                    memo.foeKey = foeKey;
+                    memo.foeRounds = 0;
+                } else if (fighting) {
+                    memo.foeRounds = 0;
+                } else if (++memo.foeRounds >= PAT_FOE_GIVE_UP
+                           && !foeKey.empty()) {
+                    if (g_foeIgnoreUntil.size() > 256) {
+                        g_foeIgnoreUntil.clear();
+                    }
+                    g_foeIgnoreUntil[foeKey] = g_round + PAT_FOE_IGNORE;
+                    std::ostringstream gs;
+                    gs << "PATRULHA '" << gr.name << "': \""
+                       << foes[static_cast<size_t>(k)]->getName()
+                       << "\" esta na base ha " << memo.foeRounds
+                       << " rodada(s) sem lutar com o grupo -- o grupo volta "
+                       << "a ronda e nao vai atras dele por uns "
+                       << (PAT_FOE_IGNORE / 6) << " min";
+                    diag::milestone(gs.str());
+                    memo.foeKey.clear();
+                    memo.foeRounds = 0;
+                }
+            } else {
+                memo.foeKey.clear();
+                memo.foeRounds = 0;
+            }
             if (change != domain::SQUAD_KEEP) {
                 arrived = 0;
                 for (size_t g = 0; g < guards.size(); ++g) {
@@ -636,6 +869,8 @@ void patrolsTick(GameWorld* world) {
             line.state = PATROL_WAITING;
         } else if (present == 0) {
             line.state = PATROL_NO_FREE_GUARD;
+        } else if (memo.st.goal == domain::GOAL_ENEMY) {
+            line.state = PATROL_ATTACKING;
         } else if (memo.st.goal == domain::GOAL_ALARM) {
             line.state = PATROL_HELPING;
         } else if (memo.st.goal == domain::GOAL_HOME) {
@@ -649,7 +884,8 @@ void patrolsTick(GameWorld* world) {
         std::ostringstream s;
         s << "PATRULHA '" << gr.name << "': " << gr.guards << " guarda(s), "
           << gr.members << " pessoa(s) no grupo, " << gr.places.size()
-          << " lugar(es) com gente trabalhando";
+          << (gr.walksBase ? " lugar(es) na volta pela base"
+                           : " lugar(es) com gente trabalhando");
         if (!gr.alarms.empty()) {
             s << ", " << gr.alarms.size() << " pessoa(s) em apuros";
         }
@@ -681,8 +917,16 @@ void patrolsTick(GameWorld* world) {
             gm.target = gd.target;
             gm.seenRound = g_round;
         }
-        if (view.observing || orders >= PAT_MAX_ORDERS || !gd.present
-            || !gd.idle) {
+        if (gd.selected) {
+            gm.selectedRound = g_round;
+        }
+        // Walking by the mod's own order: it was given not long ago and
+        // after the last time the player had the guard selected.
+        const bool ours = gm.orderedRound != 0
+            && gm.selectedRound < gm.orderedRound
+            && g_round - gm.orderedRound
+                   <= static_cast<unsigned long>(domain::PATROL_WALK_ROUNDS);
+        if (view.observing || orders >= PAT_MAX_ORDERS || !gd.present) {
             continue;
         }
         size_t gi = 0;
@@ -694,14 +938,55 @@ void patrolsTick(GameWorld* world) {
         }
         const Group& gr = groups[gi];
         const domain::SquadState& st = g_squads[gr.target].st;
+        if (st.goal == domain::GOAL_ENEMY) {
+            // The enemy the group goes for: the one at its goal. A guard
+            // near enough is told to attack (also one who is walking: the
+            // order of the patrol comes before the walk the mod gave). A
+            // guard already fighting is not `present` and is left alone.
+            const int k = domain::nearestPlace(foeAt, st.place);
+            // Not a guard doing something the player (or the game) told
+            // him: only one who is idle or walking by the mod's own order.
+            if (k >= 0 && (gd.idle || ours)
+                && domain::groundDist2(gd.here, foeAt[k])
+                       <= PAT_ATTACK_RANGE * PAT_ATTACK_RANGE) {
+                Character* foe = foes[static_cast<size_t>(k)];
+                const std::string foeKey = hand(foe).toString();
+                if (gm.foe != foeKey) {
+                    // Another enemy: the tries start again, the pause
+                    // between two orders does not.
+                    gm.foe = foeKey;
+                    gm.attackTries = 0;
+                }
+                if (gm.attackTries < PAT_ATTACK_TRIES) {
+                    if (gm.attackRound == 0
+                        || g_round - gm.attackRound >= PAT_ATTACK_EVERY) {
+                        if (adapters::emitAttack(mode, fence, gd.c, foe)
+                                == adapters::EMIT_OK) {
+                            ++orders;
+                            ++attackOf[gi];
+                            ++gm.attackTries;
+                            gm.attackRound = g_round;
+                            foeNameOf[gi] = foe->getName();
+                        }
+                    }
+                    continue;   // the order is given: see if it took
+                }
+                // The order did not put the guard in a fight: he walks up
+                // to the enemy like the rest of the group (below).
+            }
+        }
+        if (!gd.idle && !(ours && st.goal == domain::GOAL_ENEMY)) {
+            continue;
+        }
         if (st.goal == domain::GOAL_NONE
             || atSpot(gd, st, centre, gr.guards, homeReach)) {
             continue;
         }
         // Sent already for this goal: again only after a while (or at once
-        // for somebody in trouble, whose place moves).
+        // for somebody in trouble or an enemy, whose place moves).
         if (gm.serial == st.serial && gm.orderedRound != 0
             && st.goal != domain::GOAL_ALARM
+            && st.goal != domain::GOAL_ENEMY
             && g_round - gm.orderedRound < PAT_RESEND_ROUNDS) {
             continue;
         }
@@ -716,6 +1001,13 @@ void patrolsTick(GameWorld* world) {
         }
     }
     for (size_t gi = 0; gi < groups.size(); ++gi) {
+        if (attackOf[gi] > 0) {
+            std::ostringstream a;
+            a << "PATRULHA '" << groups[gi].name << "': " << attackOf[gi]
+              << " guarda(s) mandado(s) atacar \"" << foeNameOf[gi]
+              << "\"";
+            diag::milestone(a.str());
+        }
         if (changeOf[gi] == domain::SQUAD_KEEP && sentOf[gi] == 0) {
             continue;
         }

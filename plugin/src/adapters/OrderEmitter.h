@@ -96,6 +96,15 @@ EmitResult emitPickup(core::CoordMode mode, const core::WriteFence& fence,
                       Character* who, RootObject* item,
                       const Ogre::Vector3& pos);
 
+// Patrulha (glossary): the guard attacks an enemy standing inside the
+// base, without waiting to be attacked.
+//   Character::attackTarget(Character* who)          Character.h:496
+// Not proven in the game yet (0.8.0). The feature measures the result
+// (the guard in combat mode) and, after a few tries, walks up to the
+// enemy instead.
+EmitResult emitAttack(core::CoordMode mode, const core::WriteFence& fence,
+                      Character* who, Character* enemy);
+
 // Postura de combate (glossary): turns the game's order "passivo" of one
 // character on or off.
 //   Character::setStandingOrder(MessageForB::StandingOrder, bool)

@@ -718,6 +718,12 @@ std::string patrolGroupLabel(const features::PatrolLine& p) {
     if (p.target == "base") {
         return tr(T_PATROL_GROUP_BASE);     // glossary: Ronda da base
     }
+    int number = 0;
+    if (core::patrolTargetIsGroup(p.target, number)) {
+        return tr(number == 1 ? T_PATROL_COL_GROUP1
+                  : number == 2 ? T_PATROL_COL_GROUP2
+                                : T_PATROL_COL_GROUP3);
+    }
     if (core::patrolTargetIsProfession(p.target, prof)) {
         return tr(prof == domain::PROF_MINER ? T_PATROL_COL_MINERS
                                              : T_PATROL_COL_REFINERS);
@@ -738,6 +744,7 @@ std::string patrolStateText(const features::PatrolLine& p) {
             return trf(T_PATROL_ST_WALK, num(p.arrived), num(p.present));
         case features::PATROL_WATCHING:      return tr(T_PATROL_ST_WATCH);
         case features::PATROL_HELPING:       return tr(T_PATROL_ST_HELP);
+        case features::PATROL_ATTACKING:     return tr(T_PATROL_ST_ATTACK);
         case features::PATROL_AT_BASE:       return tr(T_PATROL_ST_BASE);
         case features::PATROL_NO_FREE_GUARD: return tr(T_PATROL_ST_BUSY);
         default:                             return std::string();

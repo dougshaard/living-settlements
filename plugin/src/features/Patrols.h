@@ -40,7 +40,8 @@ enum PatrolState {
     PATROL_WATCHING = 2,        // standing near a place
     PATROL_HELPING = 3,         // going to somebody of the group in trouble
     PATROL_AT_BASE = 4,         // nobody of the group working: at the base
-    PATROL_NO_FREE_GUARD = 5    // every guard is busy, fighting or selected
+    PATROL_NO_FREE_GUARD = 5,   // every guard is busy, fighting or selected
+    PATROL_ATTACKING = 6        // going to an enemy inside the base
 };
 
 // One patrolled group, for the menu.
@@ -62,8 +63,9 @@ struct PatrolsView {
     bool known;             // false = no round of the patrols ran yet
     bool observing;         // Defesa is not in "Agindo": nobody is sent
     int  guards;            // guards on a round, all groups
+    int  enemies;           // enemies on their feet inside the base
     std::vector<PatrolLine> lines;
-    PatrolsView() : known(false), observing(false), guards(0) {}
+    PatrolsView() : known(false), observing(false), guards(0), enemies(0) {}
 };
 
 // Once per round, inside the Defense area, before the garrison (a turret a

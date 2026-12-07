@@ -53,11 +53,13 @@ static const double PATROL_ARRIVE = 60.0;     // "arrived" at the own spot
                                               // (6 m)
 static const int    PATROL_ROW = 4;           // guards side by side; the
                                               // others stand behind
-static const int    PATROL_MAX_PLACES = 8;
-static const int    PATROL_DWELL_ROUNDS = 4;  // rounds watching from one side
-                                              // (~40 s)
-static const int    PATROL_WALK_ROUNDS = 12;  // the group did not get to the
-                                              // place in this long (~2 min):
+static const int    PATROL_MAX_PLACES = 12;
+static const int    PATROL_DWELL_ROUNDS = 1;  // rounds watching from one side
+                                              // (~10 s). It was 4 until
+                                              // 0.7.4; owner, 2026-12-07:
+                                              // the patrol must keep walking
+static const int    PATROL_WALK_ROUNDS = 8;   // the group did not get to the
+                                              // place in this long (~80 s):
                                               // on to the next one
 static const int    PATROL_PLACE_KEEP_ROUNDS = 6; // a place stays in the round
                                               // this long after the last
@@ -102,7 +104,8 @@ enum SquadGoal {
     GOAL_NONE = 0,
     GOAL_PLACE = 1,     // watching a place of the round, or walking to it
     GOAL_ALARM = 2,     // going to somebody of the group in trouble
-    GOAL_HOME = 3       // nobody working anywhere: the centre of the base
+    GOAL_HOME = 3,      // nobody working anywhere: the centre of the base
+    GOAL_ENEMY = 4      // going to an enemy standing inside the base
 };
 
 struct SquadState {
@@ -125,7 +128,8 @@ enum SquadChange {
     SQUAD_PLACE_GONE = 5,   // nobody works there any more
     SQUAD_BACK_TO_ROUND = 6,// the trouble is over, or people work again
     SQUAD_ALARM = 7,        // somebody of the group is in trouble
-    SQUAD_HOME = 8          // nobody of the group is working anywhere
+    SQUAD_HOME = 8,         // nobody of the group is working anywhere
+    SQUAD_ENEMY = 9         // an enemy inside the base: the group attacks
 };
 
 // The group has arrived when at least half of the guards who can be moved
@@ -143,6 +147,26 @@ int advanceSquad(SquadState& st, const std::vector<RoutePoint>& places,
                  const std::vector<RoutePoint>& alarms,
                  const RoutePoint& centre, const RoutePoint& squadAt,
                  int present, int arrived);
+
+// The same round, for a patrol that also looks for enemies (glossary:
+// Patrulha; owner, 2026-12-07: "se ta dentro da zona da base e ela esta
+// passando perto, ela tem que atacar"). `enemies` are the enemies on their
+// feet inside the area the patrol watches. An enemy comes before
+// everything else: the group goes to the one nearest to it and follows it
+// while it moves. With no enemy this is the round above.
+int advanceSquad(SquadState& st, const std::vector<RoutePoint>& places,
+                 const std::vector<RoutePoint>& alarms,
+                 const std::vector<RoutePoint>& enemies,
+                 const RoutePoint& centre, const RoutePoint& squadAt,
+                 int present, int arrived);
+
+// The places of a round that covers a whole base: at most `maxPlaces`
+// of the spots, no two closer than PATROL_MERGE. When the spots do not
+// fit, the distance grows until they do, so the places stay spread over
+// the base instead of being the first ones of the list. The answer does
+// not depend on the order of `spots`.
+std::vector<RoutePoint> spreadPlaces(const std::vector<RoutePoint>& spots,
+                                     int maxPlaces);
 
 // How far from its goal the group stands.
 double standoffOf(int goal);

@@ -378,6 +378,116 @@ void testDownAlarm() {
     CHECK(PATROL_DOWN_ROUNDS >= 4 && PATROL_DOWN_ROUNDS <= 12);
 }
 
+// 0.8.0: an enemy inside the base comes before the round and before a
+// person of the group in trouble; the group follows it while it moves.
+static void testSquadEnemy() {
+    const RoutePoint centre(0.0, 0.0, 0.0);
+    std::vector<RoutePoint> places;
+    places.push_back(RoutePoint(1000.0, 0.0, 0.0));
+    places.push_back(RoutePoint(-1000.0, 0.0, 0.0));
+    orderAsLoop(places, 0.0, 0.0);
+    std::vector<RoutePoint> alarms, enemies;
+    SquadState st;
+    CHECK_EQ(advanceSquad(st, places, alarms, enemies, centre,
+                          RoutePoint(900.0, 0.0, 0.0), 3, 0),
+             static_cast<int>(SQUAD_START));
+    CHECK_EQ(st.goal, static_cast<int>(GOAL_PLACE));
+    // An enemy, and somebody in trouble elsewhere: the enemy first.
+    alarms.push_back(RoutePoint(-900.0, 0.0, 200.0));
+    enemies.push_back(RoutePoint(0.0, 0.0, 800.0));
+    enemies.push_back(RoutePoint(700.0, 0.0, 300.0));
+    const unsigned before = st.serial;
+    CHECK_EQ(advanceSquad(st, places, alarms, enemies, centre,
+                          RoutePoint(900.0, 0.0, 0.0), 3, 0),
+             static_cast<int>(SQUAD_ENEMY));
+    CHECK_EQ(st.goal, static_cast<int>(GOAL_ENEMY));
+    CHECK(near(st.place.x, 700.0));         // the one nearest to the group
+    CHECK(st.serial != before);
+    // It moves a little: same goal, the place follows, nobody is re-sent.
+    enemies[1] = RoutePoint(650.0, 0.0, 350.0);
+    const unsigned follow = st.serial;
+    CHECK_EQ(advanceSquad(st, places, alarms, enemies, centre,
+                          RoutePoint(800.0, 0.0, 100.0), 3, 0),
+             static_cast<int>(SQUAD_KEEP));
+    CHECK(near(st.place.x, 650.0));
+    CHECK_EQ(st.serial, follow);
+    // That one falls: the other enemy.
+    enemies.erase(enemies.begin() + 1);
+    CHECK_EQ(advanceSquad(st, places, alarms, enemies, centre,
+                          RoutePoint(650.0, 0.0, 350.0), 3, 0),
+             static_cast<int>(SQUAD_ENEMY));
+    CHECK(near(st.place.z, 800.0));
+    // No enemy left: the person in trouble, then the round again.
+    enemies.clear();
+    CHECK_EQ(advanceSquad(st, places, alarms, enemies, centre,
+                          RoutePoint(0.0, 0.0, 800.0), 3, 0),
+             static_cast<int>(SQUAD_ALARM));
+    alarms.clear();
+    CHECK_EQ(advanceSquad(st, places, alarms, enemies, centre,
+                          RoutePoint(-900.0, 0.0, 200.0), 3, 0),
+             static_cast<int>(SQUAD_BACK_TO_ROUND));
+    CHECK_EQ(st.goal, static_cast<int>(GOAL_PLACE));
+    // Nobody to move: nothing changes, even with an enemy.
+    enemies.push_back(RoutePoint(0.0, 0.0, 0.0));
+    SquadState idle = st;
+    CHECK_EQ(advanceSquad(idle, places, alarms, enemies, centre,
+                          RoutePoint(0.0, 0.0, 0.0), 0, 0),
+             static_cast<int>(SQUAD_KEEP));
+    CHECK_EQ(idle.goal, st.goal);
+    // The group stands close to an enemy, like to a person in trouble.
+    CHECK(standoffOf(GOAL_ENEMY) == standoffOf(GOAL_ALARM));
+    CHECK(standoffOf(GOAL_ENEMY) < standoffOf(GOAL_PLACE));
+}
+
+// 0.8.0: the round of a whole base.
+static void testSpreadPlaces() {
+    std::vector<RoutePoint> spots;
+    CHECK(spreadPlaces(spots, 12).empty());
+    spots.push_back(RoutePoint(0.0, 0.0, 0.0));
+    CHECK(spreadPlaces(spots, 0).empty());
+    CHECK_EQ(static_cast<int>(spreadPlaces(spots, 12).size()), 1);
+    // Two buildings side by side are one place; a far one is another.
+    spots.push_back(RoutePoint(100.0, 0.0, 50.0));
+    spots.push_back(RoutePoint(2000.0, 0.0, 0.0));
+    CHECK_EQ(static_cast<int>(spreadPlaces(spots, 12).size()), 2);
+    // A big base: a grid of 10 x 10 buildings 200 units apart. Never more
+    // than the limit, and the places cover the base from end to end.
+    std::vector<RoutePoint> grid;
+    for (int i = 0; i < 10; ++i) {
+        for (int j = 0; j < 10; ++j) {
+            grid.push_back(RoutePoint(i * 200.0, 0.0, j * 200.0));
+        }
+    }
+    const std::vector<RoutePoint> twelve = spreadPlaces(grid, PATROL_MAX_PLACES);
+    CHECK(static_cast<int>(twelve.size()) <= PATROL_MAX_PLACES);
+    CHECK(static_cast<int>(twelve.size()) >= 4);
+    double minX = 1e9, maxX = -1e9, minZ = 1e9, maxZ = -1e9;
+    for (size_t i = 0; i < twelve.size(); ++i) {
+        if (twelve[i].x < minX) { minX = twelve[i].x; }
+        if (twelve[i].x > maxX) { maxX = twelve[i].x; }
+        if (twelve[i].z < minZ) { minZ = twelve[i].z; }
+        if (twelve[i].z > maxZ) { maxZ = twelve[i].z; }
+    }
+    CHECK(maxX - minX >= 1000.0);
+    CHECK(maxZ - minZ >= 1000.0);
+    // No two places of the answer closer than the merge distance.
+    for (size_t i = 0; i < twelve.size(); ++i) {
+        for (size_t j = i + 1; j < twelve.size(); ++j) {
+            CHECK(groundDist2(twelve[i], twelve[j])
+                  > PATROL_MERGE * PATROL_MERGE);
+        }
+    }
+    // The order the game lists the buildings in does not change the round.
+    std::vector<RoutePoint> back(grid.rbegin(), grid.rend());
+    const std::vector<RoutePoint> again = spreadPlaces(back, PATROL_MAX_PLACES);
+    CHECK_EQ(again.size(), twelve.size());
+    for (size_t i = 0; i < twelve.size() && i < again.size(); ++i) {
+        CHECK(near(again[i].x, twelve[i].x) && near(again[i].z, twelve[i].z));
+    }
+    // The patrol keeps walking: it does not stand at a place for long.
+    CHECK(PATROL_DWELL_ROUNDS <= 2);
+}
+
 int main() {
     testDownAlarm();
     testScale();
@@ -389,6 +499,8 @@ int main() {
     testSquadOnePlace();
     testSquadAlarmAndHome();
     testSquadSidesWithThreePlaces();
+    testSquadEnemy();
+    testSpreadPlaces();
     std::cout << "test_patrolroute: " << g_checks << " verificacoes, "
               << g_fails << " falhas\n";
     std::cout << (g_fails == 0 ? "OK" : "FALHOU") << "\n";

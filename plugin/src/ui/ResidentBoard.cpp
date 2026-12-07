@@ -149,6 +149,16 @@ void rebuildColumns() {
     if (g_mode == BOARD_PATROLS) {
         g_cols.push_back(patrolColumn(std::string(), tr(T_PATROL_COL_BASE),
                                       "guarnicao"));
+        // The patrols the player makes (glossary: Patrulha).
+        static const TextId groupText[core::PATROL_GROUPS] = {
+            T_PATROL_COL_GROUP1, T_PATROL_COL_GROUP2, T_PATROL_COL_GROUP3
+        };
+        for (int n = 1; n <= core::PATROL_GROUPS; ++n) {
+            const char num[2] = { static_cast<char>('0' + n), 0 };
+            g_cols.push_back(patrolColumn(core::patrolTargetOfGroup(n),
+                                          tr(groupText[n - 1]),
+                                          std::string("Patrulha ") + num));
+        }
         g_cols.push_back(patrolColumn(
             core::patrolTargetOfProfession(domain::PROF_MINER),
             tr(T_PATROL_COL_MINERS), "Mineradores"));
