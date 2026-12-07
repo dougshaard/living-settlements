@@ -65,6 +65,10 @@ static const int      PAT_MAX_SPOTS      = 64;  // job buildings of one group
 // An idle guard who is not at the own spot is sent again only after this
 // many rounds (the first order may still be starting; ~30 s).
 static const unsigned long PAT_RESEND_ROUNDS = 3;
+// Ronda da base (glossary): the group of the guards with no round and no
+// turret. Not a target the player picks, so it is never stored.
+static const char* const PAT_BASE_TARGET = "base";
+static const size_t   PAT_MAX_DOWN       = 256; // people down remembered
 
 // What the mod remembers of one guard on a round. Not saved.
 struct GuardMemo {
@@ -86,6 +90,8 @@ struct KnownPlace {
 struct SquadMemo {
     domain::SquadState      st;
     std::vector<KnownPlace> known;
+    // Person of the group -> round first seen down in the open.
+    std::map<std::string, unsigned long> downSince;
     unsigned long           seenRound;
     SquadMemo() : seenRound(0) {}
 };
@@ -115,6 +121,7 @@ struct Group {
     std::string name;
     int         profession;     // domain::Profession, or 0 for a house
     std::string houseKey;       // "" for a profession
+    bool        base;           // Ronda da base: everybody who works
     bool        hasHouse;       // the house was found: it is a place
     domain::RoutePoint house;
     int         guards;
@@ -123,7 +130,8 @@ struct Group {
     std::vector<domain::RoutePoint> memberAt;   // where its people are now
     std::vector<domain::RoutePoint> places;     // the round, this round
     std::vector<domain::RoutePoint> alarms;
-    Group() : profession(0), hasHouse(false), guards(0), members(0) {}
+    Group() : profession(0), base(false), hasHouse(false), guards(0),
+              members(0) {}
 };
 
 unsigned long g_round = 0;
@@ -165,6 +173,12 @@ bool memberOf(const Group& g, const hand& h) {
     if (!core::isResidentHand(h)) {
         return false;
     }
+    if (g.base) {
+        // Everybody the base has at work: not the guards themselves, and
+        // not the people the mod never touches.
+        const int role = core::roleOfHand(h);
+        return role != core::ROLE_GUARD && role != core::ROLE_OUTSIDE;
+    }
     if (g.profession != domain::PROF_NONE) {
         return core::professionOfHand(h) == g.profession;
     }
@@ -172,6 +186,9 @@ bool memberOf(const Group& g, const hand& h) {
 }
 
 std::string groupName(const Group& g) {
+    if (g.base) {
+        return "Base";
+    }
     if (g.profession == domain::PROF_MINER) {
         return "Mineradores";
     }
@@ -274,9 +291,15 @@ void patrolsTick(GameWorld* world) {
         if (core::roleOfHand(h) != core::ROLE_GUARD) {
             continue;
         }
-        const std::string target = core::patrolOfHand(h);
+        std::string target = core::patrolOfHand(h);
         if (target.empty()) {
-            continue;
+            // No round chosen. A guard with a job (a turret of the
+            // garrison, or one the player gave) is busy; one with none
+            // walks the round of the base instead of standing around.
+            if (c->getPermajobCount() != 0) {
+                continue;
+            }
+            target = PAT_BASE_TARGET;
         }
         Guard g;
         g.c = c;
@@ -375,7 +398,8 @@ void patrolsTick(GameWorld* world) {
             }
             bool onRound = false;
             for (size_t g = 0; g < guards.size() && !onRound; ++g) {
-                onRound = guards[g].key == rec.worker;
+                onRound = guards[g].key == rec.worker
+                    && guards[g].target != PAT_BASE_TARGET;
             }
             if (!onRound) {
                 continue;
@@ -406,7 +430,9 @@ void patrolsTick(GameWorld* world) {
             gr.guards = 1;
             int prof = 0;
             std::string houseKey;
-            if (core::patrolTargetIsProfession(gr.target, prof)) {
+            if (gr.target == PAT_BASE_TARGET) {
+                gr.base = true;
+            } else if (core::patrolTargetIsProfession(gr.target, prof)) {
                 gr.profession = prof;
             } else if (core::patrolTargetIsHouse(gr.target, houseKey)) {
                 gr.houseKey = houseKey;
@@ -437,16 +463,44 @@ void patrolsTick(GameWorld* world) {
             }
             ++gr.members;
             const domain::RoutePoint here = pointOf(c->getPosition());
-            if (!domain::withinMinerReach(domain::groundDist2(here, centre),
-                                          radius)) {
+            const double fromCentre2 = domain::groundDist2(here, centre);
+            // The round of the base stays inside the base; the others go
+            // as far as the miners do.
+            const double baseR2 = static_cast<double>(radius) * radius;
+            if (gr.base ? fromCentre2 > baseR2
+                        : !domain::withinMinerReach(fromCentre2, radius)) {
                 continue;   // far away (taken on a trip): not this round's
             }
             gr.memberAt.push_back(here);
-            // In trouble: down in the open (not in a bed nor in a cage:
-            // Character::inSomething, Character.h:590), or fighting.
-            if ((c->isUnconcious() && c->inSomething == IN_NOTHING)
-                || c->isInCombatMode(true, true)) {
-                gr.alarms.push_back(here);
+            // In trouble: fighting; or down in the open (not in a bed nor
+            // in a cage: Character::inSomething, Character.h:590) -- that
+            // one only for a while (domain::downIsAlarm).
+            {
+                const bool fighting = c->isInCombatMode(true, true);
+                const bool down = c->isUnconcious()
+                    && c->inSomething == IN_NOTHING;
+                SquadMemo& mm = g_squads[gr.target];
+                const std::string who = h.toString();
+                if (down) {
+                    if (mm.downSince.size() > PAT_MAX_DOWN) {
+                        mm.downSince.clear();
+                    }
+                    std::map<std::string, unsigned long>::iterator ds =
+                        mm.downSince.find(who);
+                    if (ds == mm.downSince.end()) {
+                        mm.downSince[who] = g_round;
+                        ds = mm.downSince.find(who);
+                    }
+                    if (fighting
+                        || domain::downIsAlarm(g_round - ds->second)) {
+                        gr.alarms.push_back(here);
+                    }
+                } else {
+                    mm.downSince.erase(who);
+                    if (fighting) {
+                        gr.alarms.push_back(here);
+                    }
+                }
             }
             // The buildings the person has a job at.
             int slots = c->getPermajobCount();
@@ -467,9 +521,10 @@ void patrolsTick(GameWorld* world) {
                     continue;
                 }
                 const domain::RoutePoint at = pointOf(b->getPosition());
+                const double at2 = domain::groundDist2(at, centre);
                 if (static_cast<int>(gr.spots.size()) < PAT_MAX_SPOTS
-                    && domain::withinMinerReach(
-                           domain::groundDist2(at, centre), radius)) {
+                    && (gr.base ? at2 <= baseR2
+                                : domain::withinMinerReach(at2, radius))) {
                     gr.spots.push_back(at);
                 }
             }
