@@ -15,10 +15,10 @@ namespace features {
 
 void staffingTick(GameWorld* world);
 
-// Zera o ledger interno de atribuicoes (estacao -> quantos NOS colocamos).
-// Chamado pela LIMPEZA DE CARGOS (Poc030) ao concluir: sem isto, as estacoes
-// que o organizador encheu ficavam "cheias" para sempre apos o wipe
-// (auditoria 27/07 -- ledger monotono + occupied=max(cur,ours)).
+// Forgets what Staffing remembers between rounds (the swaps made, the slots
+// kept for a house). Called when all jobs are cleared and when the world
+// changes. The occupancy of a station comes from the job ledger
+// (core/JobLedger), which those two events reset by themselves.
 void resetStaffingAssignments();
 
 } // namespace features

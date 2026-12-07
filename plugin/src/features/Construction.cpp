@@ -251,11 +251,14 @@ void constructionTick(GameWorld* world) {
     // Who holds a builder job the mod gave, whatever number the game keeps
     // for it in the job list.
     std::set<std::string> modBuilders;
+    // Who holds a job the mod gave for another area (medic, guard, trip).
+    std::set<std::string> otherAreaJobs;
     {
         const std::vector<core::JobRecord> jobs = core::jobRecords();
         for (size_t j = 0; j < jobs.size(); ++j) {
-            if (jobs[j].area == core::AREA_WORK
-                && jobs[j].emitTask == static_cast<int>(JOB_BUILDER)) {
+            if (jobs[j].area != core::AREA_WORK) {
+                otherAreaJobs.insert(jobs[j].worker);
+            } else if (jobs[j].emitTask == static_cast<int>(JOB_BUILDER)) {
                 modBuilders.insert(jobs[j].worker);
             }
         }
@@ -263,9 +266,18 @@ void constructionTick(GameWorld* world) {
     const hand selected = pl->selectedCharacter;
     Character* selectedChar = selected.isValid() ? selected.getCharacter() : 0;
     std::vector<Person> people;
+    // Builders who cannot take orders right now (knocked out, carried): they
+    // still hold the job, so the base does not recruit one more in their
+    // place and end up with more builders than it wants.
+    int awayBuilders = 0;
     for (uint32_t i = 0; i < nc; ++i) {
         Character* c = chars[i];
         if (!eligible(c)) {
+            if (c != 0 && c->isAnimal() == 0 && !c->isDead()
+                && (hasBuilderSlot(c)
+                    || modBuilders.count(c->getHandle().toString()) != 0)) {
+                ++awayBuilders;
+            }
             continue;
         }
         Person p;
@@ -376,7 +388,7 @@ void constructionTick(GameWorld* world) {
     }
 
     // ---- 3) Sites waiting: the best idle people, the nearest first. ----
-    int builders = 0;
+    int builders = awayBuilders;
     for (size_t k = 0; k < people.size(); ++k) {
         if (people[k].builder) {
             ++builders;
@@ -385,7 +397,10 @@ void constructionTick(GameWorld* world) {
     const int wanted = domain::buildersWanted(nsites);
     int planned = builders;     // builders plus proposals of this round
     std::vector<bool> used(people.size(), false);
-    while (nsites > 0 && planned < wanted && writes < BUILD_MAX_WRITES) {
+    // (planned == awayBuilders: every builder the base has is out of
+    // action, so an idle person is taken even if the count is complete.)
+    while (nsites > 0 && (planned < wanted || planned == awayBuilders)
+           && writes < BUILD_MAX_WRITES) {
         int best = -1;
         for (size_t k = 0; k < people.size(); ++k) {
             const Person& p = people[k];
@@ -427,17 +442,22 @@ void constructionTick(GameWorld* world) {
         }
     }
 
-    // ---- 4) A site and nobody at all to build: the best one leaves a
-    //         station. Only when the area acts by itself. ----
-    if (nsites > 0 && planned == 0 && !adapters::isObserving()
+    // ---- 4) A site and nobody able to build: the best one of those at a
+    //         station becomes a builder. Only when the area acts by itself.
+    //         The builder job comes FIRST and the station jobs are taken
+    //         back only after the game kept it: if the game refuses the job
+    //         (not proven in the game yet), nobody loses a station for it.
+    if (nsites > 0 && planned - awayBuilders == 0 && !adapters::isObserving()
         && writes < BUILD_MAX_WRITES) {
         int best = -1;
         for (size_t k = 0; k < people.size(); ++k) {
             const Person& p = people[k];
             if (used[k] || p.builder || !p.mayWork || !p.floating
                 || p.selected || p.resting || p.modJobs <= 0
-                || p.jobs != p.modJobs) {
-                continue;   // only people whose every job came from the mod
+                || p.jobs != p.modJobs
+                || otherAreaJobs.count(p.handKey) != 0) {
+                continue;   // only people whose every job is a station job
+                            // the mod gave
             }
             std::map<std::string, int>::const_iterator rf =
                 g_refused.find(p.handKey);
@@ -455,35 +475,35 @@ void constructionTick(GameWorld* world) {
         }
         if (best >= 0) {
             Person& p = people[best];
-            const std::vector<core::JobRecord> jobs = core::jobRecords();
-            int left = 0, taken = 0;
-            for (size_t j = 0; j < jobs.size(); ++j) {
-                if (jobs[j].worker != p.handKey) {
-                    continue;
-                }
-                if (jobs[j].area == core::AREA_WORK
-                    && core::takeBackJob(world, jobs[j])) {
-                    ++taken;
-                } else {
-                    ++left;
-                }
+            const adapters::EmitResult r = giveBuilderJob(
+                mode, fence, p,
+                core::Why(core::WHY_SITE_WAITING, p.skill, nsites),
+                "ha obra esperando e nao havia ninguem livre");
+            if (r == adapters::EMIT_OK) {
+                ++writes;
             }
-            if (taken > 0) {
+            if (r == adapters::EMIT_OK && p.builder) {
+                ++builders;
+                const std::vector<core::JobRecord> jobs = core::jobRecords();
+                int taken = 0;
+                for (size_t j = 0; j < jobs.size(); ++j) {
+                    if (jobs[j].worker != p.handKey
+                        || jobs[j].area != core::AREA_WORK
+                        || jobs[j].emitTask == static_cast<int>(JOB_BUILDER)) {
+                        continue;
+                    }
+                    if (core::takeBackJob(world, jobs[j])) {
+                        ++taken;
+                        ++writes;
+                    }
+                }
+                p.jobs = p.c->getPermajobCount();
                 std::ostringstream s;
                 s << "OBRAS: ninguem livre para construir -- \""
                   << p.c->getName() << "\" (construcao=" << p.skill
-                  << ") saiu de " << taken << " cargo(s) de estacao";
+                  << ") virou construtor e saiu de " << taken
+                  << " cargo(s) de estacao";
                 diag::milestone(s.str());
-            }
-            p.jobs = p.c->getPermajobCount();
-            if (left == 0 && p.jobs == 0) {
-                const adapters::EmitResult r = giveBuilderJob(
-                    mode, fence, p,
-                    core::Why(core::WHY_SITE_WAITING, p.skill, nsites),
-                    "ha obra esperando e nao havia ninguem livre");
-                if (r == adapters::EMIT_OK && p.builder) {
-                    ++builders;
-                }
             }
         }
     }
@@ -494,6 +514,7 @@ void constructionTick(GameWorld* world) {
     v.revision = g_view.revision + 1;
     v.sites = nsites;
     v.wanted = wanted;
+    v.builders = awayBuilders;
     int named = 0;
     for (size_t k = 0; k < people.size(); ++k) {
         if (!people[k].builder) {

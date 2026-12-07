@@ -173,6 +173,17 @@ int findHouseLocked(const std::string& key) {
     return -1;
 }
 
+// Call with the lock held. Is this building a declared post of carriers?
+// (A Warehouse is one only while the list of posts had room for it.)
+bool postExistsLocked(const std::string& key) {
+    for (size_t i = 0; i < g_state.posts.size(); ++i) {
+        if (g_state.posts[i].key == key) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // Call with the lock held. Function of the house a resident lives in.
 int homeFunctionLocked(const ResidentRec& r) {
     if (r.home.empty()) {
@@ -1007,8 +1018,9 @@ void setHouseFunction(const HouseRecord& in) {
                     continue;
                 }
                 rec.role = role;
-                rec.post = (fn == ls::domain::HOUSE_WAREHOUSE) ? in.key
-                                                               : std::string();
+                rec.post = (fn == ls::domain::HOUSE_WAREHOUSE
+                            && postExistsLocked(in.key))
+                               ? in.key : std::string();
             }
             ++g_revision;
         }
@@ -1083,7 +1095,8 @@ bool moveToHouse(const hand& h, const std::string& houseKey,
         }
         ResidentRec& rec = g_state.residents[i];
         const std::string post =
-            (fn == ls::domain::HOUSE_WAREHOUSE) ? houseKey : std::string();
+            (fn == ls::domain::HOUSE_WAREHOUSE && postExistsLocked(houseKey))
+                ? houseKey : std::string();
         if (rec.home != houseKey || rec.role != role || rec.post != post) {
             rec.home = houseKey;
             rec.role = role;

@@ -113,9 +113,8 @@ void clearJobsTick(GameWorld* world) {
         return;
     }
 
-    // Zera o ledger do organizador: sem isto, as estacoes que ele encheu
-    // nesta sessao ficariam "cheias" para sempre (auditoria 27/07) e o
-    // "recompoe a cidade" abaixo seria falso.
+    // Zera a memoria do organizador (trocas e vagas guardadas para uma casa):
+    // recomeco limpo depois de tirar todos os cargos.
     resetStaffingAssignments();
     std::ostringstream s;
     s << "LIMPEZA CONCLUIDA: " << g_totalRemoved << " cargo(s) removido(s) em "

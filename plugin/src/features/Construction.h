@@ -8,7 +8,8 @@
 //   - the people of a house with the function Obras keep the builder job;
 //   - while there is a site, the base wants a few builders more: the idle
 //     person with the best construction skill, the nearest first; with
-//     nobody idle and no builder at all, the best one leaves a station;
+//     nobody idle and no builder at all, the best one at a station gets
+//     the builder job and, once the game kept it, leaves the station;
 //   - with no site left, the builder job the mod gave to people who do not
 //     live in a house of Obras goes away, and they are free again.
 // The mod does not carry materials to a site: the game's builder job fetches

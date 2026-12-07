@@ -132,6 +132,7 @@ void forgetWorld() {
     features::baseSurveyForgetWorld();
     features::housesForgetWorld();
     features::constructionForgetWorld();
+    features::resetStaffingAssignments();
     features::devKitForgetWorld();
     // A click of the previous world must not act on this one.
     runSwitchesMutable().clearJobs = false;
@@ -375,18 +376,24 @@ void runPocRound(GameWorld* world, float accumulated) {
         && !runSwitches().clearJobs) {
         // Builders first: while there is a construction site, the best
         // builders are taken before the stations are filled.
+        // ONE scope for the two features of the area: the scope counts a
+        // round of the area's proposals, and two scopes would age them
+        // twice per round.
         try {
             AreaScope scope(AREA_WORK);
-            features::constructionTick(world);
+            try {
+                features::constructionTick(world);
+            } catch (...) {
+                diag::error("OBRAS lancou excecao C++ -- abortado");
+            }
+            diag::flush();
+            try {
+                features::staffingTick(world);
+            } catch (...) {
+                diag::error("ORGANIZADOR lancou excecao C++ -- abortado");
+            }
         } catch (...) {
-            diag::error("OBRAS lancou excecao C++ -- abortado");
-        }
-        diag::flush();
-        try {
-            AreaScope scope(AREA_WORK);
-            features::staffingTick(world);
-        } catch (...) {
-            diag::error("ORGANIZADOR lancou excecao C++ -- abortado");
+            diag::error("TRABALHO (area) lancou excecao C++ -- abortado");
         }
         diag::flush();
     }
@@ -498,8 +505,11 @@ void mainLoopHook(GameWorld* thisptr, float time) {
             diag::error("PAINEL-PREDIO lancou excecao C++ -- ignorado");
         }
         // Which house the player clicked, for the page "Casas" of the menu.
+        // Never during a load or a reset: it resolves the selected object.
         try {
-            features::housesFrame(thisptr);
+            if (worldReadable(thisptr)) {
+                features::housesFrame(thisptr);
+            }
         } catch (...) {
             diag::error("CASAS (clique) lancou excecao C++ -- ignorado");
         }
