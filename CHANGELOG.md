@@ -1,5 +1,26 @@
 # Histórico de versões
 
+## 1.0.1 — 2026-12-07
+
+Só o kit de teste (ferramentas de desenvolvimento). Nada muda no que o mod faz com a base.
+
+- **Grupos do kit refeitos pelo que o jogo realmente usa** (lido dos arquivos do jogo):
+  - *Construção*: Placas de Ferro (110 prédios), Componentes Elétricos (29), Barras de Aço (9),
+    Material de Construção (9), Cobre (6), Placas de Liga de Cobre (6), Tecidos (4). Saíram o couro
+    (só os bonecos de treino de assassinato) e os itens de um ou dois prédios.
+  - *Tecnologia*: Livro (77 pesquisas), Livro Científico Antigo (35), Núcleo de IA (16), Pesquisa em
+    Engenharia (11).
+  - *Sementes* (grupo novo): Palhatrigo, Ervarroz, Frutaverde, Algodão, Cacto, Cânhamo. São as
+    plantas de que só as fazendas delas precisam para ser montadas (e a pesquisa de cada cultivo).
+    Antes apareciam misturadas na Construção.
+  - Dentro desses três grupos a ordem é do mais usado para o menos usado, e a linha do item diz em
+    quantos prédios ele entra ou quantas pesquisas ele paga.
+- **Dinheiro**: botão "Dar cats ao jogador", com o valor por clique (1.000, 10.000 ou 100.000). O
+  botão mostra quanto o jogo diz que o jogador tem. **Não provado em jogo**: o log grava a leitura
+  antes e depois de cada clique.
+- O aviso `[EXPERIMENTAL]` saiu do item que ninguém tem na base: criar o item do nada já funcionou
+  em jogo (06/12, 22:09:54).
+
 ## 1.0.0 — 2026-12-07
 
 Primeiro pacote fechado. Nenhuma função nova em relação ao 0.8.0: é a limpeza e a organização.

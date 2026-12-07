@@ -12,7 +12,7 @@ namespace ls {
 
 // Identity
 static const char* const LS_NAME = "LivingSettlements";
-static const char* const LS_VERSION = "1.0.0";
+static const char* const LS_VERSION = "1.0.1";
 
 // The mod state inside the save (ADR-032). When true the plugin hooks
 // FactionManager::saveGameState and GameWorld::loadAllPlatoons and writes

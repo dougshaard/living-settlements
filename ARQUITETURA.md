@@ -148,7 +148,7 @@ nenhuma função os usava. Continuam no histórico do git (até o commit do 0.8.
 
 | Auxiliar | Onde | Estado |
 |---|---|---|
-| Kit de teste (`DevKit`) | dentro da DLL, no painel de desenvolvimento | em uso; dá itens, larga itens, clona personagens. Marcado EXPERIMENTAL no log |
+| Kit de teste (`DevKit`) | dentro da DLL, no painel de desenvolvimento | em uso; dá itens (construção, tecnologia, sementes, insumos), dá dinheiro (cats) e clona personagens. Dinheiro e clonagem marcados como não provados no log |
 | Painel de desenvolvimento (`ControlPanel`) | dentro da DLL | em uso |
 | Testes de unidade | `tests/unit/`, `tests/unit/run_tests.cmd` | 9 suítes, 873 verificações; rodam sem o jogo |
 | Tabela de textos | `plugin/src/ui/texts.tsv` + `plugin/tools/gen_texts.py` | em uso |

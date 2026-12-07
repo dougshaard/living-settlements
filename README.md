@@ -8,7 +8,7 @@ quem carrega o quê, quem patrulha, quem fica na torre, quem cuida dos feridos.
 com os bindings do [KenshiLib](https://github.com/KenshiReclaimer/KenshiLib). Não tem mod de
 conteúdo: funciona com o jogo base.
 
-**Versão 1.0.0.** É o primeiro pacote fechado: o que existe está organizado e documentado, mas nem
+**Versão 1.0.1.** O 1.0.0 é o primeiro pacote fechado: o que existe está organizado e documentado, mas nem
 tudo foi provado em jogo. A tabela abaixo diz o que foi.
 
 ## O que o mod faz
