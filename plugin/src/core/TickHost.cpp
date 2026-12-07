@@ -10,6 +10,7 @@
 #include "probes/AiTaskProbe.h"
 #include "features/Staffing.h"
 #include "features/Garrison.h"
+#include "features/Patrols.h"
 #include "features/Logistics.h"
 #include "features/BaseSurvey.h"
 #include "features/Houses.h"
@@ -133,6 +134,7 @@ void forgetWorld() {
     features::housesForgetWorld();
     features::constructionForgetWorld();
     features::resetStaffingAssignments();
+    features::patrolsForgetWorld();
     features::devKitForgetWorld();
     // A click of the previous world must not act on this one.
     runSwitchesMutable().clearJobs = false;
@@ -399,10 +401,23 @@ void runPocRound(GameWorld* world, float accumulated) {
     }
     if (gateOpen && runSwitches().garrison && !runSwitches().clearJobs) {
         try {
+            // ONE scope for the two features of the area (as in Work).
+            // The rounds first: a turret a patrolling guard gives back is
+            // manned again by the garrison in the same round.
             AreaScope scope(AREA_DEFENSE);
-            features::garrisonTick(world);
+            try {
+                features::patrolsTick(world);
+            } catch (...) {
+                diag::error("PATRULHA lancou excecao C++ -- abortada");
+            }
+            diag::flush();
+            try {
+                features::garrisonTick(world);
+            } catch (...) {
+                diag::error("GUARNICAO lancou excecao C++ -- abortada");
+            }
         } catch (...) {
-            diag::error("GUARNICAO lancou excecao C++ -- abortada");
+            diag::error("DEFESA (area) lancou excecao C++ -- abortada");
         }
         diag::flush();
     }

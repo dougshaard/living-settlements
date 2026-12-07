@@ -308,6 +308,10 @@ void garrisonTick(GameWorld* world) {
                 continue; // ADR-034: only residents, and only the roles
                           // Livre and Guarda (a hauler is never a guard)
             }
+            if (!core::patrolOfHand(hand(c)).empty()) {
+                continue; // on a round (glossary: Patrulha): the player
+                          // took this guard out of the garrison
+            }
             bool ok = false;
             int tc = 0;
             profileChar(c, ok, tc);

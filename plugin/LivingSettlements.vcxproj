@@ -108,6 +108,7 @@
     <ClCompile Include="src\domain\StockPolicy.cpp" />
     <ClCompile Include="src\domain\Requests.cpp" />
     <ClCompile Include="src\domain\HousePolicy.cpp" />
+    <ClCompile Include="src\domain\PatrolRoute.cpp" />
     <ClCompile Include="src\features\BaseSurvey.cpp" />
     <ClCompile Include="src\features\Houses.cpp" />
     <ClCompile Include="src\features\Construction.cpp" />
@@ -123,6 +124,7 @@
     <ClCompile Include="src\probes\JobHookProbe.cpp" />
     <ClCompile Include="src\features\Staffing.cpp" />
     <ClCompile Include="src\features\Garrison.cpp" />
+    <ClCompile Include="src\features\Patrols.cpp" />
     <ClCompile Include="src\features\Logistics.cpp" />
     <ClCompile Include="src\features\ClearJobs.cpp" />
     <ClCompile Include="src\features\Medics.cpp" />
@@ -159,6 +161,7 @@
     <ClInclude Include="src\adapters\BuildingKey.h" />
     <ClInclude Include="src\domain\Requests.h" />
     <ClInclude Include="src\domain\HousePolicy.h" />
+    <ClInclude Include="src\domain\PatrolRoute.h" />
     <ClInclude Include="src\features\BaseSurvey.h" />
     <ClInclude Include="src\features\Houses.h" />
     <ClInclude Include="src\features\Construction.h" />
@@ -174,6 +177,7 @@
     <ClInclude Include="src\probes\JobHookProbe.h" />
     <ClInclude Include="src\features\Staffing.h" />
     <ClInclude Include="src\features\Garrison.h" />
+    <ClInclude Include="src\features\Patrols.h" />
     <ClInclude Include="src\features\Logistics.h" />
     <ClInclude Include="src\features\ClearJobs.h" />
     <ClInclude Include="src\features\Medics.h" />
