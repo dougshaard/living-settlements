@@ -114,6 +114,7 @@
     <ClCompile Include="src\probes\LifecycleProbe.cpp" />
     <ClCompile Include="src\features\Staffing.cpp" />
     <ClCompile Include="src\features\Garrison.cpp" />
+    <ClCompile Include="src\features\Armory.cpp" />
     <ClCompile Include="src\features\Barracks.cpp" />
     <ClCompile Include="src\features\Patrols.cpp" />
     <ClCompile Include="src\features\CombatStance.cpp" />
@@ -160,6 +161,7 @@
     <ClInclude Include="src\probes\LifecycleProbe.h" />
     <ClInclude Include="src\features\Staffing.h" />
     <ClInclude Include="src\features\Garrison.h" />
+    <ClInclude Include="src\features\Armory.h" />
     <ClInclude Include="src\features\Barracks.h" />
     <ClInclude Include="src\features\Patrols.h" />
     <ClInclude Include="src\features\CombatStance.h" />

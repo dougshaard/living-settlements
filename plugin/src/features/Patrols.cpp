@@ -36,6 +36,8 @@
 // are in domain/PatrolRoute (advanceSquad, standPoint).
 #include "features/Patrols.h"
 #include "features/Barracks.h"
+#include "features/Garrison.h"
+#include "features/Armory.h"
 #include "core/RunSwitches.h"
 #include "core/Diagnostics.h"
 #include "core/Territory.h"
@@ -349,10 +351,11 @@ void patrolsTick(GameWorld* world) {
         }
         std::string target = core::patrolOfHand(h);
         if (target.empty()) {
-            // No round chosen. A guard with a job (a turret of the
-            // garrison, or one the player gave) is busy; one with none is
-            // of the Reserva.
-            if (c->getPermajobCount() != 0) {
+            // No round chosen. A guard with a job (one the player gave)
+            // or with a turret of the garrison (held by the mod's order
+            // since 1.2.0) is busy; one with neither is of the Reserva.
+            if (c->getPermajobCount() != 0
+                || garrisonHolds(h.toString())) {
                 continue;
             }
             target = PAT_BASE_TARGET;
@@ -366,7 +369,10 @@ void patrolsTick(GameWorld* world) {
         // not of the group for now, and joins it again afterwards.
         g.selected = c == selected || pl->isObjectSelected(c);
         g.fighting = c->isInCombatMode(true, true);
-        g.present = ableNow(c) && !g.selected && !g.fighting;
+        // (And a guard on his way to a container by the Arsenal's order
+        // is left to finish: that only happens in peace.)
+        g.present = ableNow(c) && !g.selected && !g.fighting
+            && !armoryBusy(g.key);
         if (g.present) {
             // Only an idle guard is given a move order.
             CharBody* body = c->getBody();

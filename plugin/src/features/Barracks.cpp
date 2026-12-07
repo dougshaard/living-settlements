@@ -24,6 +24,8 @@
 // the thread queues clear (as features/BaseSurvey).
 #include "features/Barracks.h"
 #include "features/Patrols.h"
+#include "features/Garrison.h"
+#include "features/Armory.h"
 #include "features/Houses.h"
 #include "core/RunSwitches.h"
 #include "core/Diagnostics.h"
@@ -36,6 +38,7 @@
 #include "domain/HousePolicy.h"
 #include "domain/PatrolRoute.h"
 #include "domain/BarracksPolicy.h"
+#include "domain/EquipPolicy.h"
 
 #include <kenshi/GameWorld.h>
 #include <kenshi/PlayerInterface.h>
@@ -121,9 +124,10 @@ struct Guard {
     bool               idle;      // doing nothing of his own
     bool               selected;
     bool               fighting;
+    int                guardClass; // domain::GuardClass the owner gave
     domain::RoutePoint here;
     Guard() : c(0), quartel(-1), ordinal(0), reserve(false), present(false),
-              idle(false), selected(false), fighting(false) {}
+              idle(false), selected(false), fighting(false), guardClass(0) {}
 };
 
 struct Equip {
@@ -184,6 +188,17 @@ const char* statText(int stat) {
         return "assassinato";
     }
     return "?";
+}
+
+// What an equipment trains, as domain/EquipPolicy names it.
+int trainKindOf(int stat) {
+    if (stat == static_cast<int>(STAT_TURRETS)) {
+        return domain::TRAINS_TURRET;
+    }
+    if (stat == static_cast<int>(STAT_ASSASSINATION)) {
+        return domain::TRAINS_ASSASSIN;
+    }
+    return domain::TRAINS_MELEE;
 }
 
 const char* signText(int sign) {
@@ -436,12 +451,17 @@ void barracksTick(GameWorld* world) {
         } else {
             ++view.lines[static_cast<size_t>(g.quartel)].guards;
         }
-        // The Reserva: as features/Patrols reads it.
+        // The Reserva: as features/Patrols reads it (no round, no fixed
+        // job, no turret held by the mod's order).
         g.reserve = core::patrolOfHand(h).empty()
-            && c->getPermajobCount() == 0;
+            && c->getPermajobCount() == 0 && !garrisonHolds(g.key);
+        g.guardClass = core::guardClassOfHand(h);
         g.selected = c == selected || pl->isObjectSelected(c);
         g.fighting = c->isInCombatMode(true, true);
+        // (A guard on his way to a container by the Arsenal's order is
+        // left to finish.)
         g.present = ableNow(c) && !g.selected && !g.fighting
+            && !armoryBusy(g.key)
             && domain::withinMinerReach(domain::groundDist2(g.here, centre),
                                         radius);
         if (g.present) {
@@ -563,9 +583,11 @@ void barracksTick(GameWorld* world) {
         // The turn ends with no more ado when the guard is not of the
         // Reserva any more, the equipment is gone, he is in a fight, the
         // player has him selected (the player's authority comes first), or
-        // the Reserva was called out (the patrols have him now).
+        // the Reserva was called out (the patrols have him now), or the
+        // Arsenal has him walking to a container (equipment comes first).
         if (eq == 0 || !gd.reserve || gd.quartel < 0 || gd.fighting
-            || gd.selected || !ableNow(gd.c) || noTraining) {
+            || gd.selected || !ableNow(gd.c) || noTraining
+            || armoryBusy(gd.key)) {
             if (noTraining) {
                 ++interrupted;
             }
@@ -680,10 +702,33 @@ void barracksTick(GameWorld* world) {
             if (m.s.phase != domain::TRAIN_IDLE || m.leave) {
                 continue;
             }
+            // The class the owner gave says what he trains (glossary:
+            // Classe de guarda): of the equipment free for him now, only
+            // the kind his class wants most. A kind it has no use for is
+            // never taken.
+            int wanted = 0;
             for (size_t ei = 0; ei < equips.size(); ++ei) {
                 const Equip& e = equips[ei];
                 if (e.quartel != gd.quartel || e.busy
                     || blocked(gd.key, e.key)) {
+                    continue;
+                }
+                const int pref = domain::trainPreference(gd.guardClass,
+                                                         trainKindOf(e.stat));
+                if (pref > wanted) {
+                    wanted = pref;
+                }
+            }
+            if (wanted == 0) {
+                continue;
+            }
+            for (size_t ei = 0; ei < equips.size(); ++ei) {
+                const Equip& e = equips[ei];
+                if (e.quartel != gd.quartel || e.busy
+                    || blocked(gd.key, e.key)
+                    || domain::trainPreference(gd.guardClass,
+                                               trainKindOf(e.stat))
+                           != wanted) {
                     continue;
                 }
                 domain::TrainPair p;

@@ -7,6 +7,7 @@
 #include "features/Garrison.h"
 #include "features/Patrols.h"
 #include "features/Barracks.h"
+#include "features/Armory.h"
 #include "features/CombatStance.h"
 #include "features/Logistics.h"
 #include "features/BaseSurvey.h"
@@ -133,6 +134,8 @@ void forgetWorld() {
     features::resetStaffingAssignments();
     features::patrolsForgetWorld();
     features::barracksForgetWorld();
+    features::garrisonForgetWorld();
+    features::armoryForgetWorld();
     features::combatStanceForgetWorld();
     features::devKitForgetWorld();
     core::forgetActiveBase();
@@ -387,6 +390,17 @@ void runRound(GameWorld* world, float accumulated) {
                 features::garrisonTick(world);
             } catch (...) {
                 diag::error("GUARNICAO lancou excecao C++ -- abortada");
+            }
+            // The Arsenal (glossary: Equipamento padrao): dresses the
+            // guards in peace and asks the workshops for what is missing.
+            // After the garrison (a guard on a turret may be called to
+            // dress) and before the Quartel (a guard on his way to a
+            // container is not given a training turn).
+            diag::flush();
+            try {
+                features::armoryTick(world);
+            } catch (...) {
+                diag::error("ARSENAL lancou excecao C++ -- abortado");
             }
             // After the patrols (which say whether the Reserva was called
             // out) and the garrison (a guard it just put on a turret is
