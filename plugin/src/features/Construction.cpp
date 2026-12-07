@@ -56,7 +56,8 @@ namespace {
 static const uint32_t BUILD_MAX_CHARS = 512;
 static const int      BUILD_MAX_SLOTS = 64;      // job slots read per person
 static const size_t   BUILD_MAX_SITES = 64;
-static const int      BUILD_MAX_WRITES = 4;      // adds + removals per round
+static const int      BUILD_MAX_WRITES = 12;     // adds + removals per round
+                                               // (4 until 0.7.3)
 static const int      BUILD_NO_SITE_ROUNDS = 3;  // rounds without a site before
                                                  // the extra builders go
 static const int      BUILD_MAX_TRIES = 2;       // adds the game may refuse

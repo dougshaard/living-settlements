@@ -59,8 +59,8 @@ namespace {
 static const uint32_t PAT_MAX_CHARS      = 512;
 static const int      PAT_MAX_SLOTS      = 64;
 static const int      PAT_MAX_GUARDS     = 64;
-static const int      PAT_MAX_ORDERS     = 12;  // move orders per round
-static const int      PAT_MAX_TAKE_BACK  = 4;   // turret jobs given back per round
+static const int      PAT_MAX_ORDERS     = 24;  // move orders per round
+static const int      PAT_MAX_TAKE_BACK  = 8;   // turret jobs given back per round
 static const int      PAT_MAX_SPOTS      = 64;  // job buildings of one group
 // An idle guard who is not at the own spot is sent again only after this
 // many rounds (the first order may still be starting; ~30 s).

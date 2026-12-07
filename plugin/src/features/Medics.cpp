@@ -42,10 +42,14 @@ namespace {
 static const uint32_t MEDR_MAX_CHARS      = 512;
 static const int      MEDR_MAX_SLOTS      = 64;
 static const int      MEDR_MAX_CAND       = 256;
-static const int      MEDR_TARGET_CAP     = 3;   // teto de medicos simultaneos
-static const int      MEDR_WOUNDED_PER    = 25;  // +1 medico a cada N feridos
-static const int      MEDR_MAX_EMIT_PER   = 2;   // novos medicos por rodada
-static const int      MEDR_MAX_REBUILDS   = 1;   // reconstrucoes por rodada
+// 0.7.4 (owner, 2026-12-07: "um personagem por vez parece esta sendo
+// manipulado, acho que podemos aumentar a quantidade de acoes"): until
+// 0.7.3 it was 3 medics at most, one more for each 25 wounded, 2 new ones
+// a round -- with 19 wounded the base had one medic.
+static const int      MEDR_TARGET_CAP     = 5;   // teto de medicos simultaneos
+static const int      MEDR_WOUNDED_PER    = 5;   // +1 medico a cada N feridos
+static const int      MEDR_MAX_EMIT_PER   = 4;   // novos medicos por rodada
+static const int      MEDR_MAX_REBUILDS   = 2;   // reconstrucoes por rodada
 
 unsigned long g_round = 0;
 unsigned long g_lastLog = 0;

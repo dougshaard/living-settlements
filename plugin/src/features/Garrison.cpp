@@ -52,7 +52,7 @@ namespace {
 static const uint32_t GAR_MAX_CHARS     = 512;
 static const int      GAR_MAX_SLOTS     = 64;
 static const int      GAR_MAX_TURRETS   = 64;
-static const int      GAR_MAX_EMIT_PER  = 4;   // emissoes por rodada (suave)
+static const int      GAR_MAX_EMIT_PER  = 12;  // emissoes por rodada (4 ate 0.7.3)
 static const int      GAR_MAX_CAND      = 256;
 
 unsigned long g_round = 0;
