@@ -48,6 +48,7 @@
 #include <cstdlib>   // free()
 #include <algorithm> // std::sort
 #include <map>
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -64,6 +65,12 @@ static const uint32_t KIT_MAX_DATA_SCAN = 20000; // buildings / researches read
 static const int      KIT_REFRESH_FRAMES = 30;   // list and target refresh
 static const int      KIT_CHUNK = 5;             // units per addItem (as the transport)
 static const int      KIT_MAX_QUANTITY = 200;
+// The lists are curated by the game's own data (owner, 2026-12-06: "tem
+// outros ali que nao fazem sentido"): an item one or two buildings need (a
+// cup for a shelf, a sleeping bag) is not a construction material, and a
+// crop one research asks for as a sample is not what research is paid with.
+static const int      KIT_MIN_BUILDINGS = 3;     // buildings built with it
+static const int      KIT_MIN_RESEARCHES = 2;    // researches that cost it
 
 // One item of the list. The pointers are valid ONLY inside the frame that
 // filled them: they are never kept across frames.
@@ -144,38 +151,52 @@ void freeList(lektor<GameData*>& list) {
     }
 }
 
-// Every item named in the list `listName` of every record of type `type`.
-// Returns how many records were read.
-int collectReferences(GameWorld* world, itemType type, const char* listName,
-                      int group, std::map<GameData*, int>& found) {
+const Ogre::vector<GameDataReference>::type* refsOf(GameData* owner,
+                                                       const char* listName) {
+    if (owner == 0) {
+        return 0;
+    }
+    return owner->getReferenceListIfExists(std::string(listName));
+}
+
+GameData* targetOf(GameWorld* world, const GameDataReference& ref) {
+    return ref.ptr != 0 ? ref.ptr : ref.getPtr(&world->gamedata);
+}
+
+// Every record of one type, each one once.
+void recordsOf(GameWorld* world, itemType type, std::vector<GameData*>& out) {
+    out.clear();
     lektor<GameData*> list;
     world->gamedata.getDataOfType(list, type);
     uint32_t n = list.size();
     if (n > KIT_MAX_DATA_SCAN) {
         n = KIT_MAX_DATA_SCAN;
     }
-    const std::string name(listName);
+    std::set<std::string> seen;
     for (uint32_t i = 0; i < n; ++i) {
-        GameData* owner = list[i];
-        if (owner == 0) {
-            continue;
-        }
-        const Ogre::vector<GameDataReference>::type* refs =
-            owner->getReferenceListIfExists(name);
-        if (refs == 0) {
-            continue;
-        }
-        for (size_t r = 0; r < refs->size(); ++r) {
-            const GameDataReference& ref = (*refs)[r];
-            GameData* gd = ref.ptr != 0 ? ref.ptr
-                                        : ref.getPtr(&world->gamedata);
-            if (gd != 0 && !gd->stringID.empty()) {
-                found[gd] |= group;
-            }
+        GameData* d = list[i];
+        if (d != 0 && !d->stringID.empty() && seen.insert(d->stringID).second) {
+            out.push_back(d);
         }
     }
     freeList(list);
-    return static_cast<int>(n);
+}
+
+// Adds one to the count of every item the list `listName` of `owner` names.
+void countReferences(GameWorld* world, GameData* owner, const char* listName,
+                     std::map<GameData*, int>& counts) {
+    const Ogre::vector<GameDataReference>::type* refs =
+        refsOf(owner, listName);
+    if (refs == 0) {
+        return;
+    }
+    std::set<GameData*> once;       // an item named twice counts once
+    for (size_t r = 0; r < refs->size(); ++r) {
+        GameData* gd = targetOf(world, (*refs)[r]);
+        if (gd != 0 && !gd->stringID.empty() && once.insert(gd).second) {
+            ++counts[gd];
+        }
+    }
 }
 
 void logGroup(const char* title, int group) {
@@ -195,16 +216,85 @@ void logGroup(const char* title, int group) {
 }
 
 // The lists are named by the game's own schema (fcs.def in the game folder):
+//   [RESEARCH] enable buildings: BUILDING  "Unlock buildings in the build menu"
+//   [RESEARCH] cost: ITEM                  "the cost in resources"
 //   [BUILDING] construction: ITEM  "the materials needed to build this building"
-//   [RESEARCH] cost: ITEM          "the cost in resources"
+//   [BUILDING] functionality: the record of what the building does, with
+//              consumes: ITEM  (what its machine is fed with)
+// Read from the game files on 2026-12-06: the buildings a research unlocks
+// are built with 23 different items, 6 of them in six buildings or more
+// (iron plates, building material, steel bars, copper, copper alloy plates,
+// electrical components) and 9 in one or two (a cup, a vase, a sleeping
+// bag...); researches cost books, AI cores and engineering research, plus
+// one sample of a crop each for the farms; and the machines consume 23
+// items, water and fuel among them.
 void readCatalogue(GameWorld* world) {
     g_catalogue.clear();
     g_catalogueRead = true;
+    std::vector<GameData*> researches;
+    std::vector<GameData*> buildings;
+    recordsOf(world, RESEARCH, researches);
+    recordsOf(world, BUILDING, buildings);
+
+    // The buildings the player can come to build, and what research costs.
+    std::set<GameData*> unlocked;
+    std::map<GameData*, int> costs;
+    for (size_t i = 0; i < researches.size(); ++i) {
+        countReferences(world, researches[i], "cost", costs);
+        const Ogre::vector<GameDataReference>::type* refs =
+            refsOf(researches[i], "enable buildings");
+        if (refs == 0) {
+            continue;
+        }
+        for (size_t r = 0; r < refs->size(); ++r) {
+            GameData* b = targetOf(world, (*refs)[r]);
+            if (b != 0) {
+                unlocked.insert(b);
+            }
+        }
+    }
+    // With no research naming a building (the list did not resolve), every
+    // building of the game counts, as before 0.7.1.
+    const bool allBuildings = unlocked.empty();
+
+    std::map<GameData*, int> materials;
+    std::map<GameData*, int> supplies;
+    int counted = 0;
+    for (size_t i = 0; i < buildings.size(); ++i) {
+        GameData* b = buildings[i];
+        if (!allBuildings && unlocked.count(b) == 0) {
+            continue;
+        }
+        ++counted;
+        countReferences(world, b, "construction", materials);
+        const Ogre::vector<GameDataReference>::type* fns =
+            refsOf(b, "functionality");
+        if (fns == 0) {
+            continue;
+        }
+        for (size_t f = 0; f < fns->size(); ++f) {
+            countReferences(world, targetOf(world, (*fns)[f]), "consumes",
+                            supplies);
+        }
+    }
+
     std::map<GameData*, int> found;
-    const int buildings = collectReferences(world, BUILDING, "construction",
-                                            KIT_GROUP_BUILD, found);
-    const int researches = collectReferences(world, RESEARCH, "cost",
-                                             KIT_GROUP_RESEARCH, found);
+    for (std::map<GameData*, int>::const_iterator it = materials.begin();
+         it != materials.end(); ++it) {
+        if (it->second >= KIT_MIN_BUILDINGS) {
+            found[it->first] |= KIT_GROUP_BUILD;
+        }
+    }
+    for (std::map<GameData*, int>::const_iterator it = costs.begin();
+         it != costs.end(); ++it) {
+        if (it->second >= KIT_MIN_RESEARCHES) {
+            found[it->first] |= KIT_GROUP_RESEARCH;
+        }
+    }
+    for (std::map<GameData*, int>::const_iterator it = supplies.begin();
+         it != supplies.end(); ++it) {
+        found[it->first] |= KIT_GROUP_SUPPLY;
+    }
     for (std::map<GameData*, int>::const_iterator it = found.begin();
          it != found.end(); ++it) {
         CatalogueItem c;
@@ -213,11 +303,19 @@ void readCatalogue(GameWorld* world) {
         g_catalogue.push_back(c);
     }
     std::ostringstream s;
-    s << "KIT DE TESTE: catalogo do jogo lido -- " << buildings
-      << " tipo(s) de predio e " << researches << " pesquisa(s)";
+    s << "KIT DE TESTE: catalogo do jogo lido -- " << buildings.size()
+      << " tipo(s) de predio (" << counted
+      << (allBuildings ? " contados: nenhuma pesquisa disse que predios "
+                         "libera"
+                       : " liberados por pesquisa")
+      << ") e " << researches.size() << " pesquisa(s); " << materials.size()
+      << " itens de obra vistos, " << costs.size() << " de custo de pesquisa, "
+      << supplies.size() << " de insumo";
     diag::milestone(s.str());
-    logGroup("itens usados para construir", KIT_GROUP_BUILD);
-    logGroup("itens que as pesquisas custam", KIT_GROUP_RESEARCH);
+    logGroup("materiais de construcao (em 3 predios ou mais)", KIT_GROUP_BUILD);
+    logGroup("o que paga pesquisa (em 2 pesquisas ou mais)",
+             KIT_GROUP_RESEARCH);
+    logGroup("insumos que as maquinas consomem", KIT_GROUP_SUPPLY);
     diag::flush();
 }
 
@@ -575,8 +673,14 @@ void doClone(GameWorld* world, PlayerInterface* pl, const Selection& sel) {
         after = pl->playerCharacters.size();
     }
     std::ostringstream s;
-    s << "EXPERIMENTAL clonar: criado \"" << made->getName()
-      << "\"; personagens do jogador: " << before << " -> " << after;
+    s << "EXPERIMENTAL clonar: criado \"" << made->getName() << "\"";
+    if (after > before) {
+        s << "; personagens do jogador: " << before << " -> " << after;
+    } else {
+        // Seen in the game (2026-12-06): the list of the player grows a
+        // moment after the call, so the count here is still the old one.
+        s << "; entra no esquadrao em seguida (eram " << before << ")";
+    }
     result(s.str());
 }
 

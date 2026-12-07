@@ -63,13 +63,14 @@ static const int KIT_QTY_COUNT = 4;
 // The groups of the list. 0 bits = everything.
 static const int KIT_GROUP_BITS[] = {
     features::KIT_GROUP_BUILD, features::KIT_GROUP_RESEARCH,
-    features::KIT_GROUP_BASE, 0
+    features::KIT_GROUP_SUPPLY, features::KIT_GROUP_BASE, 0
 };
 static const char* const KIT_GROUP_NAME[] = {
     "Construcao (materiais de obra)", "Pesquisa (livros, nucleos...)",
+    "Insumos (agua, combustivel, minerio...)",
     "O que a base tem, usa ou faz", "Todos"
 };
-static const int KIT_GROUP_COUNT = 4;
+static const int KIT_GROUP_COUNT = 5;
 int g_kitGroupIndex = 0;
 
 // The items of the chosen group, as positions in v.items.
