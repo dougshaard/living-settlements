@@ -11,6 +11,7 @@
 #include "features/Staffing.h"
 #include "features/Garrison.h"
 #include "features/Patrols.h"
+#include "features/CombatStance.h"
 #include "features/Logistics.h"
 #include "features/BaseSurvey.h"
 #include "features/Houses.h"
@@ -135,6 +136,7 @@ void forgetWorld() {
     features::constructionForgetWorld();
     features::resetStaffingAssignments();
     features::patrolsForgetWorld();
+    features::combatStanceForgetWorld();
     features::devKitForgetWorld();
     core::forgetActiveBase();
     // A click of the previous world must not act on this one.
@@ -406,6 +408,13 @@ void runPocRound(GameWorld* world, float accumulated) {
             // The rounds first: a turret a patrolling guard gives back is
             // manned again by the garrison in the same round.
             AreaScope scope(AREA_DEFENSE);
+            // Who fights first (glossary: Postura de combate): the rounds
+            // and the turrets below are for the guards.
+            try {
+                features::combatStanceTick(world);
+            } catch (...) {
+                diag::error("POSTURA lancou excecao C++ -- abortada");
+            }
             try {
                 features::patrolsTick(world);
             } catch (...) {

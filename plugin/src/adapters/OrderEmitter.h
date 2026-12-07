@@ -83,6 +83,15 @@ EmitResult emitOperate(core::CoordMode mode, const core::WriteFence& fence,
                        Character* worker, Building* station,
                        const Ogre::Vector3& stationPos);
 
+// Postura de combate (glossary): turns the game's order "passivo" of one
+// character on or off.
+//   Character::setStandingOrder(MessageForB::StandingOrder, bool)
+//                                                   Character.h:400
+//   MessageForB::M_SET_ORDER_PASSIVE                 Enums.h:632
+// Refused while the area observes (EMIT_OBSERVING): it cannot be proposed.
+EmitResult emitPassive(core::CoordMode mode, const core::WriteFence& fence,
+                       Character* who, bool on);
+
 // STAFFAR = addJob permajob DURAVEL (nao addOrder cru). subject generalizado
 // p/ RootObject* (Fase A): estacao/torre (Building*), ou NULL -- NULL e VALIDO
 // (vira hand nula; e o que o botao Medic nativo passa) e so faz sentido p/

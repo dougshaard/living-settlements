@@ -81,6 +81,27 @@ EmitResult emitPreposition(core::CoordMode mode, const core::WriteFence& fence,
     return EMIT_OK;
 }
 
+EmitResult emitPassive(core::CoordMode mode, const core::WriteFence& fence,
+                       Character* who, bool on) {
+    if (g_observing) {
+        return EMIT_OBSERVING;
+    }
+    if (mode != core::MODE_OBSERVE_AND_ACT) {
+        return EMIT_BLOCKED_MODE;
+    }
+    if (!core::writeGateOpen(mode, fence)) {
+        return EMIT_BLOCKED_FENCE;
+    }
+    if (who == 0) {
+        return EMIT_BLOCKED_NULL;
+    }
+    if (!authorityOk(who)) {
+        return EMIT_BLOCKED_AUTHORITY;
+    }
+    who->setStandingOrder(MessageForB::M_SET_ORDER_PASSIVE, on);
+    return EMIT_OK;
+}
+
 EmitResult emitOperate(core::CoordMode mode, const core::WriteFence& fence,
                        Character* worker, Building* station,
                        const Ogre::Vector3& stationPos) {

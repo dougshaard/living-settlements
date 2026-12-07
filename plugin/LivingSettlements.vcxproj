@@ -107,6 +107,7 @@
     <ClCompile Include="src\domain\Assignment.cpp" />
     <ClCompile Include="src\domain\StockPolicy.cpp" />
     <ClCompile Include="src\domain\Requests.cpp" />
+    <ClCompile Include="src\domain\HaulPolicy.cpp" />
     <ClCompile Include="src\domain\HousePolicy.cpp" />
     <ClCompile Include="src\domain\PatrolRoute.cpp" />
     <ClCompile Include="src\features\BaseSurvey.cpp" />
@@ -125,6 +126,7 @@
     <ClCompile Include="src\features\Staffing.cpp" />
     <ClCompile Include="src\features\Garrison.cpp" />
     <ClCompile Include="src\features\Patrols.cpp" />
+    <ClCompile Include="src\features\CombatStance.cpp" />
     <ClCompile Include="src\features\Logistics.cpp" />
     <ClCompile Include="src\features\ClearJobs.cpp" />
     <ClCompile Include="src\features\Medics.cpp" />
@@ -161,6 +163,7 @@
     <ClInclude Include="src\adapters\BuildingKey.h" />
     <ClInclude Include="src\adapters\MineKind.h" />
     <ClInclude Include="src\domain\Requests.h" />
+    <ClInclude Include="src\domain\HaulPolicy.h" />
     <ClInclude Include="src\domain\HousePolicy.h" />
     <ClInclude Include="src\domain\PatrolRoute.h" />
     <ClInclude Include="src\features\BaseSurvey.h" />
@@ -179,6 +182,7 @@
     <ClInclude Include="src\features\Staffing.h" />
     <ClInclude Include="src\features\Garrison.h" />
     <ClInclude Include="src\features\Patrols.h" />
+    <ClInclude Include="src\features\CombatStance.h" />
     <ClInclude Include="src\features\Logistics.h" />
     <ClInclude Include="src\features\ClearJobs.h" />
     <ClInclude Include="src\features\Medics.h" />
