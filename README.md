@@ -1,102 +1,83 @@
 # Living Settlements
 
-Um mod de automação de colônia para **Kenshi**. A ideia é simples: em vez de você
-ficar microgerenciando quem opera cada máquina, o mod observa o assentamento e ajuda
-o trabalho a fluir sozinho. Ele trabalha *por cima* da IA nativa do jogo, coordenando
-os personagens entre si — reserva de postos pra duas pessoas não caírem na mesma vaga,
-logística puxada, política de estoque e distribuição de tarefas na colônia inteira.
+Um mod de automação de base para **Kenshi**. Você diz quem mora na base e qual é o papel de cada
+um; o mod observa a base a cada dez segundos e opera os moradores: quem trabalha em qual estação,
+quem carrega o quê, quem patrulha, quem fica na torre, quem cuida dos feridos.
 
-Roda como plugin nativo, carregado pelo [RE_Kenshi](https://github.com/BFrizzleFoShizzle/RE_Kenshi)
-com os bindings do [KenshiLib](https://github.com/KenshiReclaimer/KenshiLib).
+É um plugin nativo (uma DLL), carregado pelo [RE_Kenshi](https://github.com/BFrizzleFoShizzle/RE_Kenshi)
+com os bindings do [KenshiLib](https://github.com/KenshiReclaimer/KenshiLib). Não tem mod de
+conteúdo: funciona com o jogo base.
 
-> **Em desenvolvimento ativo.** O mod já lê o assentamento *e age*: aloca operadores,
-> guarnece torres, mantém médicos de plantão e dirige o transporte de recursos. Cada
-> recurso tem o próprio interruptor — num painel dentro do jogo, ao vivo, ou num
-> arquivo de configuração simples — e toda escrita passa por um único emissor, atrás
-> de uma cerca de segurança que respeita save/load. A regra de casa: você declara o
-> que quer, o mod mantém.
+**Versão 1.0.0.** É o primeiro pacote fechado: o que existe está organizado e documentado, mas nem
+tudo foi provado em jogo. A tabela abaixo diz o que foi.
 
-## Estado
+## O que o mod faz
 
-| Parte | Como está |
-| --- | --- |
-| Núcleo de reservas (código puro, testável) | Pronto — coberto por testes de unidade que rodam em qualquer compilador, sem o jogo |
-| Plugin (carga, checagem de versão, tick na main thread, log) | Compila e roda no jogo (Release / x64) |
-| Leitura da colônia (personagens, cargos, postos, produção, ameaças) | Validada em jogo (Kenshi 1.0.65 via RE_Kenshi) |
-| Orquestrador de produção | Ativo: ociosos viram operadores dos postos mais necessitados, por necessidade e habilidade, sem nunca remover cargos seus |
-| Papéis que se mantêm sozinhos | Guarnição de torres e plantão médico se recompõem quando alguém cai, é limpo ou some |
-| Logística dirigida | Você declara os carregadores (aba própria) e os postos onde esperam (clicando num edifício); o transporte atende falta crítica com reservas atômicas e contagem de conservação nas duas pontas |
-| Painel in-game | Janela de controle com liga/desliga ao vivo, limpeza de cargos em um clique e painel por edifício |
-| Emissão de ordens (escrita no jogo) | Ativa por feição, atrás da cerca de segurança (modo, save/load, filas de thread) |
+| Área | O que faz | Provado em jogo |
+| --- | --- | --- |
+| Moradores | quadro de arrastar e soltar: papel, casa, profissão; morador morto sai da lista | sim (morte: não) |
+| Trabalho | põe gente nas estações e nos veios, por casa, habilidade e distância; construtores para as obras | sim |
+| Logística | cada falta vira um pedido; os coletores andam uma rota com vários trabalhos, tiram o produto das estações e dos veios e guardam nos depósitos | em parte (uma rota de um trabalho) |
+| Logística | pegar item solto no chão | não |
+| Defesa | só os guardas lutam; guardas nas torres; patrulhas que andam a base em grupo e atacam inimigo dentro dela | postura e torres: sim; patrulha nova e ataque: não |
+| Saúde | mantém médicos de plantão conforme o número de feridos | sim |
+| Menu | uma janela dentro do jogo, em português e inglês; cada área pode ficar Desligada, Observando (só propõe) ou Agindo | sim |
+
+Tudo o que o jogador decide fica dentro do save. O mod não lê nem escreve arquivo de configuração.
 
 ## Requisitos
 
-- **Visual Studio 2019 ou mais novo**, com o toolset **Visual C++ 2010 (v100)**
-  instalado. O binário do Kenshi usa a ABI do VS2010, então esse toolset é obrigatório.
-- Os dependências do KenshiLib clonadas **ao lado** desta pasta, em
-  `../KenshiLib_Examples_deps` — é o repositório
-  [KenshiLib_Examples_deps](https://github.com/BFrizzleFoShizzle/KenshiLib_Examples_deps),
-  que traz os includes do KenshiLib, do Ogre, do MyGUI e o Boost 1.60 pré-compilado.
-  Rode o `Setup.bat` dele uma vez (ele define as variáveis de ambiente que o projeto usa).
-- **Kenshi 1.0.65 ou 1.0.68** (Steam ou GOG) com o
-  [RE_Kenshi](https://github.com/BFrizzleFoShizzle/RE_Kenshi) 0.3.4 ou mais novo.
+- **Kenshi 1.0.65 ou 1.0.68** (Steam ou GOG).
+- **RE_Kenshi 0.3.5** e **KenshiLib 0.5.1**.
+- Para compilar: Visual Studio 2019 ou mais novo com o toolset **Visual C++ 2010 (v100)** (o
+  Kenshi usa a ABI do VS2010) e o repositório
+  [KenshiLib_Examples_deps](https://github.com/BFrizzleFoShizzle/KenshiLib_Examples_deps) clonado
+  **ao lado** desta pasta, em `../KenshiLib_Examples_deps` (rode o `Setup.bat` dele uma vez).
 
-## Compilar
+## Instalar
 
-Abra a solution [plugin/LivingSettlements.sln](plugin/LivingSettlements.sln) no Visual
-Studio, selecione **Release | x64** (o Debug não funciona com o KenshiLib) e compile.
-A DLL sai em `plugin/x64/Release/LivingSettlements.dll`.
+1. Copie a pasta do pacote (`LivingSettlements.dll`, `LivingSettlements.mod`, `RE_Kenshi.json`,
+   `README.txt`) para `<Kenshi>/mods/LivingSettlements/`.
+2. Ative **LivingSettlements** no launcher do Kenshi.
+3. No jogo, abra o menu do mod, confirme a base e ponha as áreas em Observando ou Agindo.
 
-Pra rodar só os testes do núcleo — em qualquer máquina, sem precisar do jogo:
+O mod escreve `living_settlements.log` na pasta do Kenshi: é onde se vê o que ele leu e decidiu.
 
-```sh
-cd tests/unit
-g++ -std=c++03 -Wall -I../../plugin/src \
-    ../../plugin/src/domain/ReservationManager.cpp test_reservation.cpp \
-    -o test_reservation && ./test_reservation
-```
-
-(ou o equivalente com `cl` no prompt do MSVC).
-
-## Instalar no jogo
-
-1. No FCS, crie um mod vazio chamado **LivingSettlements**. Isso gera o arquivo `.mod`
-   dentro de `mods/LivingSettlements/`, na pasta do Kenshi.
-2. Copie pra essa mesma pasta a `LivingSettlements.dll` que você compilou e o
-   [RE_Kenshi.json](plugin/package/LivingSettlements/RE_Kenshi.json).
-3. Ative o mod no launcher. O RE_Kenshi lê o `RE_Kenshi.json` e injeta a DLL.
-4. Com o mod rodando, o plugin escreve um `living_settlements.log` na pasta do Kenshi —
-   é onde dá pra acompanhar o que ele está lendo e decidindo.
-
-## Como funciona (as decisões que importam)
-
-- Todo acesso ao estado do jogo acontece num **único ponto, na main thread** (o hook do
-  loop principal). Nunca em worker thread.
-- Não existe event-bus no jogo, então o mod observa por **polling** e comparação de
-  fotos do mundo entre um tick e outro.
-- A **autoridade do jogador é sagrada**: o mod nunca sobrescreve uma ordem sua, nunca
-  mexe em quem você selecionou e nunca encosta em unidades sob comando direto.
-- Se a versão do jogo não for reconhecida, o plugin **não instala nada** e vira um no-op
-  — só registra o motivo no log.
-- Nenhum ponteiro do jogo é guardado entre frames; a identidade é sempre por id estável.
-- O código **não inventa API do jogo**: tudo que ele chama foi conferido nos headers reais.
-
-Organização do código:
+## Compilar e testar
 
 ```
-plugin/src/core/      tick, diagnóstico, checagem de versão, gate de ciclo de vida,
-                      território, estado do mod dentro do save, propostas
-plugin/src/domain/    o núcleo puro e testável (sem nenhuma dependência do KenshiLib)
-plugin/src/adapters/  a ponte entre o jogo e o núcleo (leitura e escrita)
-plugin/src/features/  o produto: logística, trabalho, guarnição, médicos, limpeza de cargos
-plugin/src/probes/    sondas de observação (só leem e escrevem no log; desligadas por padrão)
-plugin/src/ui/        o menu dentro do jogo (MainMenu), a tabela de textos em português e
-                      inglês (texts.tsv) e as ferramentas de desenvolvimento (ControlPanel)
-plugin/tools/         gen_texts.py: gera ui/TextTable.gen.h a partir de ui/texts.tsv
-tests/unit/           testes do núcleo
-plugin/package/       arquivos de distribuição do mod
+plugin\LivingSettlements.sln      Release | x64   ->  plugin\x64\Release\LivingSettlements.dll
+tests\unit\run_tests.cmd <pasta nova>             ->  9 suítes, "N verificacoes, 0 falhas"
 ```
+
+Os testes cobrem as regras puras (`plugin/src/domain`) e não precisam do jogo.
+
+## Como o código está organizado
+
+[ARQUITETURA.md](ARQUITETURA.md) descreve as bibliotecas de fora, as partes de dentro, os
+auxiliares, o que já foi provado e onde o mod ainda entrega a decisão ao jogo. Em resumo:
+
+```
+plugin/src/domain/    regras puras, testadas fora do jogo (não conhecem o jogo)
+plugin/src/adapters/  a fronteira com o jogo; OrderEmitter é o único que escreve nele
+plugin/src/core/      rodada, portões de segurança, estado no save, cargos, propostas
+plugin/src/features/  uma função da base por módulo (trabalho, logística, patrulhas...)
+plugin/src/ui/        o menu, o quadro de moradores, os textos (texts.tsv)
+plugin/src/probes/    a sonda do ciclo de vida (save, load), a única que ficou
+tests/unit/           testes das regras
+plugin/package/       os arquivos do mod que acompanham a DLL
+```
+
+Regras da casa:
+
+- Todo acesso ao jogo acontece na thread principal, num único gancho.
+- Toda escrita no jogo passa por um único emissor, atrás de uma cerca que respeita save e load.
+- O mod não toca em quem o jogador selecionou.
+- Versão do jogo desconhecida: o plugin não instala nada e registra o motivo no log.
+- O código não inventa API do jogo: tudo o que ele chama está nos cabeçalhos do KenshiLib.
+
+O histórico das versões está em [CHANGELOG.md](CHANGELOG.md).
 
 ## Licença
 
-GPLv3 — veja o arquivo [LICENSE](LICENSE). O KenshiLib é GPLv3, então o mod também é.
+GPLv3 — veja [LICENSE](LICENSE). O KenshiLib é GPLv3, então o mod também é.

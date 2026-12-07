@@ -1,28 +1,34 @@
-Living Settlements - pacote do mod
-==================================
+Living Settlements 1.0.0 - pacote do mod
+=======================================
 
-Conteudo desta pasta (copiar para <Kenshi>/mods/LivingSettlements/):
+Conteudo desta pasta (ela vai inteira para <Kenshi>/mods/LivingSettlements/):
 
-  LivingSettlements.mod   - mod FCS vazio (mesmo formato dos exemplos oficiais do
-                            KenshiLib; o nome do mod nao fica embutido no arquivo).
-                            Alternativa: criar um mod vazio com esse nome no proprio FCS.
-  RE_Kenshi.json          - manifesto lido pelo RE_Kenshi; carrega a DLL quando o mod
-                            esta ativo no launcher. (O loader resolve o export
-                            MSVC-mangled ?startPlugin@@YAXXZ.)
-  LivingSettlements.dll   - (gerada pelo build; nao versionada no git)
+  LivingSettlements.dll   - o mod (gerada pelo build; nao fica no git)
+  LivingSettlements.mod   - mod FCS vazio, para o launcher listar e ativar
+  RE_Kenshi.json          - manifesto lido pelo RE_Kenshi; carrega a DLL
+  README.txt              - este arquivo
 
-Passos:
-  1. Compilar a solution em Release|x64 (toolset v100).
-  2. Copiar a DLL de plugin/x64/Release/ para esta pasta.
-  3. Copiar esta pasta para <Kenshi>/mods/LivingSettlements/.
-  4. Ativar "LivingSettlements" no launcher do Kenshi.
-  5. Requer RE_Kenshi 0.3.4+ instalado.
+Requisitos:
+  Kenshi 1.0.65 ou 1.0.68, RE_Kenshi 0.3.5, KenshiLib 0.5.1.
+  Nenhum mod de conteudo e necessario.
+
+Instalar:
+  1. Jogo fechado.
+  2. Copiar esta pasta para <Kenshi>/mods/LivingSettlements/.
+     Se ja houver uma LivingSettlements.dll la, renomeie a antiga antes
+     (por exemplo LivingSettlements.dll_old-AAAA-MM-DD-versao).
+  3. Ativar "LivingSettlements" no launcher do Kenshi.
+  4. No jogo: abrir o menu do mod, confirmar a base e por as areas em
+     Observando (o mod so propoe) ou Agindo.
+
+O mod nao le nem escreve arquivo de configuracao: o que voce decide fica
+dentro do save.
 
 Diagnostico:
-  <Kenshi>/living_settlements.log  - log proprio do plugin
+  <Kenshi>/living_settlements.log  - o que o mod leu e decidiu, rodada a rodada
   Debug log do RE_Kenshi           - marcos e erros espelhados
 
 Avisos:
-  - Windows 11 com Smart App Control ativo pode bloquear o load da DLL.
-  - Versao/plataforma desconhecida => o plugin NAO instala hooks (vira no-op) e
-    registra o motivo no log.
+  - Windows 11 com Smart App Control ativo pode bloquear a carga da DLL.
+  - Versao do jogo desconhecida: o plugin nao instala nada e registra o
+    motivo no log.
