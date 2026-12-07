@@ -204,6 +204,76 @@ static void testDemand() {
     CHECK_EQ(peopleMissing(2, -1), 2);
 }
 
+static void testProfessions() {
+    // Stored in the save: these numbers never change.
+    CHECK_EQ(static_cast<int>(PROF_NONE), 0);
+    CHECK_EQ(static_cast<int>(PROF_MINER), 1);
+    CHECK_EQ(static_cast<int>(PROF_REFINER), 2);
+    CHECK_EQ(static_cast<int>(PROF_COUNT), 3);
+    CHECK_EQ(clampProfession(-1), 0);
+    CHECK_EQ(clampProfession(0), 0);
+    CHECK_EQ(clampProfession(1), 1);
+    CHECK_EQ(clampProfession(2), 2);
+    CHECK_EQ(clampProfession(3), 0);
+    CHECK(std::string(professionLogName(PROF_MINER)) == "Minerador");
+    CHECK(std::string(professionLogName(PROF_REFINER)) == "Refinador");
+    CHECK(std::string(professionLogName(9)) == "sem profissao");
+    // Each profession, its trade.
+    CHECK(professionTakes(PROF_MINER, TRADE_MINE));
+    CHECK(!professionTakes(PROF_MINER, TRADE_REFINERY));
+    CHECK(!professionTakes(PROF_MINER, TRADE_NONE));
+    CHECK(professionTakes(PROF_REFINER, TRADE_REFINERY));
+    CHECK(!professionTakes(PROF_REFINER, TRADE_MINE));
+    CHECK(!professionTakes(PROF_NONE, TRADE_MINE));
+    CHECK(!professionTakes(PROF_NONE, TRADE_NONE));
+
+    const std::string none;
+    // Nobody special: as before.
+    CHECK_EQ(classifyWorkerOf(none, HOUSE_NONE, PROF_NONE, none, TRADE_NONE),
+             static_cast<int>(WORKER_FLOATING));
+    CHECK_EQ(classifyWorkerOf(none, HOUSE_NONE, PROF_NONE, "h1", TRADE_MINE),
+             static_cast<int>(WORKER_FLOATING));
+    // A miner: the specialist at a mine with no house ...
+    CHECK_EQ(classifyWorkerOf(none, HOUSE_NONE, PROF_MINER, none, TRADE_MINE),
+             static_cast<int>(WORKER_OF_TRADE));
+    // ... one more floating person at a mine of a house ...
+    CHECK_EQ(classifyWorkerOf(none, HOUSE_NONE, PROF_MINER, "h1", TRADE_MINE),
+             static_cast<int>(WORKER_FLOATING));
+    // ... and never at anything else.
+    CHECK_EQ(classifyWorkerOf(none, HOUSE_NONE, PROF_MINER, none, TRADE_NONE),
+             static_cast<int>(WORKER_NOT_ALLOWED));
+    CHECK_EQ(classifyWorkerOf(none, HOUSE_NONE, PROF_MINER, none,
+                              TRADE_REFINERY),
+             static_cast<int>(WORKER_NOT_ALLOWED));
+    CHECK_EQ(classifyWorkerOf(none, HOUSE_NONE, PROF_MINER, "h1", TRADE_NONE),
+             static_cast<int>(WORKER_NOT_ALLOWED));
+    // A refiner.
+    CHECK_EQ(classifyWorkerOf(none, HOUSE_NONE, PROF_REFINER, none,
+                              TRADE_REFINERY),
+             static_cast<int>(WORKER_OF_TRADE));
+    CHECK_EQ(classifyWorkerOf(none, HOUSE_NONE, PROF_REFINER, none, TRADE_MINE),
+             static_cast<int>(WORKER_NOT_ALLOWED));
+    // A house says what the person does: the profession is not looked at.
+    CHECK_EQ(classifyWorkerOf("h1", HOUSE_FARM, PROF_MINER, "h1", TRADE_NONE),
+             static_cast<int>(WORKER_OF_HOUSE));
+    CHECK_EQ(classifyWorkerOf("h1", HOUSE_FARM, PROF_MINER, none, TRADE_MINE),
+             static_cast<int>(WORKER_NOT_ALLOWED));
+    // A house that is not a work house (hospital) does not count.
+    CHECK_EQ(classifyWorkerOf("h9", HOUSE_HOSPITAL, PROF_MINER, none,
+                              TRADE_MINE),
+             static_cast<int>(WORKER_OF_TRADE));
+    // An unknown profession number is no profession.
+    CHECK_EQ(classifyWorkerOf(none, HOUSE_NONE, 7, none, TRADE_MINE),
+             static_cast<int>(WORKER_FLOATING));
+
+    // Miners never go far.
+    CHECK(withinMinerReach(0.0, 100.0));
+    CHECK(withinMinerReach(250.0 * 250.0, 100.0));
+    CHECK(!withinMinerReach(251.0 * 251.0, 100.0));
+    CHECK(!withinMinerReach(10.0, 0.0));
+    CHECK(!withinMinerReach(-1.0, 100.0));
+}
+
 int main() {
     testNumbersOfTheSave();
     testClamp();
@@ -215,6 +285,7 @@ int main() {
     testSwap();
     testBuilders();
     testDemand();
+    testProfessions();
     std::cout << "test_housepolicy: " << g_checks << " verificacoes, "
               << g_fails << " falhas\n";
     std::cout << (g_fails == 0 ? "OK" : "FALHOU") << "\n";

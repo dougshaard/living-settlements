@@ -43,4 +43,10 @@ de intenções, atribuição, política de estoque e a cerca de escrita.
 `test_requests.cpp` cobre o livro de pedidos (ADR-040) e `test_housepolicy.cpp` cobre as
 regras de "Função do prédio" (`domain/HousePolicy`): o papel que cada função dá, que estação
 ao ar livre vai para que casa, quem pode trabalhar onde, a escolha por habilidade e distância,
-a troca por habilidade, quantos construtores a base quer e a demanda de moradores de uma casa.
+a troca por habilidade, quantos construtores a base quer, a demanda de moradores de uma casa
+e as profissões (Minerador, Refinador: que estação cada uma pega e o alcance do minerador).
+
+`test_patrolroute.cpp` cobre as regras da ronda de uma patrulha (`domain/PatrolRoute`): juntar
+pontos de trabalho próximos num só lugar, ordenar os lugares em volta do centro da base, qual
+é o próximo lugar, onde o guarda para (perto, nunca em cima, um lado por visita) e como vários
+guardas começam espalhados pela ronda.

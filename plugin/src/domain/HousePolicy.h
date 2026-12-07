@@ -60,15 +60,50 @@ bool houseTakesOutdoorStation(int fn, int kind);
 
 // ---- who may take a slot of a station ----
 enum WorkerClass {
-    WORKER_NOT_ALLOWED = 0,  // lives in another work house
+    WORKER_NOT_ALLOWED = 0,  // lives in another work house, or has a
+                             // profession that is not the one of the station
     WORKER_FLOATING = 1,     // lives in no work house (Livre, or a worker
                              // without a house)
-    WORKER_OF_HOUSE = 2      // lives in the house of the station
+    WORKER_OF_HOUSE = 2,     // lives in the house of the station
+    WORKER_OF_TRADE = 3      // has the profession of the station, and the
+                             // station belongs to no house
 };
 // workerHomeFn: function of the house the person lives in (HOUSE_NONE when
 // the person has no house or the house lost its function).
 int classifyWorker(const std::string& workerHome, int workerHomeFn,
                    const std::string& stationHouse);
+
+// ---- Profissao (glossary): a specialty of a Trabalhador that needs no
+//      house ("open world"). Stored in the save: do not renumber. ----
+enum Profession {
+    PROF_NONE = 0,
+    PROF_MINER = 1,      // Minerador
+    PROF_REFINER = 2,    // Refinador
+    PROF_COUNT = 3
+};
+// What profession a station is for. The numbers are the ones of Profession.
+enum StationTrade {
+    TRADE_NONE = 0,
+    TRADE_MINE = 1,      // a mine of the base or a natural vein
+    TRADE_REFINERY = 2   // a refining machine
+};
+int clampProfession(int v);
+const char* professionLogName(int prof);
+bool professionTakes(int prof, int trade);
+// The same question as classifyWorker, for a person who may have a
+// profession. A person living in a work house follows the house (a house
+// already says what the person does). A person with a profession takes only
+// the stations of that trade: as the specialist (WORKER_OF_TRADE) when the
+// station belongs to no house, as one more floating person when it belongs
+// to a house (whose people come first).
+int classifyWorkerOf(const std::string& workerHome, int workerHomeFn,
+                     int profession, const std::string& stationHouse,
+                     int stationTrade);
+
+// Miners never go far: a mine or a vein outside the base counts only within
+// this many times the radius of the base, from its centre.
+static const double MINER_REACH_FACTOR = 2.5;
+bool withinMinerReach(double dist2FromCentre, double baseRadius);
 
 // One person considered for one slot.
 struct PickCandidate {

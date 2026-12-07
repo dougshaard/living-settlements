@@ -56,6 +56,46 @@ int classifyWorker(const std::string& workerHome, int workerHomeFn,
     return workerHome == stationHouse ? WORKER_OF_HOUSE : WORKER_NOT_ALLOWED;
 }
 
+int clampProfession(int v) {
+    return (v > PROF_NONE && v < PROF_COUNT) ? v : static_cast<int>(PROF_NONE);
+}
+
+const char* professionLogName(int prof) {
+    switch (prof) {
+        case PROF_MINER:   return "Minerador";
+        case PROF_REFINER: return "Refinador";
+        default:           return "sem profissao";
+    }
+}
+
+bool professionTakes(int prof, int trade) {
+    return (prof == PROF_MINER && trade == TRADE_MINE)
+        || (prof == PROF_REFINER && trade == TRADE_REFINERY);
+}
+
+int classifyWorkerOf(const std::string& workerHome, int workerHomeFn,
+                     int profession, const std::string& stationHouse,
+                     int stationTrade) {
+    if (!workerHome.empty() && isWorkHouse(workerHomeFn)) {
+        return classifyWorker(workerHome, workerHomeFn, stationHouse);
+    }
+    if (clampProfession(profession) == PROF_NONE) {
+        return WORKER_FLOATING;
+    }
+    if (!professionTakes(profession, stationTrade)) {
+        return WORKER_NOT_ALLOWED;
+    }
+    return stationHouse.empty() ? WORKER_OF_TRADE : WORKER_FLOATING;
+}
+
+bool withinMinerReach(double dist2FromCentre, double baseRadius) {
+    if (baseRadius <= 0.0 || dist2FromCentre < 0.0) {
+        return false;
+    }
+    const double reach = baseRadius * MINER_REACH_FACTOR;
+    return dist2FromCentre <= reach * reach;
+}
+
 bool betterHousePick(const PickCandidate& a, const PickCandidate& b) {
     if (a.jobs != b.jobs) {
         return a.jobs < b.jobs;
