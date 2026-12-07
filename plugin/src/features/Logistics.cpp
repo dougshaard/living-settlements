@@ -11,6 +11,12 @@
 // proved in the game before this rewrite and is unchanged: processPlan,
 // scriptedTransfer, the leg stall rules.
 //
+// While the area acts, a carrier does not walk for one item: he takes a
+// Rota (glossary) -- several jobs in one walk (requests, Escoamento, loads
+// that stayed with him, loose items on the ground), picked and ordered by
+// domain/CarrierRoute. Several carriers are on a route at the same time.
+// The single trip stays for what the player has to approve.
+//
 // Verified symbols (KenshiLib Include):
 //   Character::setDestination (through OrderEmitter::emitPreposition)
 //   Character::getInventory / getTotalCarryWeight           Character.h
@@ -41,6 +47,7 @@
 #include "domain/ReservationManager.h"
 #include "domain/Requests.h"
 #include "domain/HaulPolicy.h"
+#include "domain/CarrierRoute.h"
 
 #include <kenshi/GameWorld.h>
 #include <kenshi/PlayerInterface.h>
@@ -170,6 +177,105 @@ static const int HAUL_UNLOAD_MAX_FAILS = 3;
 // Rounds a station that refused a direct delivery is not tried again.
 static const unsigned long HAUL_NO_DIRECT_ROUNDS = 60;
 
+// ---- Coleta do chao (glossary) ----
+static const int           GROUND_SCAN_MAX   = 256;  // loose items read
+static const unsigned long GROUND_MAX_ROUNDS = 12;   // 2 min to pick it up
+static const int           GROUND_MAX_REEMITS = 2;
+static const int           GROUND_POOL_MAX   = 16;   // offered to the routes per round
+static const int           GROUND_MAX_FAILS  = 3;    // then left for the player
+
+// ---- Rota (glossary; the rules are in domain/CarrierRoute.h) ----
+// Carriers on a route at the same time, and routes that may start in one
+// round (owner, 2026-12-07: "parece que tudo esta linear demais, um
+// personagem por vez").
+static const int ROUTE_MAX_ACTIVE    = 6;
+static const int ROUTE_NEW_PER_ROUND = 3;
+// Carriers that may be on their way to the same storage. A storage that
+// fills on the way is not a loss: the load stays with the carrier and goes
+// to another storage in his next route.
+static const int STORE_MAX_TRIPS     = 3;
+// Rounds after a stop on the ground in which the game's own pick-up order
+// may still be the carrier's action: it is not read as an order of the
+// player.
+static const unsigned long ROUTE_ORDER_GRACE = 2;
+
+enum LegKind {
+    LEG_REQUEST = 0,   // a station asked for it
+    LEG_DRAIN,         // Escoamento
+    LEG_UNLOAD,        // a load that stayed with the carrier
+    LEG_GROUND         // Coleta do chao
+};
+enum LegState {
+    LEG_WAITING = 0,   // not picked up yet
+    LEG_ABOARD,        // with the carrier
+    LEG_DONE,          // dropped
+    LEG_FAILED         // given up
+};
+
+// One job of a route: so many units of one item, from one place to another.
+// Only stable ids (uid, name, stringID): no pointer of the game lives here.
+struct RouteLeg {
+    int         kind, state;
+    std::string sid, itemName;
+    std::string srcUid, srcName;
+    std::string dstUid, dstName;
+    bool        direct;        // Entrega direta: the drop is the asker
+    int         want;          // units planned
+    int         aboard;        // units of this job with the carrier now
+    int         delivered;
+    int         requestId;     // 0 = none, or the book was already told
+    std::string demandName;
+    int         unloadFails;   // of a LEG_UNLOAD: the tries before this one
+    std::string avoidUid;      // the storage that did not take it
+    RouteLeg() : kind(LEG_REQUEST), state(LEG_WAITING), direct(false),
+                 want(0), aboard(0), delivered(0), requestId(0),
+                 unloadFails(0) {}
+};
+
+struct RouteStopRt {
+    bool             pickup;
+    bool             ground;     // a loose item: the game does the picking
+    std::string      key;        // uid of the building; of a loose item, the
+                                 // text of its hand
+    std::string      name;
+    std::string      handText;   // of a natural vein
+    hand             itemHand;   // of a loose item
+    float            x, y, z;
+    std::vector<int> legs;
+    RouteStopRt() : pickup(true), ground(false), x(0.0f), y(0.0f), z(0.0f) {}
+};
+
+struct Route {
+    bool          active;
+    unsigned long seq;
+    hand          carrier;
+    std::string   carrierName;
+    std::string   owner;         // of the reservations ("route:<seq>")
+    std::vector<RouteLeg>    legs;
+    std::vector<RouteStopRt> stops;
+    size_t        at;            // the stop he is going to
+    unsigned long legStart;
+    double        legBest;       // smallest dist2 seen on the way (-1 = new)
+    unsigned long legStall;
+    int           reEmits;
+    bool          needEmit;      // the order to go did not get through
+    bool          groundAsked;   // the pick-up order was given
+    int           groundBefore;  // units he had of the item before it
+    unsigned long obeyFrom;      // round from which a high-priority action
+                                 // is read as an order of the player again
+    bool          full;          // a pickup did not fit: no more pickups
+    Route() : active(false), seq(0), at(0), legStart(0), legBest(-1.0),
+              legStall(0), reEmits(0), needEmit(false), groundAsked(false),
+              groundBefore(0), obeyFrom(0), full(false) {}
+};
+
+// A loose item the carriers did not manage to pick up.
+struct GroundMemo {
+    unsigned long retryAt;   // round before which it is not tried again
+    int           fails;
+    GroundMemo() : retryAt(0), fails(0) {}
+};
+
 // Up to N trips at the same time, one carrier each. Reservations (owner
 // "haul:<seq>") keep source, storage and carrier apart between trips.
 static const int HAUL_MAX_ACTIVE = 3;
@@ -209,6 +315,14 @@ struct StillMemo {
     unsigned long since;
 };
 std::map<std::string, StillMemo> g_still;
+Route g_routes[ROUTE_MAX_ACTIVE];
+// Until a carrier picks an item up from the ground for the first time in
+// this session, the game's pick-up order is not proven: a route takes one
+// loose item at most, and none while a station is waiting for something.
+bool g_groundProven = false;
+// Loose item (text of its hand) -> what the carriers tried with it.
+std::map<std::string, GroundMemo> g_groundRetry;
+std::string g_groundLogged;
 ls::domain::Debouncer g_blockedDeb(HAUL_BLOCKED_DEBOUNCE);
 std::vector<LogisticsNotice> g_notices;
 LogisticsView g_view;
@@ -255,6 +369,16 @@ int activePlanCount() {
     return n;
 }
 
+int activeRouteCount() {
+    int n = 0;
+    for (int i = 0; i < ROUTE_MAX_ACTIVE; ++i) {
+        if (g_routes[i].active) {
+            ++n;
+        }
+    }
+    return n;
+}
+
 std::string taskKeyOf(const std::string& demandUid, const std::string& sid);
 
 // O char e o carregador de alguma viagem ativa? (nunca redespachar/mexer)
@@ -265,6 +389,13 @@ bool porterOnTrip(Character* c) {
     for (int i = 0; i < HAUL_MAX_ACTIVE; ++i) {
         if (g_plans[i].active && g_plans[i].haulerHand.isValid()
             && g_plans[i].haulerHand.getCharacter() == c) {
+            return true;
+        }
+    }
+    // On a route (glossary: Rota).
+    for (int i = 0; i < ROUTE_MAX_ACTIVE; ++i) {
+        if (g_routes[i].active && g_routes[i].carrier.isValid()
+            && g_routes[i].carrier.getCharacter() == c) {
             return true;
         }
     }
@@ -393,7 +524,7 @@ void dedicatePorters(GameWorld* world, PlayerInterface* pl,
 // nunca no carregador da viagem ativa, nem sob ordem sua. Cap por rodada.
 void returnIdlePortersToPosts(GameWorld* world, PlayerInterface* pl,
                               core::CoordMode mode, const core::WriteFence& fence) {
-    static const int  RET_MAX_EMIT = 3;
+    static const int  RET_MAX_EMIT = 8;
     // At the post already: not sent again. In units of the game (6 m);
     // until 0.7.1 this was 8 units (0.8 m) and an idle carrier standing
     // beside the post was sent to its centre again every round.
@@ -571,14 +702,17 @@ bool directBanned(const std::string& uid) {
 }
 
 // A load stayed with the carrier: remembered, and taken to a storage when
-// that carrier is free (planUnload). When it is an unload trip that failed,
+// that carrier is free (his next route). When it is an unload that failed,
 // the next one waits, and after HAUL_UNLOAD_MAX_FAILS the load is left for
 // the player.
-void noteStranded(const HaulPlan& p, int qty, const std::string& avoidUid) {
+// tried = false: the unload was never attempted (the route ended before
+// its drop) -- that is not a failed try and the load does not wait.
+void noteStranded(const HaulPlan& p, int qty, const std::string& avoidUid,
+                  bool tried = true) {
     if (qty <= 0 || !p.haulerHand.isValid()) {
         return;
     }
-    const int fails = p.unload ? p.unloadFails + 1 : 0;
+    const int fails = p.unload ? p.unloadFails + (tried ? 1 : 0) : 0;
     if (fails >= HAUL_UNLOAD_MAX_FAILS) {
         std::ostringstream s;
         s << "DESCARGA: " << fails << " tentativas de levar " << qty << "x \""
@@ -587,7 +721,8 @@ void noteStranded(const HaulPlan& p, int qty, const std::string& avoidUid) {
         diag::milestone(s.str());
         return;
     }
-    const unsigned long retryAt = p.unload ? g_round + HAUL_FAIL_COOLDOWN : 0;
+    const unsigned long retryAt =
+        (p.unload && tried) ? g_round + HAUL_FAIL_COOLDOWN : 0;
     for (size_t i = 0; i < g_stranded.size(); ++i) {
         if (g_stranded[i].h == p.haulerHand && g_stranded[i].sid == p.itemSid) {
             g_stranded[i].qty += qty;
@@ -688,6 +823,26 @@ void disableHauling() {
             g_plans[i] = HaulPlan();
         }
     }
+    for (int i = 0; i < ROUTE_MAX_ACTIVE; ++i) {
+        Route& r = g_routes[i];
+        if (!r.active) {
+            continue;
+        }
+        for (size_t k = 0; k < r.legs.size(); ++k) {
+            const RouteLeg& l = r.legs[k];
+            if (l.state == LEG_ABOARD && l.aboard > 0) {
+                diag::milestone("ROTA: encerrada pelo desligamento; a carga "
+                                "fica com \"" + r.carrierName
+                                + "\" (dentro de inventario; nada se perde).");
+                addNotice(NOTICE_CARGO_WITH, r.carrierName, l.itemName,
+                          l.aboard);
+            }
+            if (l.requestId != 0) {
+                g_book.tripReleased(l.requestId, g_round);
+            }
+        }
+        r = Route();
+    }
     g_res.clear();
     g_book.cancelAll(ls::domain::RR_TURNED_OFF, g_round);
     g_disabled = true;
@@ -696,8 +851,8 @@ void disableHauling() {
 // Cold reset (load, rollback, lifecycle): everything is derived again from
 // zero. An intention does not survive the world changing under it.
 void coldReset(const char* why) {
-    if (activePlanCount() > 0 || g_res.leaseCount() > 0
-        || !g_book.open().empty()) {
+    if (activePlanCount() > 0 || activeRouteCount() > 0
+        || g_res.leaseCount() > 0 || !g_book.open().empty()) {
         std::ostringstream s;
         s << "HAUL: reset frio (" << why << ") -- viagens, reservas e pedidos "
           << "descartados; tudo e lido de novo na proxima rodada.";
@@ -717,6 +872,11 @@ void coldReset(const char* why) {
     g_stranded.clear();
     g_drainNoRoomLogged.clear();
     g_still.clear();
+    for (int i = 0; i < ROUTE_MAX_ACTIVE; ++i) {
+        g_routes[i] = Route();
+    }
+    g_groundRetry.clear();
+    g_groundLogged.clear();
     // A one-shot click belongs to the world it was clicked in.
     core::runSwitchesMutable().haulOnce = false;
     publishView(false);
@@ -1317,6 +1477,66 @@ ScanBuilding* scanFind(BaseScan& scan, const std::string& uid) {
     return 0;
 }
 
+// Where what a request asks for is taken to: a storage MADE FOR the item
+// with room (the operator of the asker fetches from it by itself); first
+// the ones of the asker's own house (owner, 2026-12-06: the workshop keeps
+// "um pouco do que ele vai usar" in its own small storage; glossary:
+// Estacao da casa), then the nearest to who asked. With none: straight into
+// the station that asked (glossary: Entrega direta). Never a general
+// storage -- nobody would fetch the item there. 0 = nowhere now.
+ScanBuilding* pickRequestDest(BaseScan& scan, const ls::domain::Request& r,
+                              ScanBuilding* src, GameData* itemGD,
+                              bool& direct, bool& dstHome) {
+    Ogre::Vector3 dpos(static_cast<float>(r.x), static_cast<float>(r.y),
+                       static_cast<float>(r.z));
+    const std::string askerHouse = houseOfBuilding(r.ownerKey);
+    ScanBuilding* dst = 0;
+    dstHome = false;
+    double dstD2 = 0.0;
+    for (size_t i = 0; i < scan.buildings.size(); ++i) {
+        ScanBuilding& sb = scan.buildings[i];
+        if (!sb.storage || sb.broken || sb.inv == 0 || sb.uid == src->uid) {
+            continue;
+        }
+        if (!sb.inv->hasRoomForItem(itemGD)) {
+            continue;
+        }
+        if (!typedForItem(sb.inv, itemGD)) {
+            continue;   // a general storage
+        }
+        const double d2 = dist2(sb.pos, dpos);
+        const bool home = !askerHouse.empty()
+            && houseOfBuilding(sb.uid) == askerHouse;
+        bool better;
+        if (dst == 0) {
+            better = true;
+        } else if (home != dstHome) {
+            better = home;
+        } else {
+            better = d2 < dstD2;
+        }
+        if (better) {
+            dst = &sb;
+            dstHome = home;
+            dstD2 = d2;
+        }
+    }
+    direct = false;
+    if (dst == 0) {
+        ScanBuilding* asker = scanFind(scan, r.ownerKey);
+        const bool takes = asker != 0 && asker->inv != 0 && !asker->broken
+            && asker->uid != src->uid
+            && !directBanned(asker->uid)
+            && asker->inv->hasRoomForItem(itemGD);
+        if (ls::domain::inputDestination(false, takes)
+                == ls::domain::INPUT_DIRECT) {
+            dst = asker;
+            direct = true;
+        }
+    }
+    return dst;
+}
+
 // Result of trying to turn one READY request into a trip.
 enum DispatchResult {
     DISPATCH_STARTED = 0,
@@ -1338,69 +1558,15 @@ DispatchResult dispatchOne(PlayerInterface* pl, core::CoordMode mode,
     if (srcUnits <= 0) {
         return DISPATCH_SKIPPED;
     }
-    Ogre::Vector3 dpos(static_cast<float>(r.x), static_cast<float>(r.y),
-                       static_cast<float>(r.z));
-
-    // Destination: a storage MADE FOR the item with room (the operator of
-    // the asker fetches from it by itself); first the ones of the asker's
-    // own house (owner, 2026-12-06: the workshop keeps "um pouco do que ele
-    // vai usar" in its own small storage; glossary: Estacao da casa), then
-    // the nearest to who asked. With none: straight into the station that
-    // asked (glossary: Entrega direta). Never a general storage -- nobody
-    // would fetch the item there.
-    const std::string askerHouse = houseOfBuilding(r.ownerKey);
-    ScanBuilding* dst = 0;
-    int dstTier = 0;
-    bool dstHome = false;
-    double dstD2 = 0.0;
-    for (size_t i = 0; i < scan.buildings.size(); ++i) {
-        ScanBuilding& sb = scan.buildings[i];
-        if (!sb.storage || sb.broken || sb.inv == 0 || sb.uid == src->uid) {
-            continue;
-        }
-        if (!sb.inv->hasRoomForItem(itemGD)) {
-            continue;
-        }
-        if (!typedForItem(sb.inv, itemGD)) {
-            continue;   // a general storage
-        }
-        const int tier = 2;
-        const double d2 = dist2(sb.pos, dpos);
-        const bool home = !askerHouse.empty()
-            && houseOfBuilding(sb.uid) == askerHouse;
-        bool better;
-        if (dst == 0) {
-            better = true;
-        } else if (home != dstHome) {
-            better = home;
-        } else if (tier != dstTier) {
-            better = tier > dstTier;
-        } else {
-            better = d2 < dstD2;
-        }
-        if (better) {
-            dst = &sb;
-            dstTier = tier;
-            dstHome = home;
-            dstD2 = d2;
-        }
-    }
+    // Destination: a storage made for the item, else straight into the
+    // station that asked (pickRequestDest).
     bool direct = false;
-    if (dst == 0) {
-        ScanBuilding* asker = scanFind(scan, r.ownerKey);
-        const bool takes = asker != 0 && asker->inv != 0 && !asker->broken
-            && asker->uid != src->uid
-            && !directBanned(asker->uid)
-            && asker->inv->hasRoomForItem(itemGD);
-        if (ls::domain::inputDestination(false, takes)
-                == ls::domain::INPUT_DIRECT) {
-            dst = asker;
-            direct = true;
-        }
-    }
+    bool dstHome = false;
+    ScanBuilding* dst = pickRequestDest(scan, r, src, itemGD, direct, dstHome);
     if (dst == 0) {
         return DISPATCH_SKIPPED;
     }
+    const int dstTier = direct ? 0 : 2;
 
     // Carrier: idle first; then the one wearing a backpack (owner,
     // 2026-12-06: the carriers are "pessoas com MOCHILAS boas");
@@ -1656,10 +1822,11 @@ void checkBlockedProducers(BaseScan& scan) {
     }
 }
 
-// A free carrier for a trip that starts at `from`: idle first, then the
-// one with a backpack, then the nearest. 0 = nobody.
+// A free carrier for a walk that starts at `from`: idle first, then the
+// one with a backpack, then the nearest. 0 = nobody. skip: carriers (text
+// of the hand) already tried this round.
 Character* pickCarrier(PlayerInterface* pl, const Ogre::Vector3& from,
-                       Character* only) {
+                       Character* only, const std::set<std::string>* skip) {
     Character* best = 0;
     double bestScore = 0.0;
     lektor<Character*>& chars = pl->playerCharacters;
@@ -1675,7 +1842,11 @@ Character* pickCarrier(PlayerInterface* pl, const Ogre::Vector3& from,
         if (!porterAvailable(pl, c, false)) {
             continue;
         }
-        const std::string wrk = "worker:" + hand(c).toString();
+        const std::string ctext = hand(c).toString();
+        if (skip != 0 && skip->count(ctext) != 0) {
+            continue;
+        }
+        const std::string wrk = "worker:" + ctext;
         g_res.setPhysical(wrk, 1);
         if (g_res.available(wrk) <= 0) {
             continue;
@@ -1722,10 +1893,10 @@ ScanBuilding* pickStore(BaseScan& scan, GameData* gd, const std::string& sid,
             itemStorageHasRoom = true;
         }
         const std::string cap = "cap:" + st.uid;
-        g_res.setPhysical(cap, 1);
+        g_res.setPhysical(cap, STORE_MAX_TRIPS);
         if (g_res.available(cap) <= 0) {
             busy = true;
-            continue;   // another trip is on its way to it
+            continue;   // enough carriers are on their way to it
         }
         const double d2 = dist2(st.pos, from);
         if (dst == 0 || ls::domain::betterStore(tier, d2, dstTier, dstD2)) {
@@ -1746,124 +1917,842 @@ const char* storeTierText(int tier) {
     }
 }
 
-int freePlanSlot() {
-    for (int k = 0; k < HAUL_MAX_ACTIVE; ++k) {
-        if (!g_plans[k].active) {
+// ============================================================
+// Rota (glossary): one carrier, several jobs in one walk. The rules (which
+// jobs, which order) are domain::buildRoute; here they meet the game.
+// Only while the area acts. A trip the player has to approve stays the
+// single trip above (dispatchOne / processPlan).
+// ============================================================
+
+int freeRouteSlot() {
+    for (int k = 0; k < ROUTE_MAX_ACTIVE; ++k) {
+        if (!g_routes[k].active) {
             return k;
         }
     }
     return -1;
 }
 
-// A load that stayed with a carrier goes to a storage. Only while the area
-// acts. True when a trip started.
-bool planUnload(PlayerInterface* pl, core::CoordMode mode,
-                const core::WriteFence& fence, double now, BaseScan& scan) {
-    const int slot = freePlanSlot();
-    if (slot < 0) {
+//   Item::getItemWeightSingle()   Item.h:27
+double unitWeightIn(Inventory* inv, const std::string& sid) {
+    Item* st = findStackBySid(inv, sid);
+    return st != 0 ? static_cast<double>(st->getItemWeightSingle()) : 0.0;
+}
+
+// ---- Coleta do chao (glossary): loose items lying in the base. ----
+
+// Lying on the ground: in nobody's inventory and worn by nobody.
+//   InventoryItemBase::isInInventory  Item.h:68, isEquipped :78, quantity :80
+//   Item::isPhysical()                Item.h:137
+//   Item::getInventoryWeAreIn()       Item.h:186
+bool looseOnGround(Item* it) {
+    return it != 0 && !it->isInInventory && !it->isEquipped
+        && it->isPhysical() && it->quantity > 0 && it->data != 0
+        && !it->getInventoryWeAreIn().isValid();
+}
+
+// May the base take this loose item? Nobody's, or of the player's faction;
+// never what belongs to another faction (that is stealing).
+//   RootObjectBase::getFaction()            RootObjectBase.h:52
+//   InventoryItemBase::getProperOwner()     Item.h:58
+bool groundItemIsOurs(Item* it, Faction* mine) {
+    Faction* f = it->getFaction();
+    if (f != 0 && f != mine) {
         return false;
     }
-    for (size_t i = 0; i < g_stranded.size();) {
-        Stranded& x = g_stranded[i];
-        Character* c = x.h.isValid() ? x.h.getCharacter() : 0;
-        if (c == 0 || c->isDead() || !isCarrier(c)) {
-            g_stranded.erase(g_stranded.begin() + i);   // not the mod's now
-            continue;
+    const hand& po = it->getProperOwner();
+    if (po.isValid()) {
+        RootObjectBase* ob = po.getRootObjectBase();
+        if (ob == 0 || ob->getFaction() != mine) {
+            return false;
         }
-        Inventory* inv = c->getInventory();
-        Item* stack = findStackBySid(inv, x.sid);
-        const int has = countBySid(inv, x.sid);
-        if (stack == 0 || stack->data == 0 || has <= 0) {
-            g_stranded.erase(g_stranded.begin() + i);   // already unloaded
-            continue;
-        }
-        if (g_round < x.retryAt
-            || pickCarrier(pl, c->getPosition(), c) == 0) {
-            ++i;    // the last try failed, or he is busy now: later
-            continue;
-        }
-        int tier = 0;
-        bool itemRoom = false, busy = false;
-        ScanBuilding* dst = pickStore(scan, stack->data, x.sid,
-                                      c->getPosition(), x.avoidUid, tier,
-                                      itemRoom, busy);
-        if (dst == 0) {
-            // No other storage has room: next round the one that was
-            // avoided counts again.
-            x.avoidUid.clear();
-            ++i;
-            continue;
-        }
-        const int qty = has < x.qty ? has : x.qty;
-        ++g_seq;
-        std::ostringstream ow;
-        ow << "haul:" << g_seq;
-        const std::string owner = ow.str();
-        const std::string capRes = "cap:" + dst->uid;
-        const std::string wrkRes = "worker:" + hand(c).toString();
-        {
-            std::vector<ls::domain::ReservationRequest> reqs;
-            const double expiry = now + HAUL_LEASE_HOURS;
-            reqs.push_back(ls::domain::ReservationRequest(capRes, owner, 1, expiry));
-            reqs.push_back(ls::domain::ReservationRequest(wrkRes, owner, 1, expiry));
-            if (!g_res.acquireAtomic(reqs, now)) {
-                --g_seq;
-                ++i;
-                continue;
+    }
+    return true;
+}
+
+// A pick-up that did not happen: the item waits longer each time, and after
+// GROUND_MAX_FAILS it is left for the player.
+void groundFailed(const std::string& key) {
+    if (g_groundRetry.size() > 256) {
+        // Forget the waits that are over; what was left for the player
+        // stays remembered.
+        for (std::map<std::string, GroundMemo>::iterator it =
+                 g_groundRetry.begin(); it != g_groundRetry.end();) {
+            if (it->second.fails < GROUND_MAX_FAILS
+                && g_round >= it->second.retryAt) {
+                g_groundRetry.erase(it++);
+            } else {
+                ++it;
             }
         }
-        if (adapters::emitPreposition(mode, fence, c, dst->pos)
-                != adapters::EMIT_OK) {
-            g_res.releaseOwner(owner);
-            --g_seq;
-            ++i;
+        if (g_groundRetry.size() > 1024) {
+            g_groundRetry.clear();
+        }
+    }
+    GroundMemo& m = g_groundRetry[key];
+    ++m.fails;
+    m.retryAt = g_round
+        + HAUL_FAIL_COOLDOWN * static_cast<unsigned long>(m.fails);
+}
+
+// A carrier is already on his way to this loose item.
+bool groundOnRoute(const std::string& key) {
+    for (int i = 0; i < ROUTE_MAX_ACTIVE; ++i) {
+        const Route& r = g_routes[i];
+        if (!r.active) {
             continue;
         }
-        HaulPlan& p = g_plans[slot];
-        p = HaulPlan();
-        p.active = true;
-        p.phase = HP_GO_DST;
-        p.unload = true;
-        p.unloadFails = x.fails;
-        p.itemSid = x.sid;
-        p.itemName = x.itemName;
-        p.srcName = "(carga que ficou com o carregador)";
-        p.dstUid = dst->uid;    p.dstName = dst->name;
-        p.demandName = "descarga";
-        p.haulerHand = x.h;
-        p.haulerName = x.name;
-        p.dstX = dst->pos.x; p.dstY = dst->pos.y; p.dstZ = dst->pos.z;
-        p.batch = qty;
-        p.pickedUp = qty;
-        p.legStart = g_round;
-        p.seq = g_seq;
-        p.owner = owner;
-        std::ostringstream s;
-        s << "DESCARGA #" << g_seq << " PLANEJADA: \"" << x.name << "\" leva "
-          << qty << "x \"" << x.itemName << "\" que ficaram com ele ao "
-          << "deposito \"" << dst->name << "\" (" << storeTierText(tier)
-          << ").";
-        diag::milestone(s.str());
-        g_stranded.erase(g_stranded.begin() + i);
-        return true;
+        for (size_t k = r.at; k < r.stops.size(); ++k) {
+            if (r.stops[k].ground && r.stops[k].key == key) {
+                return true;
+            }
+        }
     }
     return false;
 }
 
-// Escoamento (glossary): the product standing in a producer, or the ore in
-// a vein, goes to a storage. Only while the area acts. True when a trip
-// started.
-bool planDrain(PlayerInterface* pl, core::CoordMode mode,
-               const core::WriteFence& fence, double now, BaseScan& scan,
-               bool throttle) {
-    const int slot = freePlanSlot();
-    if (slot < 0) {
+// ---- The end of a job and of a route ----
+
+// The request behind a job is told its trip failed (once).
+void legBookFailed(RouteLeg& l) {
+    if (l.requestId == 0) {
+        return;
+    }
+    const int id = l.requestId;
+    l.requestId = 0;
+    if (g_book.tripFailed(id, g_round)) {
+        std::ostringstream e;
+        e << "PEDIDO #" << id << " IMPOSSIVEL: "
+          << g_book.config().maxTripFailures << " viagens falharam seguidas ("
+          << l.itemName << " para " << l.demandName
+          << ") -- o mod desiste por um tempo.";
+        diag::milestone(e.str());
+    }
+}
+
+// A job that will not be done in this route. What is already with the
+// carrier stays his until the route ends (endRoute).
+void failLeg(const Route& r, RouteLeg& l, const std::string& why) {
+    l.state = LEG_FAILED;
+    legBookFailed(l);
+    if (l.kind == LEG_DRAIN) {
+        g_drainRetry[l.srcUid] = g_round + HAUL_FAIL_COOLDOWN;
+    }
+    std::ostringstream s;
+    s << "ROTA #" << r.seq << ": trabalho cancelado (" << why << "): "
+      << l.want << "x \"" << l.itemName << "\" de \"" << l.srcName
+      << "\" para \"" << l.dstName << "\".";
+    diag::milestone(s.str());
+}
+
+// A job given back with no penalty: nothing was wrong with it, this
+// carrier could not take it now.
+void releaseLeg(const Route& r, RouteLeg& l, const std::string& why) {
+    l.state = LEG_FAILED;
+    if (l.requestId != 0) {
+        g_book.tripReleased(l.requestId, g_round);
+        l.requestId = 0;
+    }
+    std::ostringstream s;
+    s << "ROTA #" << r.seq << ": trabalho devolvido a fila (" << why << "): "
+      << l.want << "x \"" << l.itemName << "\" de \"" << l.srcName
+      << "\" para \"" << l.dstName << "\".";
+    diag::milestone(s.str());
+}
+
+void strandLeg(const Route& r, const RouteLeg& l, int qty,
+               const std::string& avoidUid, bool tried) {
+    HaulPlan load;
+    load.haulerHand = r.carrier;
+    load.haulerName = r.carrierName;
+    load.itemSid = l.sid;
+    load.itemName = l.itemName;
+    load.unload = l.kind == LEG_UNLOAD;
+    load.unloadFails = l.unloadFails;
+    noteStranded(load, qty, avoidUid, tried);
+}
+
+// An end state frees everything. reason empty = every stop was visited.
+// fault: something went wrong at the stop the route was at -- the jobs of
+// that stop wait before they are tried again; every other job goes back
+// with no penalty.
+void endRoute(Route& r, const std::string& reason, bool fault) {
+    if (!r.owner.empty()) {
+        g_res.releaseOwner(r.owner);
+    }
+    Character* w = r.carrier.isValid() ? r.carrier.getCharacter() : 0;
+    const bool dead = w != 0 && w->isDead();
+    Inventory* inv = w != 0 ? w->getInventory() : 0;
+    int units = 0, drops = 0;
+    std::ostringstream cargo;
+    bool anyCargo = false;
+    // The route ends on a stop on the ground and the item is already with
+    // him (picked up since the last round): it is cargo of the route.
+    if (inv != 0 && r.at < r.stops.size() && r.stops[r.at].ground
+        && r.groundAsked && !r.stops[r.at].legs.empty()) {
+        RouteLeg& g = r.legs[static_cast<size_t>(r.stops[r.at].legs[0])];
+        const int has = countBySid(inv, g.sid);
+        if (g.state == LEG_WAITING && has > r.groundBefore) {
+            g.aboard = has - r.groundBefore;
+            g.state = LEG_ABOARD;
+            g_groundProven = true;
+        }
+    }
+    for (size_t i = 0; i < r.legs.size(); ++i) {
+        RouteLeg& l = r.legs[i];
+        units += l.delivered;
+        if (l.delivered > 0) {
+            ++drops;
+        }
+        if (l.state != LEG_WAITING && l.state != LEG_ABOARD) {
+            continue;
+        }
+        bool here = false;
+        if (r.at < r.stops.size()) {
+            const std::vector<int>& sl = r.stops[r.at].legs;
+            for (size_t k = 0; k < sl.size() && !here; ++k) {
+                here = sl[k] == static_cast<int>(i);
+            }
+        }
+        if (l.requestId != 0) {
+            if (fault && here) {
+                legBookFailed(l);
+            } else {
+                g_book.tripReleased(l.requestId, g_round);
+                l.requestId = 0;
+            }
+        }
+        if (fault && here && l.state == LEG_WAITING && l.kind == LEG_DRAIN) {
+            g_drainRetry[l.srcUid] = g_round + HAUL_FAIL_COOLDOWN;
+        }
+        if (l.state != LEG_ABOARD || l.aboard <= 0) {
+            continue;
+        }
+        int left = l.aboard;
+        if (inv != 0) {
+            const int has = countBySid(inv, l.sid);
+            if (left > has) {
+                left = has;
+            }
+        }
+        if (left <= 0) {
+            continue;
+        }
+        cargo << (anyCargo ? ", " : "") << left << "x \"" << l.itemName
+              << "\"";
+        anyCargo = true;
+        if (dead) {
+            addNotice(NOTICE_CARGO_ON_BODY, r.carrierName, l.itemName, left);
+        } else {
+            addNotice(NOTICE_CARGO_WITH, r.carrierName, l.itemName, left);
+            // A failed try of an unload only when its drop was tried.
+            const bool tried = !l.avoidUid.empty() || (fault && here);
+            strandLeg(r, l, left,
+                      !l.avoidUid.empty() ? l.avoidUid
+                          : (fault && here ? l.dstUid : std::string()),
+                      tried);
+        }
+    }
+    std::ostringstream s;
+    s << "ROTA #" << r.seq;
+    if (reason.empty()) {
+        s << " COMPLETA";
+    } else {
+        s << " ENCERRADA (" << reason << ")";
+    }
+    s << ": \"" << r.carrierName << "\" entregou " << units
+      << " unidade(s) em " << drops << " entrega(s)";
+    if (!reason.empty()) {
+        s << "; reservas liberadas; "
+          << (fault ? "o que estava na parada atual espera antes de tentar "
+                      "de novo, o resto volta para a fila."
+                    : "os trabalhos voltam para a fila sem espera.");
+    } else {
+        s << ".";
+    }
+    if (anyCargo) {
+        if (dead) {
+            Ogre::Vector3 bp = w->getPosition();
+            s << " CARGA EM RISCO: ele morreu com " << cargo.str()
+              << " -- recupere no corpo em (" << static_cast<int>(bp.x)
+              << ", " << static_cast<int>(bp.z) << ") antes que suma.";
+        } else {
+            s << " Ficaram com ele: " << cargo.str() << " -- o mod leva a "
+              << "um deposito quando ele estiver livre.";
+        }
+    }
+    diag::milestone(s.str());
+    r = Route();
+}
+
+// ---- Walking the stops ----
+
+bool stopHasWork(const Route& r, const RouteStopRt& s) {
+    if (s.pickup && r.full) {
+        return false;   // the jobs go back with no penalty when it ends
+    }
+    for (size_t k = 0; k < s.legs.size(); ++k) {
+        const RouteLeg& l = r.legs[static_cast<size_t>(s.legs[k])];
+        if (s.pickup ? l.state == LEG_WAITING
+                     : (l.state == LEG_ABOARD && l.aboard > 0
+                        && l.avoidUid.empty())) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// The stop on the ground the route is at: gives the game's own order to
+// pick the item up. False = this item cannot be picked up (the job is
+// marked failed; the caller goes on to the next stop).
+bool beginGround(core::CoordMode mode, const core::WriteFence& fence,
+                 Route& r, Character* w) {
+    RouteStopRt& s = r.stops[r.at];
+    RouteLeg& l = r.legs[static_cast<size_t>(s.legs[0])];
+    Item* it = s.itemHand.isValid() ? s.itemHand.getItem() : 0;
+    if (!looseOnGround(it)) {
+        failLeg(r, l, "o item nao esta mais no chao (alguem pegou antes)");
         return false;
     }
-    ScanBuilding* best = 0;
-    ScanBuilding* bestDst = 0;
-    int bestTier = 0, bestAvail = 0;
-    bool bestFull = false;
+    Inventory* inv = w->getInventory();
+    //   Inventory::hasRoomForItem(GameData*)   Inventory.h:170
+    if (inv == 0 || !inv->hasRoomForItem(it->data)) {
+        releaseLeg(r, l, "o carregador nao tem espaco no inventario para "
+                         "ele");
+        return false;
+    }
+    r.groundBefore = countBySid(inv, l.sid);
+    const Ogre::Vector3 ip = it->getPosition();
+    s.x = ip.x; s.y = ip.y; s.z = ip.z;
+    r.groundAsked =
+        adapters::emitPickup(mode, fence, w, it, ip) == adapters::EMIT_OK;
+    return true;
+}
+
+// Sends the carrier to the next stop that still has work; ends the route
+// when there is none.
+void goToStop(core::CoordMode mode, const core::WriteFence& fence, Route& r,
+              Character* w) {
+    for (int guard = 0; guard < ls::domain::ROUTE_MAX_STOPS + 2; ++guard) {
+        while (r.at < r.stops.size() && !stopHasWork(r, r.stops[r.at])) {
+            ++r.at;
+        }
+        if (r.at >= r.stops.size()) {
+            endRoute(r, std::string(), false);
+            return;
+        }
+        r.legStart = g_round;
+        r.legBest = -1.0;
+        r.legStall = 0;
+        r.reEmits = 0;
+        r.needEmit = false;
+        r.groundAsked = false;
+        RouteStopRt& s = r.stops[r.at];
+        if (!s.ground) {
+            r.needEmit = adapters::emitPreposition(
+                mode, fence, w, Ogre::Vector3(s.x, s.y, s.z))
+                != adapters::EMIT_OK;
+            return;
+        }
+        if (beginGround(mode, fence, r, w)) {
+            return;
+        }
+        ++r.at;
+    }
+    endRoute(r, std::string(), false);
+}
+
+bool atNextStop(const Route& r, Character* w) {
+    if (!r.active || r.at >= r.stops.size() || r.stops[r.at].ground) {
+        return false;
+    }
+    const RouteStopRt& s = r.stops[r.at];
+    return dist2(w->getPosition(), Ogre::Vector3(s.x, s.y, s.z))
+        <= ls::domain::HAUL_ARRIVE_UNITS * ls::domain::HAUL_ARRIVE_UNITS;
+}
+
+Building* stopBuilding(GameWorld* world, TownBase* town,
+                       const RouteStopRt& s) {
+    if (!s.handText.empty()) {
+        // A natural vein: the game's list of the town may not have it.
+        hand sh;
+        sh.fromString(s.handText);
+        Building* b = sh.getBuilding();
+        if (b != 0 && uidOf(b) == s.key) {
+            return b;
+        }
+    }
+    return buildingByUid(world, town, s.key);
+}
+
+// The carrier is at a stop on the ground: did the item arrive in his
+// inventory? True = the stop is over and he already stands at the next one.
+bool groundStep(core::CoordMode mode, const core::WriteFence& fence,
+                Route& r, Character* w) {
+    RouteStopRt& s = r.stops[r.at];
+    RouteLeg& l = r.legs[static_cast<size_t>(s.legs[0])];
+    Inventory* inv = w->getInventory();
+    const int has = countBySid(inv, l.sid);
+    if (r.groundAsked && has > r.groundBefore) {
+        l.aboard = has - r.groundBefore;
+        l.state = LEG_ABOARD;
+        g_groundProven = true;
+        g_groundRetry.erase(s.key);
+        std::ostringstream m;
+        m << "ROTA #" << r.seq << " parada " << (r.at + 1) << "/"
+          << r.stops.size() << " COLETA DO CHAO OK: \"" << r.carrierName
+          << "\" pegou " << l.aboard << "x \"" << l.itemName << "\" (tinha "
+          << r.groundBefore << ", tem " << has << ").";
+        diag::milestone(m.str());
+        r.obeyFrom = g_round + ROUTE_ORDER_GRACE;
+        ++r.at;
+        goToStop(mode, fence, r, w);
+        return atNextStop(r, w);
+    }
+    Item* it = s.itemHand.isValid() ? s.itemHand.getItem() : 0;
+    const unsigned long on = g_round - r.legStart;
+    const bool gone = !looseOnGround(it);
+    CharBody* body = w->getBody();
+    const bool idle = body != 0 && body->isIdle();
+    // The order was given again GROUND_MAX_REEMITS times and he still
+    // stands there: the game is not doing it. No use waiting the 2 minutes.
+    const bool ignored = r.groundAsked && idle && on >= 3 && (on % 3) == 0
+        && r.reEmits >= GROUND_MAX_REEMITS;
+    if (!gone && (ignored || on > GROUND_MAX_ROUNDS) && !idle
+        && dist2(w->getPosition(), it->getPosition())
+               > ls::domain::HAUL_NEAR_UNITS * ls::domain::HAUL_NEAR_UNITS) {
+        // Busy somewhere else, far from the item: something took him (an
+        // order of the player given and deselected between two rounds, or
+        // a goal of the game). Not the item's fault, and no order of the
+        // mod is put over what he is doing.
+        endRoute(r, "o carregador foi fazer outra coisa durante a coleta do "
+                    "chao (ordem sua?)", false);
+        return false;
+    }
+    if (gone || ignored || on > GROUND_MAX_ROUNDS) {
+        if (!gone) {
+            groundFailed(s.key);
+            // The pick-up order must not stay standing: he is told to stay
+            // where he is, and the next stop (if any) replaces that.
+            adapters::emitPreposition(mode, fence, w, w->getPosition());
+        }
+        failLeg(r, l, gone ? "o item nao esta mais no chao (alguem pegou "
+                             "antes)"
+                           : (ignored ? "o carregador recebeu a ordem de "
+                                        "pegar 3 vezes e ficou parado"
+                                      : "o carregador nao pegou o item em "
+                                        "2 minutos"));
+        r.obeyFrom = g_round + ROUTE_ORDER_GRACE;
+        ++r.at;
+        goToStop(mode, fence, r, w);
+        return atNextStop(r, w);
+    }
+    if (!r.groundAsked) {
+        // The order did not get through when the stop began.
+        r.groundBefore = has;
+        r.groundAsked = adapters::emitPickup(mode, fence, w, it,
+                                             it->getPosition())
+            == adapters::EMIT_OK;
+        return false;
+    }
+    // Standing still with the item still there: the order was lost (the
+    // game's own goals may have pulled him). Given again, twice at most.
+    if (on >= 3 && (on % 3) == 0 && idle
+        && r.reEmits < GROUND_MAX_REEMITS) {
+        if (adapters::emitPickup(mode, fence, w, it, it->getPosition())
+                == adapters::EMIT_OK) {
+            ++r.reEmits;
+        }
+    }
+    return false;
+}
+
+// One step of a route. True = a stop was finished and the carrier already
+// stands at the next one (it is done in this same round).
+bool routeStep(GameWorld* world, PlayerInterface* pl, TownBase* town,
+               core::CoordMode mode, const core::WriteFence& fence,
+               bool throttle, Route& r) {
+    Character* w = r.carrier.isValid() ? r.carrier.getCharacter() : 0;
+    if (w == 0 || !eligible(w)) {
+        endRoute(r, "carregador indisponivel (sumiu/KO/morto)", true);
+        return false;
+    }
+    if (r.at >= r.stops.size()) {
+        endRoute(r, std::string(), false);
+        return false;
+    }
+    // The authority of the player is sacred, in the middle of a route too.
+    // On a stop on the ground the carrier's action is the game's own
+    // pick-up order, which the mod cannot tell from one of the player:
+    // there, the sign is the player selecting him.
+    {
+        //   PlayerInterface::isObjectSelected(RootObject*)
+        //                                       PlayerInterface.h:151
+        //   PlayerInterface::selectedCharacter  PlayerInterface.h:190
+        bool selected = pl->isObjectSelected(w);
+        hand sel = pl->selectedCharacter;
+        if (sel.isValid() && sel.getCharacter() == w) {
+            selected = true;
+        }
+        if (r.stops[r.at].ground || g_round < r.obeyFrom) {
+            if (selected) {
+                endRoute(r, "cedida ao jogador (voce selecionou o "
+                            "carregador)", false);
+                return false;
+            }
+        } else {
+            CharBody* body = w->getBody();
+            Tasker* action = body != 0 ? body->getCurrentAction() : 0;
+            if (action != 0 && static_cast<int>(action->priority)
+                                   >= static_cast<int>(TP_OBEDIENCE)) {
+                endRoute(r, "cedida ao jogador (ordem direta sua)", false);
+                return false;
+            }
+        }
+    }
+    if (r.stops[r.at].ground) {
+        return groundStep(mode, fence, r, w);
+    }
+
+    RouteStopRt& s = r.stops[r.at];
+    const Ogre::Vector3 target(s.x, s.y, s.z);
+    if (r.needEmit
+        && adapters::emitPreposition(mode, fence, w, target)
+               == adapters::EMIT_OK) {
+        r.needEmit = false;
+    }
+    const double d2 = dist2(w->getPosition(), target);
+    if (d2 > ls::domain::HAUL_ARRIVE_UNITS * ls::domain::HAUL_ARRIVE_UNITS) {
+        if (r.legBest < 0.0 || d2 < r.legBest - HAUL_PROGRESS_EPS) {
+            r.legBest = d2;
+            r.legStall = 0;
+        } else {
+            ++r.legStall;
+        }
+    }
+    if (!ls::domain::tripArrived(d2, r.legStall)) {
+        const unsigned long onLeg = g_round - r.legStart;
+        if (r.legStall > HAUL_LEG_STALL_MAX) {
+            endRoute(r, "carregador travado a caminho de \"" + s.name
+                        + "\" (sem se aproximar; pathing sem rota)", true);
+            return false;
+        }
+        if (onLeg > HAUL_LEG_HARD_CAP) {
+            endRoute(r, "teto absoluto da caminhada ate \"" + s.name + "\"",
+                     true);
+            return false;
+        }
+        if (onLeg > 0 && (onLeg % HAUL_REEMIT_EVERY) == 0
+            && r.reEmits < HAUL_MAX_REEMITS) {
+            if (adapters::emitPreposition(mode, fence, w, target)
+                    == adapters::EMIT_OK) {
+                ++r.reEmits;
+            }
+        } else if (throttle) {
+            std::ostringstream m;
+            m << "ROTA #" << r.seq << " (parada " << (r.at + 1) << "/"
+              << r.stops.size() << ", rumo a \"" << s.name << "\"): dist2="
+              << d2 << " rodada-da-perna=" << onLeg << " travado="
+              << r.legStall;
+            diag::log(m.str());
+        }
+        return false;
+    }
+
+    // ---- Arrived. Every job of this stop, in this same round. ----
+    Building* b = stopBuilding(world, town, s);
+    UseableStuff* us = b != 0 ? b->getUseableStuff() : 0;
+    Inventory* binv = us != 0 ? us->getInventory() : 0;
+    Inventory* hinv = w->getInventory();
+    for (size_t k = 0; k < s.legs.size(); ++k) {
+        RouteLeg& l = r.legs[static_cast<size_t>(s.legs[k])];
+        if (s.pickup) {
+            if (l.state != LEG_WAITING) {
+                continue;
+            }
+            if (binv == 0 || hinv == 0) {
+                failLeg(r, l, "a fonte nao foi encontrada (o mundo mudou)");
+                continue;
+            }
+            const int srcBefore = countBySid(binv, l.sid);
+            const int haulBefore = countBySid(hinv, l.sid);
+            // The units were set aside for this job until now.
+            g_res.release("item:" + l.sid + "@" + s.key, r.owner);
+            if (srcBefore <= 0) {
+                failLeg(r, l, "a fonte esvaziou antes da coleta");
+                continue;
+            }
+            const int moved = scriptedTransfer(binv, hinv, l.sid, l.want, w);
+            const int srcAfter = countBySid(binv, l.sid);
+            const int haulAfter = countBySid(hinv, l.sid);
+            const int outSrc = srcBefore - srcAfter;
+            const int inHaul = haulAfter - haulBefore;
+            if (outSrc != inHaul) {
+                if (outSrc == 0 && inHaul > 0 && inHaul <= l.want * 2) {
+                    // A resource node that refills at once (a mod's tree):
+                    // gathering there is production work, not transport.
+                    g_regenSources.insert(s.key);
+                    std::ostringstream m;
+                    m << "ROTA #" << r.seq << ": fonte \"" << s.name
+                      << "\" e REGENERANTE (nao esvazia ao coletar) -- "
+                      << "riscada do transporte. A carga de " << inHaul
+                      << "x \"" << l.itemName << "\" segue para a entrega.";
+                    diag::milestone(m.str());
+                } else {
+                    std::ostringstream m;
+                    m << "ROTA CONSERVACAO VIOLADA na coleta em \"" << s.name
+                      << "\": fonte " << srcBefore << "->" << srcAfter
+                      << " (saiu " << outSrc << ") vs carregador "
+                      << haulBefore << "->" << haulAfter << " (entrou "
+                      << inHaul << "). CARREGADOR DESATIVADO nesta sessao; "
+                      << "TODAS as viagens e reservas liberadas.";
+                    diag::error(m.str());
+                    disableHauling();
+                    return false;
+                }
+            }
+            if (moved <= 0 || inHaul <= 0) {
+                if (srcAfter == srcBefore) {
+                    // The source is whole: it did not fit in the carrier
+                    // (the route counts weight, not the grid of the
+                    // inventory). Nobody's fault; he picks nothing more up
+                    // in this route and goes on to the drops.
+                    r.full = true;
+                    releaseLeg(r, l, "nao coube no carregador");
+                } else {
+                    failLeg(r, l, "a coleta nao moveu nada");
+                }
+                continue;
+            }
+            l.aboard = inHaul;
+            l.state = LEG_ABOARD;
+            std::ostringstream m;
+            m << "ROTA #" << r.seq << " parada " << (r.at + 1) << "/"
+              << r.stops.size() << " COLETA OK em \"" << s.name << "\": "
+              << inHaul << "x \"" << l.itemName << "\" (fonte " << srcBefore
+              << "->" << srcAfter << ", carregador " << haulBefore << "->"
+              << haulAfter << "); vai para \"" << l.dstName << "\".";
+            diag::milestone(m.str());
+            continue;
+        }
+
+        // A drop.
+        if (l.state != LEG_ABOARD || l.aboard <= 0 || !l.avoidUid.empty()) {
+            continue;
+        }
+        if (binv == 0 || hinv == 0) {
+            legBookFailed(l);
+            l.avoidUid = s.key;   // stays with him until the route ends
+            std::ostringstream m;
+            m << "ROTA #" << r.seq << ": destino \"" << s.name
+              << "\" nao foi encontrado (o mundo mudou); " << l.aboard
+              << "x \"" << l.itemName << "\" ficam com o carregador.";
+            diag::milestone(m.str());
+            continue;
+        }
+        const int haulBefore = countBySid(hinv, l.sid);
+        const int dstBefore = countBySid(binv, l.sid);
+        if (haulBefore <= 0) {
+            l.aboard = 0;
+            failLeg(r, l, "o carregador chegou sem a carga");
+            continue;
+        }
+        const int toDrop = haulBefore < l.aboard ? haulBefore : l.aboard;
+        const int moved = scriptedTransfer(hinv, binv, l.sid, toDrop, 0);
+        const int haulAfter = countBySid(hinv, l.sid);
+        const int dstAfter = countBySid(binv, l.sid);
+        const int outHaul = haulBefore - haulAfter;
+        int inDst = dstAfter - dstBefore;
+        if (l.direct && moved > 0 && moved == outHaul && inDst < outHaul) {
+            // Entrega direta: the station took the units and already
+            // counts part of them as input, not as items lying in it.
+            inDst = outHaul;
+        }
+        if (outHaul != inDst) {
+            std::ostringstream m;
+            m << "ROTA CONSERVACAO VIOLADA na entrega em \"" << s.name
+              << "\": carregador " << haulBefore << "->" << haulAfter
+              << " (saiu " << outHaul << ") vs destino " << dstBefore << "->"
+              << dstAfter << " (entrou " << inDst << "). CARREGADOR "
+              << "DESATIVADO nesta sessao; TODAS as viagens e reservas "
+              << "liberadas.";
+            diag::error(m.str());
+            disableHauling();
+            return false;
+        }
+        int left = l.aboard - outHaul;
+        if (left > haulAfter) {
+            left = haulAfter;
+        }
+        if (left < 0) {
+            left = 0;
+        }
+        l.aboard = left;
+        std::ostringstream m;
+        m << "ROTA #" << r.seq << " parada " << (r.at + 1) << "/"
+          << r.stops.size();
+        if (inDst > 0) {
+            l.delivered += inDst;
+            core::addCounter(core::COUNTER_DELIVERIES, 1);
+            core::addCounter(core::COUNTER_ITEMS_DELIVERED, inDst);
+            if (l.requestId != 0) {
+                g_book.tripDelivered(l.requestId, inDst, g_round);
+                l.requestId = 0;
+            }
+            m << " ENTREGA OK em \"" << s.name << "\": " << inDst << "x \""
+              << l.itemName << "\" (destino " << dstBefore << "->"
+              << dstAfter << (l.direct ? ", entrega direta" : "") << "). ";
+            if (l.kind == LEG_DRAIN) {
+                m << "Escoamento de \"" << l.srcName << "\".";
+            } else if (l.kind == LEG_UNLOAD) {
+                m << "Era carga que tinha ficado com o carregador.";
+            } else if (l.kind == LEG_GROUND) {
+                m << "Veio do chao.";
+            } else {
+                m << "Quem pediu: \"" << l.demandName << "\".";
+            }
+        } else {
+            legBookFailed(l);
+            if (l.direct) {
+                g_noDirect[s.key] = g_round + HAUL_NO_DIRECT_ROUNDS;
+            }
+            if (l.kind == LEG_DRAIN) {
+                g_drainRetry[l.srcUid] = g_round + HAUL_FAIL_COOLDOWN;
+            }
+            m << " FALHA na entrega: \"" << s.name << "\" recusou "
+              << toDrop << "x \"" << l.itemName << "\""
+              << (l.direct ? " (a estacao nao aceitou o item direto do "
+                             "carregador: nao tento de novo nela por uns 10 "
+                             "minutos)."
+                           : " (encheu no caminho?).");
+        }
+        if (left > 0) {
+            l.avoidUid = s.key;   // stays with him until the route ends
+            m << " | " << left << " unidade(s) ficam com o carregador.";
+        } else {
+            l.state = LEG_DONE;
+        }
+        diag::milestone(m.str());
+    }
+    if (!s.pickup) {
+        // Done here: other carriers may come to this place now.
+        g_res.release("cap:" + s.key, r.owner);
+    }
+    ++r.at;
+    goToStop(mode, fence, r, w);
+    return atNextStop(r, w);
+}
+
+void processRoute(GameWorld* world, PlayerInterface* pl, TownBase* town,
+                  core::CoordMode mode, const core::WriteFence& fence,
+                  bool throttle, Route& r) {
+    for (int guard = 0; guard < ls::domain::ROUTE_MAX_STOPS + 2; ++guard) {
+        if (!r.active || g_disabled) {
+            return;
+        }
+        if (!routeStep(world, pl, town, mode, fence, throttle, r)) {
+            return;
+        }
+    }
+}
+
+// ---- The jobs there are to do (read once per round) ----
+
+struct PoolJob {
+    int           kind;        // LegKind
+    int           priority;    // domain::RoutePriority
+    std::string   sid, itemName;
+    ScanBuilding* src;         // 0: the ground, or cargo he already has
+    ScanBuilding* dst;
+    hand          itemHand;    // of a loose item
+    std::string   itemKey;     // the text of that hand
+    Ogre::Vector3 pickPos;
+    bool          direct, full;
+    int           requestId;
+    std::string   demandName;
+    int           units;
+    double        unitWeight;
+    int           tier;        // of the storage it goes to
+    int           unloadFails;
+    int           strandedIndex;   // of a LEG_UNLOAD: into g_stranded
+    PoolJob() : kind(LEG_REQUEST), priority(0), src(0), dst(0),
+                pickPos(0.0f, 0.0f, 0.0f), direct(false), full(false),
+                requestId(0), units(0), unitWeight(0.0), tier(0),
+                unloadFails(0), strandedIndex(-1) {}
+};
+
+// Requests the chain says a trip can serve now.
+void collectRequestJobs(BaseScan& scan, std::vector<PoolJob>& pool,
+                        std::map<std::string, int>& claimed) {
+    const std::vector<ls::domain::Request>& open = g_book.open();
+    for (size_t i = 0; i < open.size(); ++i) {
+        const ls::domain::Request& r = open[i];
+        if (r.state != ls::domain::RQ_READY) {
+            continue;
+        }
+        core::keepHaul(ls::domain::requestKey(r.ownerKey, r.itemKey));
+        ScanBuilding* src = scanFind(scan, r.sourceKey);
+        std::map<std::string, GameData*>::iterator g =
+            scan.itemGD.find(r.itemKey);
+        if (src == 0 || src->inv == 0 || g == scan.itemGD.end()
+            || g->second == 0) {
+            continue;
+        }
+        std::map<std::string, int>::iterator u = src->units.find(r.itemKey);
+        const int srcUnits = u != src->units.end() ? u->second : 0;
+        if (srcUnits <= 0) {
+            continue;
+        }
+        bool direct = false, home = false;
+        ScanBuilding* dst = pickRequestDest(scan, r, src, g->second, direct,
+                                            home);
+        if (dst == 0) {
+            continue;
+        }
+        const std::string capRes = "cap:" + dst->uid;
+        g_res.setPhysical(capRes, direct ? 1 : STORE_MAX_TRIPS);
+        if (g_res.available(capRes) <= 0) {
+            continue;   // carriers are already on their way to it
+        }
+        const std::string itemRes = "item:" + r.itemKey + "@" + src->uid;
+        g_res.setPhysical(itemRes, srcUnits);
+        int units = g_res.available(itemRes) - claimed[itemRes];
+        if (r.plannedQty > 0 && units > r.plannedQty) {
+            units = r.plannedQty;
+        }
+        if (units > HAUL_BATCH_MAX) {
+            units = HAUL_BATCH_MAX;
+        }
+        if (direct && r.quantity > 0 && units > r.quantity) {
+            units = r.quantity;   // a station holds what it asked for
+        }
+        if (units <= 0) {
+            continue;
+        }
+        claimed[itemRes] += units;
+        PoolJob j;
+        j.kind = LEG_REQUEST;
+        j.priority = r.priority >= ls::domain::RQ_PRIORITY_CRITICAL
+            ? ls::domain::ROUTE_PRIO_CRITICAL : ls::domain::ROUTE_PRIO_REQUEST;
+        j.sid = r.itemKey;
+        j.itemName = r.itemName;
+        j.src = src;
+        j.dst = dst;
+        j.pickPos = src->pos;
+        j.direct = direct;
+        j.requestId = r.id;
+        j.demandName = r.ownerName;
+        j.units = units;
+        j.unitWeight = unitWeightIn(src->inv, r.itemKey);
+        j.tier = ls::domain::STORE_FOR_ITEM;
+        pool.push_back(j);
+    }
+}
+
+// Escoamento (glossary): the product standing in a producer, or the ore in
+// a vein, goes to a storage.
+void collectDrainJobs(BaseScan& scan, std::vector<PoolJob>& pool,
+                      std::map<std::string, int>& claimed) {
     int noRoom = 0;
     std::string noRoomExample;
     for (size_t i = 0; i < scan.buildings.size(); ++i) {
@@ -1882,19 +2771,20 @@ bool planDrain(PlayerInterface* pl, core::CoordMode mode,
             }
             g_drainRetry.erase(rt);
         }
-        GameData* gd = scan.itemGD[sb.productSid];
-        if (gd == 0) {
+        std::map<std::string, GameData*>::iterator g =
+            scan.itemGD.find(sb.productSid);
+        if (g == scan.itemGD.end() || g->second == 0) {
             continue;
         }
         const std::string itemRes = "item:" + sb.productSid + "@" + sb.uid;
         g_res.setPhysical(itemRes, sb.productUnits);
-        const int avail = g_res.available(itemRes);
+        const int avail = g_res.available(itemRes) - claimed[itemRes];
         if (avail <= 0) {
-            continue;   // a trip is already taking it
+            continue;   // a carrier is already taking it
         }
         int tier = 0;
         bool itemRoom = false, busy = false;
-        ScanBuilding* dst = pickStore(scan, gd, sb.productSid, sb.pos,
+        ScanBuilding* dst = pickStore(scan, g->second, sb.productSid, sb.pos,
                                       std::string(), tier, itemRoom, busy);
         // "Full" only after it stayed full for a few rounds: with a storage
         // made for the product the operator empties it by itself.
@@ -1907,7 +2797,7 @@ bool planDrain(PlayerInterface* pl, core::CoordMode mode,
         }
         if (dst == 0) {
             if (busy) {
-                continue;   // room there is; a trip is going to it
+                continue;   // room there is; carriers are going to it
             }
             if (noRoom++ == 0) {
                 noRoomExample = "\"" + sb.productName + "\" em \"" + sb.name
@@ -1915,102 +2805,555 @@ bool planDrain(PlayerInterface* pl, core::CoordMode mode,
             }
             continue;
         }
-        if (best == 0 || (full != bestFull ? full : avail > bestAvail)) {
-            best = &sb;
-            bestDst = dst;
-            bestTier = tier;
-            bestAvail = avail;
-            bestFull = full;
+        int units = avail;
+        if (units > ls::domain::DRAIN_BATCH_MAX) {
+            units = ls::domain::DRAIN_BATCH_MAX;
+        }
+        claimed[itemRes] += units;
+        PoolJob j;
+        j.kind = LEG_DRAIN;
+        j.priority = full ? ls::domain::ROUTE_PRIO_REQUEST
+                          : ls::domain::ROUTE_PRIO_DRAIN;
+        j.sid = sb.productSid;
+        j.itemName = sb.productName;
+        j.src = &sb;
+        j.dst = dst;
+        j.pickPos = sb.pos;
+        j.full = full;
+        j.demandName = "escoamento";
+        j.units = units;
+        j.unitWeight = unitWeightIn(sb.inv, sb.productSid);
+        j.tier = tier;
+        pool.push_back(j);
+    }
+    std::ostringstream s;
+    if (noRoom > 0) {
+        s << "ESCOAR: " << noRoom << " lugar(es) com produto parado e "
+          << "NENHUM deposito com espaco para ele (ex.: " << noRoomExample
+          << ") -- construa um deposito geral ou o deposito do item.";
+    }
+    if (s.str() != g_drainNoRoomLogged) {
+        g_drainNoRoomLogged = s.str();
+        if (!g_drainNoRoomLogged.empty()) {
+            diag::milestone(g_drainNoRoomLogged);
         }
     }
+}
+
+// Coleta do chao (glossary): loose items of the base that have a storage
+// to go to. Only plain items: a weapon or a piece of armour on the ground
+// is not told apart from the carrier's own once it is in his inventory.
+//   GameWorld::getObjectsWithinSphere(..., itemType, ...)   GameWorld.h:119
+void collectGroundJobs(GameWorld* world, TownBase* town, BaseScan& scan,
+                       Faction* mine, std::vector<PoolJob>& pool) {
+    if (mine == 0) {
+        return;
+    }
+    Ogre::Vector3 center = town->getPosition();
+    float radius = LS_M0_RADIUS;
     {
-        std::ostringstream s;
-        if (noRoom > 0) {
-            s << "ESCOAR: " << noRoom << " lugar(es) com produto parado e "
-              << "NENHUM deposito com espaco para ele (ex.: " << noRoomExample
-              << ") -- construa um deposito geral ou o deposito do item.";
+        const float tr = town->getRadius();
+        if (tr > radius) {
+            radius = tr;
         }
-        if (s.str() != g_drainNoRoomLogged) {
-            g_drainNoRoomLogged = s.str();
-            if (!g_drainNoRoomLogged.empty()) {
-                diag::milestone(g_drainNoRoomLogged);
+    }
+    int loose = 0, notOurs = 0, noStore = 0, waiting = 0, givenUp = 0;
+    int onRoute = 0, offered = 0, noIdentity = 0, gameSaysGround = 0;
+    std::string example;
+    // The storage for an item is looked for once per round, not per stack.
+    std::map<std::string, ScanBuilding*> storeOf;
+    std::map<std::string, int> tierOf;
+    lektor<RootObject*> res;
+    world->getObjectsWithinSphere(res, center, radius, ITEM, GROUND_SCAN_MAX,
+                                  0);
+    for (uint32_t i = 0; i < res.size(); ++i) {
+        RootObject* o = res[i];
+        if (o == 0 || o->getDataType() != ITEM) {
+            continue;
+        }
+        Item* it = static_cast<Item*>(o);
+        if (!looseOnGround(it)) {
+            continue;
+        }
+        const std::string sid = sidOf(it);
+        if (sid.empty()) {
+            continue;
+        }
+        ++loose;
+        //   InventoryItemBase::onGround()   Item.h:56 -- the game's own
+        //   answer, logged beside the mod's to compare in the first test.
+        if (it->onGround()) {
+            ++gameSaysGround;
+        }
+        if (example.empty()) {
+            std::ostringstream e;
+            e << it->quantity << "x \"" << it->data->name << "\"";
+            example = e.str();
+        }
+        if (!groundItemIsOurs(it, mine)) {
+            ++notOurs;
+            continue;
+        }
+        const hand ih = it->getHandle();
+        // The route finds the item again by its hand: one that does not
+        // lead back to the item cannot be a stop.
+        if (!ih.isValid() || ih.getItem() != it) {
+            ++noIdentity;
+            continue;
+        }
+        const std::string key = ih.toString();
+        std::map<std::string, GroundMemo>::iterator rt =
+            g_groundRetry.find(key);
+        if (rt != g_groundRetry.end()) {
+            if (rt->second.fails >= GROUND_MAX_FAILS) {
+                ++givenUp;
+                continue;
+            }
+            if (g_round < rt->second.retryAt) {
+                ++waiting;
+                continue;
             }
         }
-    }
-    if (best == 0) {
-        return false;
-    }
-    Character* carrier = pickCarrier(pl, best->pos, 0);
-    if (carrier == 0) {
-        if (throttle) {
-            std::ostringstream s;
-            s << "ESCOAR: " << bestAvail << "x \"" << best->productName
-              << "\" parado(s) em \"" << best->name << "\" e nenhum "
-              << "carregador livre agora.";
-            diag::log(s.str());
+        if (groundOnRoute(key)) {
+            ++onRoute;
+            continue;
         }
+        if (offered >= GROUND_POOL_MAX) {
+            continue;
+        }
+        std::map<std::string, ScanBuilding*>::iterator so = storeOf.find(sid);
+        if (so == storeOf.end()) {
+            int tier = 0;
+            bool itemRoom = false, busy = false;
+            ScanBuilding* dst = pickStore(scan, it->data, sid,
+                                          it->getPosition(), std::string(),
+                                          tier, itemRoom, busy);
+            storeOf[sid] = dst;
+            tierOf[sid] = dst != 0 ? tier : (busy ? -1 : 0);
+            so = storeOf.find(sid);
+        }
+        if (so->second == 0) {
+            if (tierOf[sid] == 0) {
+                ++noStore;
+            }
+            continue;
+        }
+        PoolJob j;
+        j.kind = LEG_GROUND;
+        j.priority = ls::domain::ROUTE_PRIO_GROUND;
+        j.sid = sid;
+        j.itemName = it->data->name;
+        j.dst = so->second;
+        j.itemHand = ih;
+        j.itemKey = key;
+        j.pickPos = it->getPosition();
+        j.demandName = "chao";
+        j.units = it->quantity;
+        j.unitWeight = static_cast<double>(it->getItemWeightSingle());
+        j.tier = tierOf[sid];
+        pool.push_back(j);
+        ++offered;
+    }
+    if (res.stuff != 0) {
+        free(res.stuff);
+        res.stuff = 0;
+        res.count = 0;
+        res.maxSize = 0;
+    }
+    std::ostringstream s;
+    if (loose > 0) {
+        s << "CHAO: " << loose << " item(ns) solto(s) na base (ex.: "
+          << example << "); de outra faccao (nao pego)=" << notOurs
+          << ", sem deposito com espaco=" << noStore
+          << ", esperando para tentar de novo=" << waiting
+          << ", deixados para voce (" << GROUND_MAX_FAILS
+          << " tentativas falharam)=" << givenUp
+          << ", com um carregador a caminho=" << onRoute
+          << ", sem identidade que o mod consiga seguir=" << noIdentity
+          << "; o jogo diz 'no chao' para " << gameSaysGround << " deles"
+          << (g_groundProven ? "." : "; a ordem de pegar ainda nao foi "
+                                     "provada nesta sessao: um item por "
+                                     "rota, e so sem pedido esperando.");
+    }
+    if (s.str() != g_groundLogged) {
+        g_groundLogged = s.str();
+        if (!g_groundLogged.empty()) {
+            diag::milestone(g_groundLogged);
+        }
+    }
+}
+
+// Loads the mod no longer has to care about: the carrier is gone, changed
+// role, or does not have the item any more.
+void pruneStranded() {
+    for (size_t i = 0; i < g_stranded.size();) {
+        Stranded& x = g_stranded[i];
+        Character* c = x.h.isValid() ? x.h.getCharacter() : 0;
+        if (c == 0 || c->isDead() || !isCarrier(c)
+            || countBySid(c->getInventory(), x.sid) <= 0) {
+            g_stranded.erase(g_stranded.begin() + i);
+            continue;
+        }
+        ++i;
+    }
+}
+
+// Starts the route of one carrier out of the pool. True when it started;
+// the jobs it took leave the pool.
+bool startRoute(core::CoordMode mode, const core::WriteFence& fence,
+                double now, BaseScan& scan, int slot, Character* c,
+                std::vector<PoolJob>& pool) {
+    const hand ch = hand(c);
+    const Ogre::Vector3 cpos = c->getPosition();
+    Inventory* cinv = c->getInventory();
+    if (cinv == 0) {
         return false;
     }
-    int batch = bestAvail;
-    if (batch > ls::domain::DRAIN_BATCH_MAX) {
-        batch = ls::domain::DRAIN_BATCH_MAX;
+    // His jobs: the loads that stayed with him, then the shared ones.
+    std::vector<PoolJob> jobs;
+    std::vector<int> origin;   // index into the pool; -1 = his own load
+    for (size_t i = 0; i < g_stranded.size(); ++i) {
+        Stranded& x = g_stranded[i];
+        if (!(x.h == ch) || g_round < x.retryAt) {
+            continue;
+        }
+        Item* stack = findStackBySid(cinv, x.sid);
+        const int has = countBySid(cinv, x.sid);
+        if (stack == 0 || stack->data == 0 || has <= 0) {
+            continue;
+        }
+        int tier = 0;
+        bool itemRoom = false, busy = false;
+        ScanBuilding* dst = pickStore(scan, stack->data, x.sid, cpos,
+                                      x.avoidUid, tier, itemRoom, busy);
+        if (dst == 0) {
+            // No other storage has room: next round the one that was
+            // avoided counts again.
+            x.avoidUid.clear();
+            continue;
+        }
+        PoolJob j;
+        j.kind = LEG_UNLOAD;
+        j.priority = ls::domain::ROUTE_PRIO_REQUEST;
+        j.sid = x.sid;
+        j.itemName = x.itemName;
+        j.dst = dst;
+        j.pickPos = cpos;
+        j.demandName = "descarga";
+        j.units = has < x.qty ? has : x.qty;
+        j.tier = tier;
+        j.unloadFails = x.fails;
+        j.strandedIndex = static_cast<int>(i);
+        jobs.push_back(j);
+        origin.push_back(-1);
     }
+    bool requestWaiting = false;
+    for (size_t i = 0; i < pool.size(); ++i) {
+        requestWaiting = requestWaiting
+            || (pool[i].units > 0 && pool[i].kind == LEG_REQUEST);
+    }
+    int groundTaken = 0;
+    for (size_t i = 0; i < pool.size(); ++i) {
+        if (pool[i].units <= 0 || pool[i].dst == 0) {
+            continue;
+        }
+        if (g_res.available("cap:" + pool[i].dst->uid) <= 0) {
+            continue;   // routes started this round filled the way to it
+        }
+        if (pool[i].kind == LEG_GROUND) {
+            if (!g_groundProven && (requestWaiting || groundTaken >= 1)) {
+                continue;
+            }
+            Item* it = pool[i].itemHand.getItem();
+            if (it == 0 || it->data == 0
+                || !cinv->hasRoomForItem(it->data)) {
+                continue;   // no room in THIS carrier for it
+            }
+            ++groundTaken;
+        }
+        jobs.push_back(pool[i]);
+        origin.push_back(static_cast<int>(i));
+    }
+    if (jobs.empty()) {
+        return false;
+    }
+
+    std::vector<ls::domain::RouteJob> dj(jobs.size());
+    for (size_t i = 0; i < jobs.size(); ++i) {
+        const PoolJob& j = jobs[i];
+        ls::domain::RouteJob& d = dj[i];
+        d.priority = j.priority;
+        d.onBoard = j.kind == LEG_UNLOAD;
+        if (j.kind == LEG_GROUND) {
+            // The game picks the whole stack up: one unit that weighs it all.
+            d.pickKey = "g:" + j.itemKey;
+            d.units = 1;
+            d.unitWeight = j.unitWeight * static_cast<double>(j.units);
+        } else {
+            d.pickKey = j.src != 0 ? j.src->uid : std::string();
+            d.units = j.units;
+            d.unitWeight = j.unitWeight;
+        }
+        d.px = j.pickPos.x; d.py = j.pickPos.y; d.pz = j.pickPos.z;
+        d.dropKey = j.dst->uid;
+        d.dx = j.dst->pos.x; d.dy = j.dst->pos.y; d.dz = j.dst->pos.z;
+    }
+    ls::domain::RouteLimits limits;
+    {
+        // REQ-LOG-004: never past the safe share of what he can carry.
+        double carryMax = 0.0;
+        CharStats* st = c->getStats();
+        if (st != 0) {
+            carryMax = st->getStat(_MaxCarryWeight, false);
+        }
+        if (carryMax > 0.0) {
+            double room = carryMax * HAUL_MAX_LOAD_RATIO
+                - c->getTotalCarryWeight();
+            limits.freeWeight = room > 0.0 ? room : 0.0;
+        } else {
+            // What he can carry is not known: one job, as a single trip.
+            limits.maxJobs = 1;
+        }
+    }
+    const ls::domain::RoutePlan plan =
+        ls::domain::buildRoute(cpos.x, cpos.y, cpos.z, dj, limits);
+    if (plan.empty()) {
+        return false;
+    }
+
+    // Reservations: the carrier, the units of every pickup, and one place
+    // on the way to every drop. (A loose item is kept apart by
+    // groundOnRoute.)
     ++g_seq;
     std::ostringstream ow;
-    ow << "haul:" << g_seq;
+    ow << "route:" << g_seq;
     const std::string owner = ow.str();
-    const std::string itemRes = "item:" + best->productSid + "@" + best->uid;
-    const std::string capRes = "cap:" + bestDst->uid;
-    const std::string wrkRes = "worker:" + hand(carrier).toString();
+    const std::string wrkRes = "worker:" + ch.toString();
     {
+        std::map<std::string, int> want;
+        g_res.setPhysical(wrkRes, 1);
+        want[wrkRes] = 1;
+        for (size_t i = 0; i < jobs.size(); ++i) {
+            if (plan.units[i] <= 0) {
+                continue;
+            }
+            const PoolJob& j = jobs[i];
+            if (j.kind != LEG_GROUND && j.src != 0) {
+                want["item:" + j.sid + "@" + j.src->uid] += plan.units[i];
+            }
+            want["cap:" + j.dst->uid] = 1;
+        }
         std::vector<ls::domain::ReservationRequest> reqs;
         const double expiry = now + HAUL_LEASE_HOURS;
-        reqs.push_back(ls::domain::ReservationRequest(itemRes, owner, batch, expiry));
-        reqs.push_back(ls::domain::ReservationRequest(capRes, owner, 1, expiry));
-        reqs.push_back(ls::domain::ReservationRequest(wrkRes, owner, 1, expiry));
+        for (std::map<std::string, int>::iterator q = want.begin();
+             q != want.end(); ++q) {
+            reqs.push_back(ls::domain::ReservationRequest(
+                q->first, owner, q->second, expiry));
+        }
         if (!g_res.acquireAtomic(reqs, now)) {
             --g_seq;
             return false;
         }
     }
-    if (adapters::emitPreposition(mode, fence, carrier, best->pos)
-            != adapters::EMIT_OK) {
-        g_res.releaseOwner(owner);
-        --g_seq;
-        return false;
+
+    Route& r = g_routes[slot];
+    r = Route();
+    r.active = true;
+    r.seq = g_seq;
+    r.carrier = ch;
+    r.carrierName = c->getName();
+    r.owner = owner;
+    std::vector<int> legOf(jobs.size(), -1);
+    std::vector<int> strandedTaken;
+    for (size_t i = 0; i < jobs.size(); ++i) {
+        if (plan.units[i] <= 0) {
+            continue;
+        }
+        const PoolJob& j = jobs[i];
+        RouteLeg l;
+        l.kind = j.kind;
+        l.state = j.kind == LEG_UNLOAD ? LEG_ABOARD : LEG_WAITING;
+        l.sid = j.sid;
+        l.itemName = j.itemName;
+        if (j.src != 0) {
+            l.srcUid = j.src->uid;
+            l.srcName = j.src->name;
+        } else {
+            l.srcName = j.kind == LEG_GROUND ? "o chao" : "o carregador";
+        }
+        l.dstUid = j.dst->uid;
+        l.dstName = j.dst->name;
+        l.direct = j.direct;
+        l.want = j.kind == LEG_GROUND ? j.units : plan.units[i];
+        l.aboard = j.kind == LEG_UNLOAD ? l.want : 0;
+        l.requestId = j.requestId;
+        l.demandName = j.demandName;
+        l.unloadFails = j.unloadFails;
+        legOf[i] = static_cast<int>(r.legs.size());
+        r.legs.push_back(l);
+        // What was taken leaves the pool. A request goes whole to one
+        // carrier (the book follows one trip per request); what is left of
+        // a producer's product may go with another carrier.
+        if (origin[i] >= 0) {
+            PoolJob& p = pool[static_cast<size_t>(origin[i])];
+            p.units = j.kind == LEG_DRAIN ? p.units - plan.units[i] : 0;
+        } else {
+            strandedTaken.push_back(j.strandedIndex);
+        }
     }
-    const std::string carrierName = carrier->getName();
-    HaulPlan& p = g_plans[slot];
-    p = HaulPlan();
-    p.active = true;
-    p.phase = HP_GO_SRC;
-    p.drain = true;
-    p.itemSid = best->productSid;
-    p.itemName = best->productName;
-    p.srcUid = best->uid;       p.srcName = best->name;
-    p.srcHand = best->handText;
-    p.dstUid = bestDst->uid;    p.dstName = bestDst->name;
-    p.demandUid = best->uid;
-    p.demandName = "escoamento";
-    p.haulerHand = hand(carrier);
-    p.haulerName = carrierName;
-    p.srcX = best->pos.x; p.srcY = best->pos.y; p.srcZ = best->pos.z;
-    p.dstX = bestDst->pos.x; p.dstY = bestDst->pos.y; p.dstZ = bestDst->pos.z;
-    p.batch = batch;
-    p.legStart = g_round;
-    p.seq = g_seq;
-    p.owner = owner;
-    std::ostringstream s;
-    s << "ESCOAR #" << g_seq << " PLANEJADO: " << batch << "x \""
-      << best->productName << "\" de \"" << best->name << "\" ("
-      << bestAvail << " la" << (bestFull ? ", parada por estar cheia" : "")
-      << (best->outside ? ", veio fora da base" : "") << ") -> deposito \""
-      << bestDst->name << "\" (" << storeTierText(bestTier)
-      << ") | carregador: \"" << carrierName << "\" ("
-      << (carrier->hasABackpackOn() != 0 ? "com mochila" : "sem mochila")
-      << "); a caminho.";
-    diag::milestone(s.str());
+    for (size_t si = 0; si < plan.stops.size(); ++si) {
+        const ls::domain::RouteStop& ps = plan.stops[si];
+        RouteStopRt s;
+        s.pickup = ps.pickup;
+        for (size_t k = 0; k < ps.jobs.size(); ++k) {
+            const size_t ji = static_cast<size_t>(ps.jobs[k]);
+            if (ji >= jobs.size() || legOf[ji] < 0) {
+                continue;
+            }
+            const PoolJob& j = jobs[ji];
+            if (s.legs.empty()) {
+                if (ps.pickup && j.kind == LEG_GROUND) {
+                    s.ground = true;
+                    s.key = j.itemKey;
+                    s.name = j.itemName;
+                    s.itemHand = j.itemHand;
+                    s.x = j.pickPos.x; s.y = j.pickPos.y; s.z = j.pickPos.z;
+                } else {
+                    const ScanBuilding* at = ps.pickup ? j.src : j.dst;
+                    if (at == 0) {
+                        continue;
+                    }
+                    s.key = at->uid;
+                    s.name = at->name;
+                    s.handText = at->handText;
+                    s.x = at->pos.x; s.y = at->pos.y; s.z = at->pos.z;
+                }
+            }
+            s.legs.push_back(legOf[ji]);
+        }
+        if (!s.legs.empty()) {
+            r.stops.push_back(s);
+        }
+    }
+    // The loads this route took are its own now (highest index first).
+    for (size_t k = strandedTaken.size(); k > 0; --k) {
+        const int idx = strandedTaken[k - 1];
+        if (idx >= 0 && static_cast<size_t>(idx) < g_stranded.size()) {
+            g_stranded.erase(g_stranded.begin() + idx);
+        }
+    }
+
+    std::ostringstream path;
+    for (size_t si = 0; si < r.stops.size(); ++si) {
+        const RouteStopRt& s = r.stops[si];
+        path << (si == 0 ? "" : "; ") << (si + 1) << ") "
+             << (s.ground ? "pegar do chao "
+                          : (s.pickup ? "pegar " : "deixar "));
+        bool direct = false;
+        for (size_t k = 0; k < s.legs.size(); ++k) {
+            const RouteLeg& l = r.legs[static_cast<size_t>(s.legs[k])];
+            path << (k == 0 ? "" : " + ") << l.want << "x \"" << l.itemName
+                 << "\"";
+            direct = direct || l.direct;
+        }
+        if (!s.ground) {
+            path << " em \"" << s.name << "\"";
+            if (!s.pickup && direct) {
+                path << " (entrega direta)";
+            }
+        }
+    }
+    std::ostringstream m;
+    m << "ROTA #" << r.seq << " PLANEJADA: \"" << r.carrierName << "\" ("
+      << (c->hasABackpackOn() != 0 ? "com mochila" : "sem mochila")
+      << "), " << r.legs.size() << " trabalho(s) em " << r.stops.size()
+      << " parada(s), caminho de uns "
+      << static_cast<int>(plan.length / 10.0) << " m: " << path.str() << ".";
+    diag::milestone(m.str());
+    for (size_t i = 0; i < r.legs.size(); ++i) {
+        const RouteLeg& l = r.legs[i];
+        if (l.requestId != 0) {
+            g_book.tripStarted(l.requestId, wrkRes, r.carrierName, l.dstUid,
+                               l.dstName, l.want, g_round);
+        }
+    }
+    goToStop(mode, fence, r, c);
     return true;
+}
+
+// The routes that start this round: first the carriers that still have a
+// load with them, then the best carrier for the most urgent job left.
+// Returns how many started.
+int planRoutes(GameWorld* world, PlayerInterface* pl, TownBase* town,
+               core::CoordMode mode, const core::WriteFence& fence,
+               double now, BaseScan& scan, Faction* mine, bool throttle) {
+    std::vector<PoolJob> pool;
+    {
+        std::map<std::string, int> claimed;
+        collectRequestJobs(scan, pool, claimed);
+        collectDrainJobs(scan, pool, claimed);
+    }
+    collectGroundJobs(world, town, scan, mine, pool);
+    pruneStranded();
+    int started = 0;
+    std::set<std::string> tried;
+    for (int n = 0; n < ROUTE_NEW_PER_ROUND * 3
+                    && started < ROUTE_NEW_PER_ROUND; ++n) {
+        const int slot = freeRouteSlot();
+        if (slot < 0) {
+            break;
+        }
+        Character* c = 0;
+        for (size_t i = 0; i < g_stranded.size() && c == 0; ++i) {
+            const Stranded& x = g_stranded[i];
+            Character* cc = x.h.isValid() ? x.h.getCharacter() : 0;
+            if (cc == 0 || g_round < x.retryAt
+                || tried.count(x.h.toString()) != 0) {
+                continue;
+            }
+            c = pickCarrier(pl, cc->getPosition(), cc, 0);
+        }
+        if (c == 0) {
+            int top = -1;
+            for (size_t i = 0; i < pool.size(); ++i) {
+                if (pool[i].units > 0
+                    && (top < 0 || pool[i].priority
+                                       > pool[static_cast<size_t>(top)].priority)) {
+                    top = static_cast<int>(i);
+                }
+            }
+            if (top < 0) {
+                break;   // nothing left to do
+            }
+            c = pickCarrier(pl, pool[static_cast<size_t>(top)].pickPos, 0,
+                            &tried);
+            if (c == 0) {
+                int waitingJobs = 0;
+                for (size_t i = 0; i < pool.size(); ++i) {
+                    if (pool[i].units <= 0) {
+                        continue;
+                    }
+                    ++waitingJobs;
+                    if (pool[i].requestId != 0) {
+                        g_book.noteCarriersBusy(pool[i].requestId);
+                    }
+                }
+                if (throttle && started == 0) {
+                    std::ostringstream s;
+                    s << "ROTAS: " << waitingJobs << " trabalho(s) esperando "
+                      << "e nenhum carregador livre agora ("
+                      << activeRouteCount() << " em rota).";
+                    diag::log(s.str());
+                }
+                break;
+            }
+        }
+        tried.insert(hand(c).toString());
+        if (startRoute(mode, fence, now, scan, slot, c, pool)) {
+            ++started;
+        }
+    }
+    return started;
 }
 
 // ---- Processa UMA viagem ativa (multi-viagem: chamada por plano/rodada).
@@ -2419,6 +3762,35 @@ void publishCarriers(PlayerInterface* pl, bool allowJobs) {
                 l.tripQty = g_plans[k].batch;
             }
         }
+        for (int k = 0; k < ROUTE_MAX_ACTIVE; ++k) {
+            const Route& r = g_routes[k];
+            if (!r.active || !r.carrier.isValid()
+                || r.carrier.getCharacter() != c) {
+                continue;
+            }
+            // The job he is on now, and how many more wait in the route.
+            int more = 0;
+            bool first = true;
+            for (size_t j = 0; j < r.legs.size(); ++j) {
+                const RouteLeg& g = r.legs[j];
+                if (g.state != LEG_WAITING && g.state != LEG_ABOARD) {
+                    continue;
+                }
+                if (first) {
+                    l.tripItem = g.itemName;
+                    l.tripDest = g.dstName;
+                    l.tripQty = g.aboard > 0 ? g.aboard : g.want;
+                    first = false;
+                } else {
+                    ++more;
+                }
+            }
+            if (more > 0) {
+                std::ostringstream t;
+                t << l.tripItem << " +" << more;
+                l.tripItem = t.str();
+            }
+        }
         g_view.carriers.push_back(l);
     }
 }
@@ -2505,7 +3877,8 @@ void logisticsTick(GameWorld* world) {
         && core::areaState(core::AREA_LOGISTICS) == core::AREA_ACTING;
     // A trip in flight is always finished (never leave a reservation or a
     // load hanging); with nothing in flight and the area off, nothing runs.
-    if (activePlanCount() == 0 && !on && !env.haulOnce) {
+    if (activePlanCount() == 0 && activeRouteCount() == 0 && !on
+        && !env.haulOnce) {
         if (!g_book.open().empty()) {
             g_book.cancelAll(ls::domain::RR_TURNED_OFF, g_round);
             logRequestChanges();
@@ -2551,7 +3924,18 @@ void logisticsTick(GameWorld* world) {
             g_res.touch(g_plans[i].owner, now + HAUL_LEASE_HOURS);
         }
     }
+    for (int i = 0; i < ROUTE_MAX_ACTIVE; ++i) {
+        if (g_routes[i].active) {
+            g_res.touch(g_routes[i].owner, now + HAUL_LEASE_HOURS);
+        }
+    }
     g_res.expire(now);
+    for (int i = 0; i < ROUTE_MAX_ACTIVE; ++i) {
+        if (g_routes[i].active && !g_res.ownerHasLeases(g_routes[i].owner)) {
+            endRoute(g_routes[i], "reserva perdida (recurso sumiu por fora)",
+                     false);
+        }
+    }
     for (int i = 0; i < HAUL_MAX_ACTIVE; ++i) {
         if (g_plans[i].active && !g_res.ownerHasLeases(g_plans[i].owner)) {
             abortHaul(g_plans[i], "reserva perdida (recurso sumiu por fora)",
@@ -2609,6 +3993,15 @@ void logisticsTick(GameWorld* world) {
                 processPlan(world, pl, town, mode, fence, throttle, g_plans[i]);
             }
         }
+        for (int i = 0; i < ROUTE_MAX_ACTIVE; ++i) {
+            if (g_disabled) {
+                break;
+            }
+            if (g_routes[i].active) {
+                processRoute(world, pl, town, mode, fence, throttle,
+                             g_routes[i]);
+            }
+        }
     }
     if (g_disabled) {
         closeScan(scan);
@@ -2632,9 +4025,18 @@ void logisticsTick(GameWorld* world) {
     }
     g_book.sync(scan.facts, g_round);
 
-    // ---- At most one new trip per round; critical requests first; one
-    // top-up trip at a time. ----
-    if (on || env.haulOnce) {
+    if (acting) {
+        // ---- The area acts: routes (glossary: Rota). Up to
+        // ROUTE_NEW_PER_ROUND carriers leave in a round, each with every
+        // job that fits one walk. ----
+        planRoutes(world, pl, town, mode, fence, now, scan,
+                   anchor->getFaction(), throttle);
+        if (env.haulOnce) {
+            core::runSwitchesMutable().haulOnce = false;
+        }
+    } else if (on || env.haulOnce) {
+        // ---- The area observes: one trip per round, proposed to the
+        // player; critical requests first; one top-up trip at a time. ----
         bool topupActive = false;
         for (int i = 0; i < HAUL_MAX_ACTIVE; ++i) {
             if (g_plans[i].active && g_plans[i].topup) {
@@ -2684,15 +4086,6 @@ void logisticsTick(GameWorld* world) {
             } else if (dr == DISPATCH_NO_CARRIER) {
                 break;
             }
-        }
-        // With no trip for a request this round: a load left with a
-        // carrier goes to a storage; then product standing in a producer
-        // (glossary: Escoamento). Choices of the mod: only while it acts.
-        if (acting && !started) {
-            started = planUnload(pl, mode, fence, now, scan);
-        }
-        if (acting && !started) {
-            started = planDrain(pl, mode, fence, now, scan, throttle);
         }
         if (env.haulOnce) {
             core::runSwitchesMutable().haulOnce = false;

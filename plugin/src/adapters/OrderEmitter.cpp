@@ -81,6 +81,30 @@ EmitResult emitPreposition(core::CoordMode mode, const core::WriteFence& fence,
     return EMIT_OK;
 }
 
+EmitResult emitPickup(core::CoordMode mode, const core::WriteFence& fence,
+                      Character* who, RootObject* item,
+                      const Ogre::Vector3& pos) {
+    if (g_observing) {
+        return EMIT_OBSERVING;
+    }
+    if (mode != core::MODE_OBSERVE_AND_ACT) {
+        return EMIT_BLOCKED_MODE;
+    }
+    if (!core::writeGateOpen(mode, fence)) {
+        return EMIT_BLOCKED_FENCE;
+    }
+    if (who == 0 || item == 0) {
+        return EMIT_BLOCKED_NULL;
+    }
+    if (!authorityOk(who)) {
+        return EMIT_BLOCKED_AUTHORITY;
+    }
+    // dest = 0 (no building to enter); shift = false, clear = false: the
+    // same flags as the order proved in the game (emitOperate below).
+    who->addOrder(0, PICKUP, item, false, false, pos);
+    return EMIT_OK;
+}
+
 EmitResult emitPassive(core::CoordMode mode, const core::WriteFence& fence,
                        Character* who, bool on) {
     if (g_observing) {

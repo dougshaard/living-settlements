@@ -83,6 +83,19 @@ EmitResult emitOperate(core::CoordMode mode, const core::WriteFence& fence,
                        Character* worker, Building* station,
                        const Ogre::Vector3& stationPos);
 
+// Coleta do chao (glossary): the game's own order to pick an item up, the
+// one a click of the player on a loose item gives.
+//   Character::addOrder(Building* dest, TaskType t, RootObject* subject,
+//                       bool shift, bool clear, const Ogre::Vector3& location)
+//                                                   Character.h:422
+//   TaskType PICKUP                                  Enums.h:282
+// Not proven in the game yet (0.7.4): that PICKUP with a loose item as the
+// subject is what the click gives. The feature measures the result (the
+// item in the inventory) and gives up on a timeout.
+EmitResult emitPickup(core::CoordMode mode, const core::WriteFence& fence,
+                      Character* who, RootObject* item,
+                      const Ogre::Vector3& pos);
+
 // Postura de combate (glossary): turns the game's order "passivo" of one
 // character on or off.
 //   Character::setStandingOrder(MessageForB::StandingOrder, bool)
