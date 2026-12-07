@@ -105,6 +105,19 @@ EmitResult emitPickup(core::CoordMode mode, const core::WriteFence& fence,
 EmitResult emitAttack(core::CoordMode mode, const core::WriteFence& fence,
                       Character* who, Character* enemy);
 
+// Quartel (glossary: Equipamento de treino): one order to use a building,
+// the kind a click of the player on it gives -- not a fixed job.
+//   Character::addOrder(Building* dest, TaskType t, RootObject* subject,
+//                       bool shift, bool clear, const Ogre::Vector3& location)
+//                                                   Character.h:422
+// Not proven in the game yet (1.1.0) for training equipment: neither the
+// task nor whether the building goes in `subject` too. The feature tries
+// the ways one after the other and measures the result (the guard as the
+// occupant of the equipment).
+EmitResult emitUse(core::CoordMode mode, const core::WriteFence& fence,
+                   Character* who, Building* what, TaskType task,
+                   bool asSubject, const Ogre::Vector3& pos);
+
 // Postura de combate (glossary): turns the game's order "passivo" of one
 // character on or off.
 //   Character::setStandingOrder(MessageForB::StandingOrder, bool)

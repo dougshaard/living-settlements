@@ -172,6 +172,30 @@ EmitResult emitOperate(core::CoordMode mode, const core::WriteFence& fence,
     return EMIT_OK;
 }
 
+EmitResult emitUse(core::CoordMode mode, const core::WriteFence& fence,
+                   Character* who, Building* what, TaskType task,
+                   bool asSubject, const Ogre::Vector3& pos) {
+    if (g_observing) {
+        return EMIT_OBSERVING;
+    }
+    if (mode != core::MODE_OBSERVE_AND_ACT) {
+        return EMIT_BLOCKED_MODE;
+    }
+    if (!core::writeGateOpen(mode, fence)) {
+        return EMIT_BLOCKED_FENCE;
+    }
+    if (who == 0 || what == 0 || task == NULL_TASK) {
+        return EMIT_BLOCKED_NULL;
+    }
+    if (!authorityOk(who)) {
+        return EMIT_BLOCKED_AUTHORITY;
+    }
+    // shift = false, clear = false: as emitOperate.
+    who->addOrder(what, task, asSubject ? what : 0, false, false, pos);
+    who->reThinkCurrentAIAction();
+    return EMIT_OK;
+}
+
 EmitResult emitAddPermajob(core::CoordMode mode, const core::WriteFence& fence,
                            Character* worker, RootObject* subject, TaskType task,
                            const Ogre::Vector3& taskPos, const core::Why& why) {
