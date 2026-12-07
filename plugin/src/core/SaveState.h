@@ -144,6 +144,13 @@ bool saveStateFrame(GameWorld* world);
 // and logs the result (the ADR-024 evidence).
 void saveStateRound(GameWorld* world);
 
+// Every round, before the ledger of jobs: a resident who died leaves
+// the list (line MORTE), and a resident whose hand text changed because
+// the game moved the person to another platoon keeps the record, the
+// role and the jobs of the mod (Character::isDead Character.h:614;
+// hand::index / serial util/hand.h:36-37).
+void residentsRound(GameWorld* world);
+
 // Title screen: no world is loaded, so the state of the previous world is
 // dropped (each save carries its own). The language setting is kept.
 void resetStateForTitle();
@@ -222,6 +229,11 @@ std::string patrolTargetOfHouse(const std::string& houseKey);
 // false for "" or anything else.
 bool patrolTargetIsProfession(const std::string& target, int& profession);
 bool patrolTargetIsHouse(const std::string& target, std::string& houseKey);
+// A patrol group the player makes (glossary: Patrulha): "group:1" to
+// "group:<PATROL_GROUPS>". It walks the whole base.
+static const int PATROL_GROUPS = 3;
+std::string patrolTargetOfGroup(int number);
+bool patrolTargetIsGroup(const std::string& target, int& number);
 std::string patrolOfHand(const hand& h);
 // Only a resident with the role Guarda has a patrol; false otherwise.
 bool setPatrolHand(const hand& h, const std::string& target,

@@ -9,6 +9,8 @@
 #include <kenshi/GameData.h>        // add(int) (:114), addString (:108), idata / sdata
 #include <kenshi/Faction.h>         // FactionManager::saveGameState (Faction.h:176)
 #include <kenshi/Character.h>
+#include <kenshi/PlayerInterface.h> // playerCharacters (:249)
+#include <kenshi/util/lektor.h>
 #include <kenshi/RootObjectBase.h>  // getHandle (:63), getName (:32)
 #include <kenshi/util/hand.h>       // toString, fromString, getCharacter
 #include <kenshi/Enums.h>           // itemType
@@ -21,6 +23,7 @@
 #endif
 #include <windows.h>                // CRITICAL_SECTION
 
+#include <cstdint>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -726,6 +729,144 @@ void saveStateRound(GameWorld* world) {
     diag::milestone(s.str());
 }
 
+namespace {
+
+static const uint32_t RES_MAX_CHARS = 512;
+
+struct ResidentChange {
+    std::string oldKey;
+    std::string newKey;     // "" = the person died: the record goes
+    std::string name;
+    int         role;
+};
+
+} // namespace
+
+void residentsRound(GameWorld* world) {
+    if (!g_csReady || world == 0 || world->player == 0) {
+        return;
+    }
+    std::vector<ResidentRec> residents;
+    {
+        Lock l;
+        if (g_resolvePending) {
+            return;     // just loaded: saveStateRound reads the hands first
+        }
+        residents = g_state.residents;
+    }
+    if (residents.empty()) {
+        return;
+    }
+    lektor<Character*>& chars = world->player->playerCharacters;
+    uint32_t n = chars.size();
+    if (n > RES_MAX_CHARS) {
+        n = RES_MAX_CHARS;
+    }
+    std::vector<ResidentChange> changes;
+    for (size_t i = 0; i < residents.size(); ++i) {
+        hand h;
+        h.fromString(residents[i].hand);
+        Character* c = h.getCharacter();
+        if (c == 0) {
+            // The text of a hand has the platoon in it (container and its
+            // serial); index and serial are the person's own. Play session
+            // of 0.7.4: "Nam Tran" went from [15-1011108416-1-521606432-1]
+            // to [15-1011108416-36-2257934592-1] and fell out of the mod.
+            for (uint32_t k = 0; k < n; ++k) {
+                Character* o = chars[k];
+                if (o == 0) {
+                    continue;
+                }
+                const hand& oh = o->getHandle();
+                if (oh.index == h.index && oh.serial == h.serial
+                    && oh.type == h.type) {
+                    c = o;
+                    break;
+                }
+            }
+            if (c == 0) {
+                continue;   // not in this world now: nothing is decided
+            }
+        }
+        ResidentChange ch;
+        ch.oldKey = residents[i].hand;
+        ch.name = c->getName();
+        ch.role = residents[i].role;
+        if (c->isDead()) {
+            changes.push_back(ch);
+            continue;
+        }
+        const std::string now = c->getHandle().toString();
+        if (now != ch.oldKey) {
+            ch.newKey = now;
+            changes.push_back(ch);
+        }
+    }
+    if (changes.empty()) {
+        return;
+    }
+    for (size_t i = 0; i < changes.size(); ++i) {
+        const ResidentChange& ch = changes[i];
+        bool merged = false;
+        int jobs = 0;
+        {
+            Lock l;
+            const int at = findResidentLocked(ch.oldKey);
+            if (at < 0) {
+                continue;
+            }
+            if (ch.newKey.empty()) {
+                g_state.residents.erase(g_state.residents.begin() + at);
+                // The vetoes of the dead go too (they would fill the
+                // list for ever). The jobs go by the ledger's own rule.
+                for (size_t v = 0; v < g_state.vetoes.size();) {
+                    if (g_state.vetoes[v].worker == ch.oldKey) {
+                        g_state.vetoes.erase(g_state.vetoes.begin() + v);
+                    } else {
+                        ++v;
+                    }
+                }
+            } else if (findResidentLocked(ch.newKey) >= 0) {
+                // The owner already put the person back by hand under the
+                // new text: that choice is the newer one and stays.
+                g_state.residents.erase(g_state.residents.begin() + at);
+                merged = true;
+            } else {
+                g_state.residents[at].hand = ch.newKey;
+            }
+            if (!ch.newKey.empty()) {
+                for (size_t j = 0; j < g_state.jobs.size(); ++j) {
+                    if (g_state.jobs[j].worker == ch.oldKey) {
+                        g_state.jobs[j].worker = ch.newKey;
+                        ++jobs;
+                    }
+                }
+                for (size_t v = 0; v < g_state.vetoes.size(); ++v) {
+                    if (g_state.vetoes[v].worker == ch.oldKey) {
+                        g_state.vetoes[v].worker = ch.newKey;
+                    }
+                }
+            }
+            ++g_revision;
+        }
+        std::ostringstream s;
+        if (ch.newKey.empty()) {
+            s << "MORTE: \"" << ch.name << "\" ("
+              << roleLogName(static_cast<Role>(ch.role))
+              << ") morreu -- saiu da lista de moradores; os cargos e as "
+                 "tarefas que tinha ficam livres para outra pessoa";
+        } else {
+            s << "ESTADO: \"" << ch.name << "\" mudou de pelotao no jogo ["
+              << ch.oldKey << "] -> [" << ch.newKey << "] -- "
+              << (merged ? "ja estava na lista com o texto novo: fica um "
+                           "registro so"
+                         : "continua morador, com o mesmo papel")
+              << " (" << jobs << " cargo(s) do mod acompanham)";
+        }
+        diag::milestone(s.str());
+    }
+}
+
 void resetStateForTitle() {
     if (!g_csReady) {
         return;
@@ -1305,6 +1446,27 @@ bool patrolTargetIsHouse(const std::string& target, std::string& houseKey) {
         return false;
     }
     houseKey = target.substr(6);
+    return true;
+}
+
+std::string patrolTargetOfGroup(int number) {
+    if (number < 1 || number > PATROL_GROUPS) {
+        return std::string();
+    }
+    std::ostringstream s;
+    s << "group:" << number;
+    return s.str();
+}
+
+bool patrolTargetIsGroup(const std::string& target, int& number) {
+    if (target.compare(0, 6, "group:") != 0 || target.size() != 7) {
+        return false;
+    }
+    const int n = target[6] - '0';
+    if (n < 1 || n > PATROL_GROUPS) {
+        return false;
+    }
+    number = n;
     return true;
 }
 

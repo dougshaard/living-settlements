@@ -129,7 +129,10 @@ void refreshRoster(GameWorld* world) {
     g_roster.clear();
     for (uint32_t i = 0; i < n; ++i) {
         Character* c = chars[i];
-        if (c == 0 || c->isAnimal() != 0) {
+        // The dead stay in the game's list for a while: not on the
+        // board (owner, 2026-12-07: "algumas pessoas morreram e
+        // continuou mostrando o retrato delas").
+        if (c == 0 || c->isAnimal() != 0 || c->isDead()) {
             continue;
         }
         RosterEntry e;

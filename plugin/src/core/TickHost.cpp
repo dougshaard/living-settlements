@@ -297,6 +297,7 @@ void runPocRound(GameWorld* world, float accumulated) {
     // checks. The search for removed jobs needs the mod operating.
     if (LS_ENABLE_SAVE_STATE && worldReadable(world)) {
         try {
+            core::residentsRound(world);
             core::giveBackTick(world);
             if (gateOpen) {
                 core::ledgerRound(world);
