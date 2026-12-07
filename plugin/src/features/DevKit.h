@@ -3,6 +3,7 @@
 // TEST KIT (dev tools only). Puts materials where a test needs them, so a
 // test battery does not depend on mining and farming first:
 //   - give N units of an item to the selected character or building;
+//   - give money (cats) to the player, to buy what a test needs;
 //   - EXPERIMENTAL: make a copy of the selected character in its squad.
 //
 // It is NOT part of the mod's logic: it runs only while the dev tools
@@ -29,8 +30,10 @@ enum DevKitGroup {
     KIT_GROUP_BUILD = 2,     // a material of construction: several of the
                              // buildings a research unlocks are built with it
     KIT_GROUP_RESEARCH = 4,  // what researches are paid with (books, cores)
-    KIT_GROUP_SUPPLY = 8     // what the machines of a base consume (water,
+    KIT_GROUP_SUPPLY = 8,    // what the machines of a base consume (water,
                              // fuel, ore, ...)
+    KIT_GROUP_SEED = 16      // a crop: only the farms that grow it are built
+                             // with it (and the research of that farm)
 };
 
 struct DevKitItem {
@@ -39,7 +42,10 @@ struct DevKitItem {
     int         units;      // units seen in the base and the squad now
     bool        hasSample;  // false = nobody holds one (give uses createItem)
     int         groups;     // DevKitGroup bits
-    DevKitItem() : units(0), hasSample(false), groups(0) {}
+    int         builtIn;    // buildings a research unlocks built with it
+    int         paysFor;    // researches that cost it
+    DevKitItem() : units(0), hasSample(false), groups(0), builtIn(0),
+                   paysFor(0) {}
 };
 
 struct DevKitView {
@@ -49,8 +55,11 @@ struct DevKitView {
     bool        buildingHasInventory;
     std::string lastResult;             // what the last click did
     bool        waiting;                // a click waits for the game
+    bool        hasMoney;               // false = no character to read it from
+    int         money;                  // what the game says the player has
     unsigned int revision;              // changes when anything above does
-    DevKitView() : buildingHasInventory(false), waiting(false), revision(0) {}
+    DevKitView() : buildingHasInventory(false), waiting(false),
+                   hasMoney(false), money(0), revision(0) {}
 };
 
 // Every frame of the main loop. Cheap unless `windowOpen` or a click waits.
@@ -61,6 +70,8 @@ const DevKitView& devKitView();
 // ---- asked by the dev tools window ----
 void devKitRequestGive(const std::string& sid, int quantity, bool toBuilding);
 void devKitRequestClone();
+// Adds `amount` cats to the money of the player.
+void devKitRequestMoney(int amount);
 
 } // namespace features
 } // namespace ls

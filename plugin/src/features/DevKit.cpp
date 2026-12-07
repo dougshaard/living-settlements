@@ -10,7 +10,9 @@
 //       Dialogue.cpp:307 (copy, set quantity, give).
 //   RootObjectFactory::createItem(gd, hand, 0, 0, level, 0)
 //                                               RootObjectFactory.h:39
-//       NOT proven in the game: used only when nobody holds a unit to copy.
+//       used only when nobody holds a unit to copy. Proven in the game on
+//       2026-12-06 (22:09:54: 5 "Material de Construcao" asked for somebody
+//       who had none, 3 fitted in the inventory).
 //   RootObjectFactory::createRandomCharacter    RootObjectFactory.h:46
 //       NOT proven in the game: the EXPERIMENTAL button.
 //   Inventory::addItem(item, qty, drop, destroy) Inventory.h:149
@@ -21,6 +23,13 @@
 //   playerCharacters                            PlayerInterface.h
 //   Character::getPlatoon (:583), getAge (:516), getInventory (RootObject.h:77)
 //   hand::getCharacter / getBuilding            util/hand.h:49 / :52
+// Money (NOT proven in the game: every step is logged with the reading
+// before and after):
+//   Character::getMoney (virtual)               Character.h:205
+//   Character::getOwnerships                    Character.h:529
+//   Ownerships::getMoney / addMoney / setMoney  Platoon.h:47 / :48 / :49
+//   PlayerInterface::getFaction                 PlayerInterface.h:111
+//   Faction::factionOwnerships                  Faction.h:129
 #include "features/DevKit.h"
 #include "core/Diagnostics.h"
 #include "core/LifecycleGate.h"
@@ -66,11 +75,18 @@ static const int      KIT_REFRESH_FRAMES = 30;   // list and target refresh
 static const int      KIT_CHUNK = 5;             // units per addItem (as the transport)
 static const int      KIT_MAX_QUANTITY = 200;
 // The lists are curated by the game's own data (owner, 2026-12-06: "tem
-// outros ali que nao fazem sentido"): an item one or two buildings need (a
-// cup for a shelf, a sleeping bag) is not a construction material, and a
-// crop one research asks for as a sample is not what research is paid with.
-static const int      KIT_MIN_BUILDINGS = 3;     // buildings built with it
+// outros ali que nao fazem sentido"; 2026-12-07: "itens que realmente sao
+// uteis para construcao de bases e de tecnologia"): an item a few buildings
+// need (a cup for a training box, leather for a dummy) is not a construction
+// material, and a crop is a seed: only the farms that grow it are built with
+// it. Read from the game files on 2026-12-07, the buildings a research
+// unlocks are built with: iron plates (110 buildings), electrical components
+// (29), steel bars (9), building material (9), copper (6), copper alloy
+// plates (6), fabrics (4); and research costs books (77 researches), ancient
+// science books (35), AI cores (16) and engineering research (11).
+static const int      KIT_MIN_BUILDINGS = 4;     // buildings built with it
 static const int      KIT_MIN_RESEARCHES = 2;    // researches that cost it
+static const int      KIT_MAX_MONEY = 1000000;   // cats per click
 
 // One item of the list. The pointers are valid ONLY inside the frame that
 // filled them: they are never kept across frames.
@@ -80,7 +96,9 @@ struct Entry {
     GameData*   gd;
     Item*       sample;     // a stack somebody holds (0 = none)
     int         groups;     // DevKitGroup bits
-    Entry() : units(0), gd(0), sample(0), groups(0) {}
+    int         builtIn;    // buildings built with it
+    int         paysFor;    // researches that cost it
+    Entry() : units(0), gd(0), sample(0), groups(0), builtIn(0), paysFor(0) {}
 };
 
 // What the GAME DATA says is used to build and to research, read once per
@@ -89,6 +107,9 @@ struct Entry {
 struct CatalogueItem {
     GameData* gd;
     int       groups;
+    int       builtIn;
+    int       paysFor;
+    CatalogueItem() : gd(0), groups(0), builtIn(0), paysFor(0) {}
 };
 std::vector<CatalogueItem> g_catalogue;
 bool g_catalogueRead = false;
@@ -109,6 +130,8 @@ std::string g_giveSid;
 int         g_giveQty = 0;
 bool        g_giveToBuilding = false;
 bool        g_cloneWanted = false;
+bool        g_moneyWanted = false;
+int         g_moneyAmount = 0;
 
 bool entryByName(const Entry& a, const Entry& b) {
     if (a.name != b.name) {
@@ -117,15 +140,15 @@ bool entryByName(const Entry& a, const Entry& b) {
     return a.sid < b.sid;
 }
 
-void note(std::map<std::string, size_t>& at, std::vector<Entry>& out,
-          GameData* gd, int units, Item* sample, int group) {
+Entry* note(std::map<std::string, size_t>& at, std::vector<Entry>& out,
+            GameData* gd, int units, Item* sample, int group) {
     if (gd == 0 || gd->stringID.empty()) {
-        return;
+        return 0;
     }
     std::map<std::string, size_t>::iterator it = at.find(gd->stringID);
     if (it == at.end()) {
         if (out.size() >= KIT_MAX_ITEMS) {
-            return;
+            return 0;
         }
         Entry e;
         e.sid = gd->stringID;
@@ -140,6 +163,7 @@ void note(std::map<std::string, size_t>& at, std::vector<Entry>& out,
     if (e.sample == 0 && sample != 0) {
         e.sample = sample;
     }
+    return &e;
 }
 
 void freeList(lektor<GameData*>& list) {
@@ -182,35 +206,60 @@ void recordsOf(GameWorld* world, itemType type, std::vector<GameData*>& out) {
     freeList(list);
 }
 
-// Adds one to the count of every item the list `listName` of `owner` names.
-void countReferences(GameWorld* world, GameData* owner, const char* listName,
-                     std::map<GameData*, int>& counts) {
+// Every item the list `listName` of `owner` names, each one once.
+void referencesOf(GameWorld* world, GameData* owner, const char* listName,
+                  std::set<GameData*>& out) {
     const Ogre::vector<GameDataReference>::type* refs =
         refsOf(owner, listName);
     if (refs == 0) {
         return;
     }
-    std::set<GameData*> once;       // an item named twice counts once
     for (size_t r = 0; r < refs->size(); ++r) {
         GameData* gd = targetOf(world, (*refs)[r]);
-        if (gd != 0 && !gd->stringID.empty() && once.insert(gd).second) {
-            ++counts[gd];
+        if (gd != 0 && !gd->stringID.empty()) {
+            out.insert(gd);
         }
     }
 }
 
+// Adds one to the count of every item the list `listName` of `owner` names.
+void countReferences(GameWorld* world, GameData* owner, const char* listName,
+                     std::map<GameData*, int>& counts) {
+    std::set<GameData*> once;       // an item named twice counts once
+    referencesOf(world, owner, listName, once);
+    for (std::set<GameData*>::const_iterator it = once.begin();
+         it != once.end(); ++it) {
+        ++counts[*it];
+    }
+}
+
+bool catalogueByUse(const CatalogueItem& a, const CatalogueItem& b) {
+    const int ua = a.builtIn + a.paysFor;
+    const int ub = b.builtIn + b.paysFor;
+    if (ua != ub) {
+        return ua > ub;
+    }
+    return a.gd->name < b.gd->name;
+}
+
 void logGroup(const char* title, int group) {
-    std::vector<std::string> names;
+    // The most used first; the number is in how many buildings / researches.
+    std::vector<CatalogueItem> in;
     for (size_t i = 0; i < g_catalogue.size(); ++i) {
         if ((g_catalogue[i].groups & group) != 0) {
-            names.push_back(g_catalogue[i].gd->name);
+            in.push_back(g_catalogue[i]);
         }
     }
-    std::sort(names.begin(), names.end());
+    std::sort(in.begin(), in.end(), catalogueByUse);
     std::ostringstream s;
-    s << "KIT DE TESTE: " << title << " (" << names.size() << "): ";
-    for (size_t i = 0; i < names.size(); ++i) {
-        s << (i > 0 ? ", " : "") << names[i];
+    s << "KIT DE TESTE: " << title << " (" << in.size() << "): ";
+    for (size_t i = 0; i < in.size(); ++i) {
+        s << (i > 0 ? ", " : "") << in[i].gd->name;
+        if (group == KIT_GROUP_BUILD || group == KIT_GROUP_SEED) {
+            s << " [" << in[i].builtIn << "]";
+        } else if (group == KIT_GROUP_RESEARCH) {
+            s << " [" << in[i].paysFor << "]";
+        }
     }
     diag::log(s.str());
 }
@@ -221,6 +270,7 @@ void logGroup(const char* title, int group) {
 //   [BUILDING] construction: ITEM  "the materials needed to build this building"
 //   [BUILDING] functionality: the record of what the building does, with
 //              consumes: ITEM  (what its machine is fed with)
+//              produces: ITEM  (what it makes)
 // Read from the game files on 2026-12-06: the buildings a research unlocks
 // are built with 23 different items, 6 of them in six buildings or more
 // (iron plates, building material, steel bars, copper, copper alloy plates,
@@ -258,6 +308,7 @@ void readCatalogue(GameWorld* world) {
     const bool allBuildings = unlocked.empty();
 
     std::map<GameData*, int> materials;
+    std::map<GameData*, int> grownBy;   // buildings built with it that make it
     std::map<GameData*, int> supplies;
     int counted = 0;
     for (size_t i = 0; i < buildings.size(); ++i) {
@@ -266,22 +317,35 @@ void readCatalogue(GameWorld* world) {
             continue;
         }
         ++counted;
-        countReferences(world, b, "construction", materials);
+        std::set<GameData*> builtWith;
+        std::set<GameData*> makes;
+        referencesOf(world, b, "construction", builtWith);
         const Ogre::vector<GameDataReference>::type* fns =
             refsOf(b, "functionality");
-        if (fns == 0) {
-            continue;
+        for (size_t f = 0; fns != 0 && f < fns->size(); ++f) {
+            GameData* fn = targetOf(world, (*fns)[f]);
+            countReferences(world, fn, "consumes", supplies);
+            referencesOf(world, fn, "produces", makes);
         }
-        for (size_t f = 0; f < fns->size(); ++f) {
-            countReferences(world, targetOf(world, (*fns)[f]), "consumes",
-                            supplies);
+        for (std::set<GameData*>::const_iterator it = builtWith.begin();
+             it != builtWith.end(); ++it) {
+            ++materials[*it];
+            if (makes.count(*it) != 0) {
+                ++grownBy[*it];
+            }
         }
     }
 
     std::map<GameData*, int> found;
     for (std::map<GameData*, int>::const_iterator it = materials.begin();
          it != materials.end(); ++it) {
-        if (it->second >= KIT_MIN_BUILDINGS) {
+        // A seed: EVERY building built with it is one that makes it (a wheat
+        // farm is built with wheatstraw). Iron plates are made by the iron
+        // refinery, which is built with them, and by 109 others that are not.
+        std::map<GameData*, int>::const_iterator g = grownBy.find(it->first);
+        if (g != grownBy.end() && g->second == it->second) {
+            found[it->first] |= KIT_GROUP_SEED;
+        } else if (it->second >= KIT_MIN_BUILDINGS) {
             found[it->first] |= KIT_GROUP_BUILD;
         }
     }
@@ -300,6 +364,10 @@ void readCatalogue(GameWorld* world) {
         CatalogueItem c;
         c.gd = it->first;
         c.groups = it->second;
+        std::map<GameData*, int>::const_iterator m = materials.find(c.gd);
+        c.builtIn = m != materials.end() ? m->second : 0;
+        m = costs.find(c.gd);
+        c.paysFor = m != costs.end() ? m->second : 0;
         g_catalogue.push_back(c);
     }
     std::ostringstream s;
@@ -312,9 +380,12 @@ void readCatalogue(GameWorld* world) {
       << " itens de obra vistos, " << costs.size() << " de custo de pesquisa, "
       << supplies.size() << " de insumo";
     diag::milestone(s.str());
-    logGroup("materiais de construcao (em 3 predios ou mais)", KIT_GROUP_BUILD);
-    logGroup("o que paga pesquisa (em 2 pesquisas ou mais)",
-             KIT_GROUP_RESEARCH);
+    logGroup("materiais de construcao (em 4 predios ou mais; entre "
+             "colchetes, em quantos)", KIT_GROUP_BUILD);
+    logGroup("o que paga pesquisa (em 2 pesquisas ou mais; entre colchetes, "
+             "em quantas)", KIT_GROUP_RESEARCH);
+    logGroup("sementes (so as fazendas que as produzem sao feitas com elas; "
+             "entre colchetes, quantas)", KIT_GROUP_SEED);
     logGroup("insumos que as maquinas consomem", KIT_GROUP_SUPPLY);
     diag::flush();
 }
@@ -466,12 +537,37 @@ void scan(GameWorld* world, PlayerInterface* pl, const Selection& sel,
         readCatalogue(world);
     }
     for (size_t i = 0; i < g_catalogue.size(); ++i) {
-        note(at, out, g_catalogue[i].gd, 0, 0, g_catalogue[i].groups);
+        Entry* e = note(at, out, g_catalogue[i].gd, 0, 0,
+                        g_catalogue[i].groups);
+        if (e != 0) {
+            e->builtIn = g_catalogue[i].builtIn;
+            e->paysFor = g_catalogue[i].paysFor;
+        }
     }
     std::sort(out.begin(), out.end(), entryByName);
 }
 
-void publish(const std::vector<Entry>& entries, const Selection& sel) {
+// Whose money is read and changed: the selected character, or the first
+// living one of the player.
+Character* moneyHolder(PlayerInterface* pl, const Selection& sel) {
+    if (sel.character != 0) {
+        return sel.character;
+    }
+    lektor<Character*>& chars = pl->playerCharacters;
+    uint32_t nc = chars.size();
+    if (nc > KIT_MAX_CHARS) {
+        nc = KIT_MAX_CHARS;
+    }
+    for (uint32_t i = 0; i < nc; ++i) {
+        if (chars[i] != 0 && !chars[i]->isDead()) {
+            return chars[i];
+        }
+    }
+    return 0;
+}
+
+void publish(PlayerInterface* pl, const std::vector<Entry>& entries,
+             const Selection& sel) {
     bool changed = g_view.items.size() != entries.size();
     std::vector<DevKitItem> items;
     items.reserve(entries.size());
@@ -482,6 +578,8 @@ void publish(const std::vector<Entry>& entries, const Selection& sel) {
         d.units = entries[i].units;
         d.hasSample = entries[i].sample != 0;
         d.groups = entries[i].groups;
+        d.builtIn = entries[i].builtIn;
+        d.paysFor = entries[i].paysFor;
         if (!changed && (g_view.items[i].sid != d.sid
                          || g_view.items[i].units != d.units
                          || g_view.items[i].groups != d.groups
@@ -499,8 +597,14 @@ void publish(const std::vector<Entry>& entries, const Selection& sel) {
         || binv != g_view.buildingHasInventory) {
         changed = true;
     }
-    const bool waiting = g_giveWanted || g_cloneWanted;
+    const bool waiting = g_giveWanted || g_cloneWanted || g_moneyWanted;
     if (waiting != g_view.waiting) {
+        changed = true;
+    }
+    Character* holder = moneyHolder(pl, sel);
+    const bool hasMoney = holder != 0;
+    const int money = hasMoney ? holder->getMoney() : 0;
+    if (hasMoney != g_view.hasMoney || money != g_view.money) {
         changed = true;
     }
     if (changed) {
@@ -509,6 +613,8 @@ void publish(const std::vector<Entry>& entries, const Selection& sel) {
         g_view.buildingName = bname;
         g_view.buildingHasInventory = binv;
         g_view.waiting = waiting;
+        g_view.hasMoney = hasMoney;
+        g_view.money = money;
         ++g_view.revision;
     }
 }
@@ -574,9 +680,9 @@ void doGive(GameWorld* world, const std::vector<Entry>& entries,
     if (fromSample) {
         master = factory->copyItem(e->sample);
     } else {
-        // Breadcrumb: this call never ran in the game. If the game dies
-        // here, this is the last line of the log.
-        diag::milestone(std::string("KIT DE TESTE (EXPERIMENTAL): ninguem tem \"")
+        // Breadcrumb: if the game dies here, this is the last line of the
+        // log.
+        diag::milestone(std::string("KIT DE TESTE: ninguem tem \"")
                         + e->name + "\" para copiar -- criando com createItem");
         diag::flush();
         master = factory->createItem(e->gd, hand(), 0, 0, 0, 0);
@@ -628,6 +734,78 @@ void doGive(GameWorld* world, const std::vector<Entry>& entries,
     }
     if (master != 0) {
         s << "; 1 copia ficou sem dono (nao entrou em inventario nenhum)";
+    }
+    result(s.str());
+}
+
+// The money of the player. Where the game keeps it is not in the headers'
+// comments: the character answers getMoney(), and there are two wallets it
+// can come from (the one of the character's squad and the one of the
+// faction). The first is tried; when the character's answer does not move,
+// it is put back as it was and the second is tried. Everything is logged.
+void doMoney(PlayerInterface* pl, const Selection& sel) {
+    int amount = g_moneyAmount;
+    if (amount < 1) {
+        amount = 1;
+    }
+    if (amount > KIT_MAX_MONEY) {
+        amount = KIT_MAX_MONEY;
+    }
+    Character* who = moneyHolder(pl, sel);
+    if (who == 0) {
+        result("dinheiro: nenhum personagem do jogador para ler o dinheiro -- "
+               "nada foi dado");
+        return;
+    }
+    Faction* faction = pl->getFaction();
+    Ownerships* ofSquad = who->getOwnerships();
+    Ownerships* ofFaction = faction != 0 ? faction->factionOwnerships : 0;
+    Ownerships* first = ofSquad != 0 ? ofSquad : ofFaction;
+    if (first == 0) {
+        result("dinheiro: o jogo nao deu a carteira do personagem nem a da "
+               "faccao -- nada foi dado");
+        return;
+    }
+    const int before = who->getMoney();
+    {
+        std::ostringstream s;
+        s << "KIT DE TESTE (dinheiro): +" << amount << " cats por \""
+          << who->getName() << "\" -- o personagem diz " << before
+          << "; carteira do esquadrao "
+          << (ofSquad != 0 ? "diz " : "nao existe");
+        if (ofSquad != 0) {
+            s << ofSquad->getMoney();
+        }
+        s << "; carteira da faccao "
+          << (ofFaction != 0 ? "diz " : "nao existe");
+        if (ofFaction != 0) {
+            s << ofFaction->getMoney();
+        }
+        s << (ofSquad != 0 && ofSquad == ofFaction ? " (sao a mesma)" : "")
+          << " -- se o jogo fechar aqui, foi esta chamada";
+        diag::milestone(s.str());
+        diag::flush();
+    }
+    const char* where = first == ofFaction ? "carteira da faccao"
+                                           : "carteira do esquadrao";
+    const int firstBefore = first->getMoney();
+    first->addMoney(amount);
+    int after = who->getMoney();
+    if (after == before && ofFaction != 0 && ofFaction != first) {
+        first->setMoney(firstBefore);   // not the money the player sees
+        ofFaction->addMoney(amount);
+        after = who->getMoney();
+        where = "carteira da faccao (a do esquadrao nao mudou o que o "
+                "personagem diz e foi devolvida ao que era)";
+    }
+    std::ostringstream s;
+    s << "dinheiro: pedi +" << amount << " cats; o jogo dizia " << before
+      << ", diz " << after << " (" << where << ")";
+    if (after == before) {
+        s << " -- NAO MUDOU: o dinheiro do jogador nao esta onde o mod "
+             "escreveu";
+    } else if (after != before + amount) {
+        s << " -- a diferenca nao e a pedida";
     }
     result(s.str());
 }
@@ -693,6 +871,7 @@ const DevKitView& devKitView() {
 void devKitForgetWorld() {
     g_giveWanted = false;
     g_cloneWanted = false;
+    g_moneyWanted = false;
     g_catalogue.clear();        // definitions of the world that is going away
     g_catalogueRead = false;
     g_view = DevKitView();
@@ -714,8 +893,15 @@ void devKitRequestClone() {
     g_cloneWanted = true;
 }
 
+void devKitRequestMoney(int amount) {
+    if (amount > 0) {
+        g_moneyWanted = true;
+        g_moneyAmount = amount;
+    }
+}
+
 void devKitFrame(GameWorld* world, bool windowOpen) {
-    const bool pending = g_giveWanted || g_cloneWanted;
+    const bool pending = g_giveWanted || g_cloneWanted || g_moneyWanted;
     if (world == 0 || (!windowOpen && !pending)) {
         g_wasOpen = false;
         return;
@@ -749,12 +935,16 @@ void devKitFrame(GameWorld* world, bool windowOpen) {
     if (pending) {
         if (!fence.open) {
             // A save is in course: the click keeps waiting.
-            publish(entries, sel);
+            publish(pl, entries, sel);
             return;
         }
         if (g_giveWanted) {
             g_giveWanted = false;
             doGive(world, entries, sel);
+        }
+        if (g_moneyWanted) {
+            g_moneyWanted = false;
+            doMoney(pl, sel);
         }
         if (g_cloneWanted) {
             g_cloneWanted = false;
@@ -763,10 +953,10 @@ void devKitFrame(GameWorld* world, bool windowOpen) {
         // What the click changed shows at once.
         const Selection again = readSelection(pl);
         scan(world, pl, again, entries);
-        publish(entries, again);
+        publish(pl, entries, again);
         return;
     }
-    publish(entries, sel);
+    publish(pl, entries, sel);
 }
 
 } // namespace features

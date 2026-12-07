@@ -27,6 +27,7 @@
 
 #include <core/Functions.h>   // KenshiLib::AddHook / GetRealAddress
 
+#include <algorithm>   // std::stable_sort
 #include <sstream>
 #include <vector>
 #include <string>
@@ -52,6 +53,8 @@ MyGUI::Button* g_kitNext = 0;
 MyGUI::Button* g_kitQty = 0;
 MyGUI::Button* g_kitGiveChar = 0;
 MyGUI::Button* g_kitGiveBuilding = 0;
+MyGUI::Button* g_kitMoneyAmt = 0;  // how many cats a click gives
+MyGUI::Button* g_kitMoney = 0;     // gives them; shows what the player has
 MyGUI::Button* g_kitResult = 0;    // what the last click did
 MyGUI::Button* g_kitClone = 0;
 std::string  g_kitSid;             // chosen item (survives the list changing)
@@ -59,21 +62,56 @@ int          g_kitQtyIndex = 1;
 unsigned int g_kitSeen = 0;        // DevKitView::revision painted last
 static const int KIT_QTY[] = { 1, 5, 20, 100 };
 static const int KIT_QTY_COUNT = 4;
+static const int KIT_MONEY[] = { 1000, 10000, 100000 };
+static const int KIT_MONEY_COUNT = 3;
+int          g_kitMoneyIndex = 1;
+// One line of the window (16 of them).
+static const float KIT_ROW_H = 0.058f;
 
 // The groups of the list. 0 bits = everything.
 static const int KIT_GROUP_BITS[] = {
     features::KIT_GROUP_BUILD, features::KIT_GROUP_RESEARCH,
-    features::KIT_GROUP_SUPPLY, features::KIT_GROUP_BASE, 0
+    features::KIT_GROUP_SEED, features::KIT_GROUP_SUPPLY,
+    features::KIT_GROUP_BASE, 0
 };
 static const char* const KIT_GROUP_NAME[] = {
-    "Construcao (materiais de obra)", "Pesquisa (livros, nucleos...)",
+    "Construcao (materiais de obra)", "Tecnologia (o que paga pesquisa)",
+    "Sementes (montar e pesquisar fazendas)",
     "Insumos (agua, combustivel, minerio...)",
     "O que a base tem, usa ou faz", "Todos"
 };
-static const int KIT_GROUP_COUNT = 5;
+static const int KIT_GROUP_COUNT = 6;
 int g_kitGroupIndex = 0;
 
-// The items of the chosen group, as positions in v.items.
+// "1.000.000" (the game writes money with dots too).
+std::string kitThousands(int n) {
+    std::ostringstream raw;
+    raw << (n < 0 ? -n : n);
+    const std::string d = raw.str();
+    std::string out;
+    for (size_t i = 0; i < d.size(); ++i) {
+        if (i > 0 && (d.size() - i) % 3 == 0) {
+            out += '.';
+        }
+        out += d[i];
+    }
+    return n < 0 ? "-" + out : out;
+}
+
+// How much the game uses the item, for the order inside a group.
+struct KitByUse {
+    const features::DevKitView* v;
+    bool research;
+    bool operator()(int a, int b) const {
+        const features::DevKitItem& ia = v->items[static_cast<size_t>(a)];
+        const features::DevKitItem& ib = v->items[static_cast<size_t>(b)];
+        return research ? ia.paysFor > ib.paysFor : ia.builtIn > ib.builtIn;
+    }
+};
+
+// The items of the chosen group, as positions in v.items. Construction,
+// technology and seeds come with the most used first (iron plates before
+// fabrics, books before AI cores); the other groups by name, as v.items is.
 void kitFiltered(const features::DevKitView& v, std::vector<int>& out) {
     out.clear();
     const int bits = KIT_GROUP_BITS[g_kitGroupIndex];
@@ -81,6 +119,13 @@ void kitFiltered(const features::DevKitView& v, std::vector<int>& out) {
         if (bits == 0 || (v.items[i].groups & bits) != 0) {
             out.push_back(static_cast<int>(i));
         }
+    }
+    if (bits == features::KIT_GROUP_BUILD || bits == features::KIT_GROUP_SEED
+        || bits == features::KIT_GROUP_RESEARCH) {
+        KitByUse by;
+        by.v = &v;
+        by.research = bits == features::KIT_GROUP_RESEARCH;
+        std::stable_sort(out.begin(), out.end(), by);
     }
 }
 
@@ -136,11 +181,16 @@ void refreshKit() {
         } else {
             const features::DevKitItem& it =
                 v.items[static_cast<size_t>(list[static_cast<size_t>(at)])];
+            const int bits = KIT_GROUP_BITS[g_kitGroupIndex];
             s << "Item " << (at + 1) << "/" << n << ": " << it.name << " ("
-              << it.units << " na base)";
-            if (!it.hasSample) {
-                s << " [EXPERIMENTAL]";
+              << it.units << " na base";
+            if (bits == features::KIT_GROUP_RESEARCH) {
+                s << "; paga " << it.paysFor << " pesquisas";
+            } else if (bits == features::KIT_GROUP_BUILD
+                       || bits == features::KIT_GROUP_SEED) {
+                s << "; em " << it.builtIn << " predios";
             }
+            s << ")";
         }
         g_kitItem->setCaption(s.str());
     }
@@ -160,6 +210,10 @@ void refreshKit() {
     } else {
         g_kitGiveBuilding->setCaption("Dar ao predio: " + v.buildingName);
     }
+    g_kitMoneyAmt->setCaption("Valor: " + kitThousands(KIT_MONEY[g_kitMoneyIndex]));
+    g_kitMoney->setCaption(v.hasMoney
+        ? "Dar cats ao jogador (tem " + kitThousands(v.money) + ")"
+        : std::string("Dar cats ao jogador (carregue um mundo)"));
     g_kitResult->setCaption(v.waiting ? std::string("esperando o jogo liberar...")
                             : (v.lastResult.empty()
                                    ? std::string("(o resultado aparece aqui e no log)")
@@ -187,6 +241,10 @@ void onKit(MyGUI::WidgetPtr sender) {
             features::devKitRequestGive(g_kitSid, KIT_QTY[g_kitQtyIndex],
                                         sender == g_kitGiveBuilding);
         }
+    } else if (sender == g_kitMoneyAmt) {
+        g_kitMoneyIndex = (g_kitMoneyIndex + 1) % KIT_MONEY_COUNT;
+    } else if (sender == g_kitMoney) {
+        features::devKitRequestMoney(KIT_MONEY[g_kitMoneyIndex]);
     } else if (sender == g_kitClone) {
         features::devKitRequestClone();
     }
@@ -195,7 +253,7 @@ void onKit(MyGUI::WidgetPtr sender) {
 
 MyGUI::Button* makeKitButton(MyGUI::Widget* parent, float x, float y, float w) {
     MyGUI::Button* b = parent->createWidgetReal<MyGUI::Button>(
-        "Kenshi_Button1", x, y, w, 0.066f, MyGUI::Align::Default, "");
+        "Kenshi_Button1", x, y, w, KIT_ROW_H, MyGUI::Align::Default, "");
     b->eventMouseButtonClick += MyGUI::newDelegate(onKit);
     return b;
 }
@@ -274,7 +332,7 @@ void onWindowButton(MyGUI::Window* sender, const std::string& button) {
 
 MyGUI::Button* makeButton(MyGUI::Widget* parent, float y, const char* name) {
     MyGUI::Button* b = parent->createWidgetReal<MyGUI::Button>(
-        "Kenshi_Button1", 0.03f, y, 0.94f, 0.066f, MyGUI::Align::Default, name);
+        "Kenshi_Button1", 0.03f, y, 0.94f, KIT_ROW_H, MyGUI::Align::Default, name);
     b->eventMouseButtonClick += MyGUI::newDelegate(onButton);
     return b;
 }
@@ -292,28 +350,31 @@ TitleScreen* titleHook(TitleScreen* thisptr) {
     // No world is loaded at the title screen: forget the previous one.
     core::onTitleScreen();
     MyGUI::Window* w = gui->createWidgetReal<MyGUI::Window>(
-        "Kenshi_WindowCX", 0.70f, 0.10f, 0.29f, 0.74f,
+        "Kenshi_WindowCX", 0.70f, 0.08f, 0.29f, 0.80f,
         MyGUI::Align::Default, "Window", "LSControlPanel");
     w->setCaption("LS - ferramentas de dev");
     w->eventWindowButtonPressed += MyGUI::newDelegate(onWindowButton);
     g_mainWin = w;
     MyGUI::Widget* c = w->getClientWidget();
     g_btnArea[core::AREA_WORK]      = makeButton(c, 0.010f, "LSBtnWork");
-    g_btnArea[core::AREA_LOGISTICS] = makeButton(c, 0.082f, "LSBtnLogistics");
-    g_btnArea[core::AREA_DEFENSE]   = makeButton(c, 0.154f, "LSBtnDefense");
-    g_btnArea[core::AREA_HEALTH]    = makeButton(c, 0.226f, "LSBtnHealth");
-    g_btnHaulOnce                   = makeButton(c, 0.310f, "LSBtnHaulOnce");
-    g_btnWipe                       = makeButton(c, 0.382f, "LSBtnWipe");
-    // ---- Test kit: materials for a test without mining and farming ----
-    g_kitGroup        = makeKitButton(c, 0.03f, 0.462f, 0.94f);
-    g_kitItem         = makeKitButton(c, 0.03f, 0.532f, 0.94f);
-    g_kitPrev         = makeKitButton(c, 0.03f, 0.602f, 0.30f);
-    g_kitNext         = makeKitButton(c, 0.35f, 0.602f, 0.30f);
-    g_kitQty          = makeKitButton(c, 0.67f, 0.602f, 0.30f);
-    g_kitGiveChar     = makeKitButton(c, 0.03f, 0.672f, 0.94f);
-    g_kitGiveBuilding = makeKitButton(c, 0.03f, 0.742f, 0.94f);
-    g_kitResult       = makeKitButton(c, 0.03f, 0.812f, 0.94f);
-    g_kitClone        = makeKitButton(c, 0.03f, 0.900f, 0.94f);
+    g_btnArea[core::AREA_LOGISTICS] = makeButton(c, 0.072f, "LSBtnLogistics");
+    g_btnArea[core::AREA_DEFENSE]   = makeButton(c, 0.134f, "LSBtnDefense");
+    g_btnArea[core::AREA_HEALTH]    = makeButton(c, 0.196f, "LSBtnHealth");
+    g_btnHaulOnce                   = makeButton(c, 0.268f, "LSBtnHaulOnce");
+    g_btnWipe                       = makeButton(c, 0.330f, "LSBtnWipe");
+    // ---- Test kit: materials and money for a test without mining, ----
+    // ---- farming and trading first                                ----
+    g_kitGroup        = makeKitButton(c, 0.03f, 0.402f, 0.94f);
+    g_kitItem         = makeKitButton(c, 0.03f, 0.464f, 0.94f);
+    g_kitPrev         = makeKitButton(c, 0.03f, 0.526f, 0.30f);
+    g_kitNext         = makeKitButton(c, 0.35f, 0.526f, 0.30f);
+    g_kitQty          = makeKitButton(c, 0.67f, 0.526f, 0.30f);
+    g_kitGiveChar     = makeKitButton(c, 0.03f, 0.588f, 0.94f);
+    g_kitGiveBuilding = makeKitButton(c, 0.03f, 0.650f, 0.94f);
+    g_kitMoneyAmt     = makeKitButton(c, 0.03f, 0.722f, 0.30f);
+    g_kitMoney        = makeKitButton(c, 0.35f, 0.722f, 0.62f);
+    g_kitResult       = makeKitButton(c, 0.03f, 0.794f, 0.94f);
+    g_kitClone        = makeKitButton(c, 0.03f, 0.876f, 0.94f);
     g_kitPrev->setCaption("< item");
     g_kitNext->setCaption("item >");
     g_kitSeen = 0;
