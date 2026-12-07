@@ -27,8 +27,8 @@
 
 __declspec(dllexport) void startPlugin() {
     std::string banner = std::string(ls::LS_NAME) + " " + ls::LS_VERSION
-        + " (Etapa 0, passo 0.6: menu, quadro de moradores, pedidos de "
-          "transporte, kit de teste)";
+        + " (Etapa 0, passo 0.7: funcao do predio, moradores por casa, "
+          "construtores, demanda de moradores, profissoes, patrulhas)";
     ls::diag::init(banner);
 
     if (!ls::core::versionGateAllowsHooks()) {
