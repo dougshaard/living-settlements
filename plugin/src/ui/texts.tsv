@@ -294,13 +294,17 @@ WORK_PROFS	Profissões: {0} minerador(es), {1} refinador(es)	Professions: {0} mi
 PATROL_COL_BASE	Guarnição	Garrison
 PATROL_COL_MINERS	Mineradores	Miners
 PATROL_COL_REFINERS	Refinadores	Refiners
+PATROL_GROUP_BASE	Base	Base
+DEF_STANCE	Só os guardas lutam: {0} morador(es) em passivo, {1} livre(s) para lutar	Only the guards fight: {0} resident(s) passive, {1} free to fight
+DEF_STANCE_PENDING	 ({0} ainda por mudar)	 ({0} still to change)
+DEF_STANCE_OBS	Defesa em Observando: {0} morador(es) continuam lutando; o passivo não é mudado	Defense is Observing: {0} resident(s) still fight; passive is not changed
 PATROL_TITLE	Patrulhas: {0} de {1} guarda(s) em ronda	Patrols: {0} of {1} guard(s) on a round
-PATROL_HINT	Arraste um Guarda para o grupo que ele vigia. Os guardas do mesmo grupo andam juntos: vão aonde o grupo está trabalhando, ficam por perto e seguem para o próximo lugar. Guarnição: torres. Só andam com a Defesa em Agindo.	Drag a Guard to the group to watch. The guards of one group walk together: they go where the group is working, stay near and move on to the next place. Garrison: turrets. They only move while Defense is Acting.
+PATROL_HINT	Arraste um Guarda para o grupo que ele vigia. Os guardas do mesmo grupo andam juntos: vão aonde o grupo está trabalhando, ficam por perto e seguem para o próximo lugar. Guarnição: torres; sem torre, ronda da base. Só com a Defesa em Agindo.	Drag a Guard to the group to watch. The guards of one group walk together: they go where the group is working, stay near and move on to the next place. Garrison: turrets; with no turret, the round of the base. Only while Defense is Acting.
 PATROL_NO_GUARDS	Nenhum Guarda ainda. Em Moradores, arraste alguém para a coluna Guarda; depois volte aqui para escolher a ronda.	No Guard yet. In Residents, drag someone to the Guard column; then come back here to choose the round.
 PATROL_SEL_NONE	Arraste o retrato de um guarda para a coluna do grupo que ele vai vigiar.	Drag the portrait of a guard to the column of the group to watch.
 PATROL_BACK	< Defesa	< Defense
 DEF_PATROLS_BTN	Patrulhas ({0})	Patrols ({0})
-DEF_PATROLS_NONE	Rondas: nenhuma. O botão Patrulhas põe guardas para vigiar quem trabalha.	Rounds: none. The Patrols button puts guards to watch the people who work.
+DEF_PATROLS_NONE	Rondas: nenhum guarda livre. O botão Patrulhas põe guardas para vigiar quem trabalha.	Rounds: no free guard. The Patrols button puts guards to watch the people who work.
 DEF_PATROLS_WAIT	Rondas: {0} guarda(s) escolhido(s); esperando a próxima rodada.	Rounds: {0} guard(s) chosen; waiting for the next round.
 DEF_PATROL_LINE	Ronda {0}: {1} guarda(s) juntos, {2} lugar(es)	Round {0}: {1} guard(s) together, {2} place(s)
 DEF_PATROL_MEMBERS	, {0} pessoa(s) no grupo	, {0} people in the group

@@ -36,6 +36,7 @@
 #include "features/Houses.h"
 #include "features/Logistics.h"
 #include "features/Patrols.h"
+#include "features/CombatStance.h"
 
 #include <kenshi/Enums.h>            // JOB_MEDIC, USE_TURRET
 #include <kenshi/util/hand.h>
@@ -706,6 +707,9 @@ int guardsOnPatrol() {
 std::string patrolGroupLabel(const features::PatrolLine& p) {
     int prof = 0;
     std::string houseKey;
+    if (p.target == "base") {
+        return tr(T_PATROL_GROUP_BASE);     // glossary: Ronda da base
+    }
     if (core::patrolTargetIsProfession(p.target, prof)) {
         return tr(prof == domain::PROF_MINER ? T_PATROL_COL_MINERS
                                              : T_PATROL_COL_REFINERS);
@@ -740,15 +744,30 @@ std::string defenseContent() {
     std::string text;
     addLine(text, trf(T_DEF_SUMMARY, num(static_cast<int>(v.turrets.size())),
                       num(v.turretsManned)));
-    // The rounds (glossary: Patrulha).
-    const features::PatrolsView& pv = features::patrolsView();
     int patrolLines = 0;
-    if (guardsOnPatrol() == 0) {
+    // Who fights (glossary: Postura de combate).
+    {
+        const features::StanceView& sv = features::combatStanceView();
+        if (sv.known) {
+            std::string line = sv.observing
+                ? trf(T_DEF_STANCE_OBS, num(sv.pending))
+                : trf(T_DEF_STANCE, num(sv.passive), num(sv.fighters));
+            if (!sv.observing && sv.pending > 0) {
+                line += trf(T_DEF_STANCE_PENDING, num(sv.pending));
+            }
+            addLine(text, line);
+            ++patrolLines;
+        }
+    }
+    // The rounds (glossary: Patrulha, Ronda da base).
+    const features::PatrolsView& pv = features::patrolsView();
+    const bool anyRound = pv.known && !pv.lines.empty();
+    if (!anyRound && guardsOnPatrol() == 0) {
         addLine(text, tr(T_DEF_PATROLS_NONE));
-        patrolLines = 1;
-    } else if (!pv.known || pv.lines.empty()) {
+        ++patrolLines;
+    } else if (!anyRound) {
         addLine(text, trf(T_DEF_PATROLS_WAIT, num(guardsOnPatrol())));
-        patrolLines = 1;
+        ++patrolLines;
     } else {
         for (size_t i = 0; i < pv.lines.size() && i < 3; ++i) {
             const features::PatrolLine& p = pv.lines[i];
