@@ -21,14 +21,13 @@
 #include "core/RunSwitches.h"
 #include "core/SaveState.h"
 #include "ui/ControlPanel.h"
-#include "probes/JobHookProbe.h"
 
 #include <string>
 
 __declspec(dllexport) void startPlugin() {
     std::string banner = std::string(ls::LS_NAME) + " " + ls::LS_VERSION
-        + " (Etapa 0, passo 0.7: funcao do predio, moradores por casa, "
-          "construtores, demanda de moradores, profissoes, patrulhas)";
+        + " (moradores, casas, trabalho, logistica com rotas, defesa com "
+          "patrulhas, saude)";
     ls::diag::init(banner);
 
     if (!ls::core::versionGateAllowsHooks()) {
@@ -42,10 +41,6 @@ __declspec(dllexport) void startPlugin() {
         return;
     }
 
-    // EXPERIMENTO: hook das funcoes da UI de jobs (atras de LS_ENABLE_JOBHOOK).
-    // Falha aqui NAO derruba o plugin -- so nao capturamos a chamada.
-    ls::probes::installJobHooks();
-
     // Step 0.4: mod state inside the save. A failure here does not stop
     // the plugin; the mod just does not persist anything.
     if (ls::LS_ENABLE_SAVE_STATE) {
@@ -58,7 +53,7 @@ __declspec(dllexport) void startPlugin() {
     // Menu and dev tools. A failure here does not stop the plugin.
     ls::ui::installControlPanel();
 
-    ls::diag::milestone("plugin inicializado; rodadas de POC a cada "
-                        "intervalo configurado (LsConfig.h)");
+    ls::diag::milestone("plugin inicializado; uma rodada a cada 10 "
+                        "segundos (LS_ROUND_SECONDS, LsConfig.h)");
     ls::diag::flush();
 }

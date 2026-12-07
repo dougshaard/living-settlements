@@ -38,12 +38,6 @@
     <ClCompile Include="src\domain\ReservationManager.cpp">
       <Filter>Source Files\domain</Filter>
     </ClCompile>
-    <ClCompile Include="src\probes\PlayerCharactersProbe.cpp">
-      <Filter>Source Files\pocs</Filter>
-    </ClCompile>
-    <ClCompile Include="src\probes\SettlementProbe.cpp">
-      <Filter>Source Files\pocs</Filter>
-    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="src\core\Diagnostics.h">
@@ -60,12 +54,6 @@
     </ClInclude>
     <ClInclude Include="src\domain\ReservationManager.h">
       <Filter>Header Files\domain</Filter>
-    </ClInclude>
-    <ClInclude Include="src\probes\PlayerCharactersProbe.h">
-      <Filter>Header Files\pocs</Filter>
-    </ClInclude>
-    <ClInclude Include="src\probes\SettlementProbe.h">
-      <Filter>Header Files\pocs</Filter>
     </ClInclude>
   </ItemGroup>
 </Project>

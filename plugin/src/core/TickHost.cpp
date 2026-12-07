@@ -2,12 +2,7 @@
 #include "core/TickHost.h"
 #include "core/Diagnostics.h"
 #include "core/LsConfig.h"
-#include "probes/PlayerCharactersProbe.h"
-#include "probes/SettlementProbe.h"
-#include "probes/ThreatProbe.h"
-#include "probes/WorkSnapshotProbe.h"
 #include "probes/LifecycleProbe.h"
-#include "probes/AiTaskProbe.h"
 #include "features/Staffing.h"
 #include "features/Garrison.h"
 #include "features/Patrols.h"
@@ -51,7 +46,7 @@ void (*g_mainLoopOrig)(GameWorld* thisptr, float time) = 0;
 float g_accumSeconds = 0.0f;
 unsigned long g_tickCount = 0;
 unsigned long g_lastRoundTick = 0;
-unsigned long g_pocRound = 0;
+unsigned long g_roundNumber = 0;
 
 // A UNIDADE do parametro 'time' do mainLoop NAO e documentada em nenhum
 // header/exemplo (suposicao: segundos reais). Guarda de sanidade:
@@ -226,10 +221,10 @@ void logModCensus(GameWorld* world) {
     }
 }
 
-void runPocRound(GameWorld* world, float accumulated) {
-    ++g_pocRound;
+void runRound(GameWorld* world, float accumulated) {
+    ++g_roundNumber;
     std::ostringstream head;
-    head << "---- rodada de POCs #" << g_pocRound
+    head << "---- rodada #" << g_roundNumber
          << " (tick " << g_tickCount
          << ", acumulado=" << accumulated
          << " 'time-units' em " << (g_tickCount - g_lastRoundTick)
@@ -249,28 +244,6 @@ void runPocRound(GameWorld* world, float accumulated) {
     // etc). NÃO captura access violation do jogo (isso exigiria /EHa);
     // um AV aqui é sinal de premissa errada sobre a API e DEVE derrubar
     // cedo na prova técnica, não ser engolido (PRINC-006).
-    if (LS_PROBE_PLAYER_CHARACTERS) {
-        try {
-            probes::playerCharactersProbe(world);
-        } catch (...) {
-            diag::error("POC-001 lancou excecao C++ -- POC-001 abortada; "
-                        "seguindo para a proxima POC");
-        }
-    }
-    if (LS_PROBE_SETTLEMENT) {
-        try {
-            probes::settlementProbe(world);
-        } catch (...) {
-            diag::error("POC-002 lancou excecao C++ -- POC-002 abortada");
-        }
-    }
-    if (LS_PROBE_THREAT) {
-        try {
-            probes::threatProbe(world);
-        } catch (...) {
-            diag::error("POC-003 lancou excecao C++ -- POC-003 abortada");
-        }
-    }
     // Steps 0.1, 0.2 and 0.5: territory reading and TERRITORY GATE. Runs
     // every round, before anything that writes. Everything below that
     // writes to the game runs only while the reference character stands in
@@ -314,20 +287,6 @@ void runPocRound(GameWorld* world, float accumulated) {
             core::saveStateRound(world);
         } catch (...) {
             diag::error("ESTADO (rodada) lancou excecao C++ -- ignorado");
-        }
-    }
-    if (LS_PROBE_WORK_SNAPSHOT) {
-        try {
-            probes::workSnapshotProbe(world);
-        } catch (...) {
-            diag::error("POC-020 (Marco 0) lancou excecao C++ -- abortada");
-        }
-    }
-    if (LS_ENABLE_AIPROBE) {
-        try {
-            probes::aiTaskProbe(world);
-        } catch (...) {
-            diag::error("AIPROBE (read-only) lancou excecao C++ -- abortada");
         }
     }
     // Limpeza de cargos ANTES do organizador/guarnicao: a rodada que zera o
@@ -553,11 +512,11 @@ void mainLoopHook(GameWorld* thisptr, float time) {
     // (isPaused: o jogador pausou; não gastamos orçamento de POC.)
     if (thisptr != 0 && !thisptr->isPaused()) {
         g_accumSeconds += time;
-        if (g_accumSeconds >= LS_POC_INTERVAL_SECONDS
+        if (g_accumSeconds >= LS_ROUND_SECONDS
             && (g_tickCount - g_lastRoundTick) >= LS_MIN_TICKS_BETWEEN_ROUNDS) {
             float accumulated = g_accumSeconds;
             g_accumSeconds = 0.0f;
-            runPocRound(thisptr, accumulated);
+            runRound(thisptr, accumulated);
         }
     }
 
@@ -574,7 +533,7 @@ GateView gateView() {
     v.baseNames = g_gateBaseNames;
     v.referenceName = g_gateRefName;
     v.referenceTown = g_gateRefTown;
-    v.round = g_pocRound;
+    v.round = g_roundNumber;
     const bool confirmed = LS_ENABLE_SAVE_STATE ? core::baseConfirmed() : true;
     if (!g_gateLogged) {
         v.phase = PHASE_NO_WORLD;
