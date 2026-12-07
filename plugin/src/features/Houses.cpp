@@ -213,7 +213,7 @@ void logReading(const HousesView& v, int byIndoors, int byParent,
         const HouseLine& h = v.houses[i];
         key << ";" << h.key << "=" << h.fn << "," << h.stationsInside << ","
             << h.stationsOutside << "," << h.storages << "," << h.beds << ","
-            << (h.found ? 1 : 0) << "," << core::houseResidentCount(h.key)
+            << h.training << "," << (h.found ? 1 : 0) << "," << core::houseResidentCount(h.key)
             << "," << h.slots << "," << h.needed << "," << h.workers;
     }
     if (key.str() == g_logged) {
@@ -250,6 +250,9 @@ void logReading(const HousesView& v, int byIndoors, int byParent,
             s << ": dentro " << h.stationsInside << " estacao(oes), "
               << h.storages << " deposito(s), " << h.beds << " cama(s); fora "
               << h.stationsOutside << " estacao(oes)";
+            if (h.training > 0) {
+                s << "; " << h.training << " equipamento(s) de treino";
+            }
             if (!h.stationNames.empty()) {
                 s << " (" << h.stationNames << ")";
             }
@@ -472,7 +475,9 @@ void housesTick(GameWorld* world) {
         const bool storage = !station
             && (f == BF_RESOURCE_STORAGE || f == BF_GENERAL_STORAGE);
         const bool bed = (f == BF_BED || f == BF_SKELETON_BED);
-        if (!station && !storage && !bed) {
+        // Equipamento de treino (glossary): BF_TRAINING, Enums.h:132.
+        const bool training = !station && f == BF_TRAINING;
+        if (!station && !storage && !bed && !training) {
             continue;
         }
         ++parts;
@@ -498,6 +503,36 @@ void housesTick(GameWorld* world) {
         if (bed) {
             if (inside >= 0) {
                 ++houses[inside].line.beds;
+            }
+            continue;
+        }
+        if (training) {
+            // Inside a Quartel: of that one. Anywhere else (outdoors, or
+            // inside another house): of the nearest Quartel, as an outdoor
+            // station is of the nearest house of its kind.
+            int of = (inside >= 0
+                      && houses[inside].line.fn == domain::HOUSE_BARRACKS)
+                         ? inside : -1;
+            if (of < 0) {
+                const Ogre::Vector3 p = b->getPosition();
+                double bestD2 = 0.0;
+                for (size_t h = 0; h < houses.size(); ++h) {
+                    if (houses[h].line.fn != domain::HOUSE_BARRACKS) {
+                        continue;
+                    }
+                    const double dx = p.x - houses[h].pos.x;
+                    const double dy = p.y - houses[h].pos.y;
+                    const double dz = p.z - houses[h].pos.z;
+                    const double d2 = dx * dx + dy * dy + dz * dz;
+                    if (of < 0 || d2 < bestD2) {
+                        of = static_cast<int>(h);
+                        bestD2 = d2;
+                    }
+                }
+            }
+            if (of >= 0) {
+                ++houses[of].line.training;
+                houseOf[key] = houses[of].line.key;
             }
             continue;
         }

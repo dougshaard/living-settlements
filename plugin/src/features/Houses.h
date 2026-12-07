@@ -29,6 +29,9 @@ struct HouseLine {
     int         stationsOutside;  // outdoor stations that belong to it
     int         storages;         // storage containers inside
     int         beds;             // beds inside
+    int         training;         // training equipment (glossary: Equipamento
+                                  // de treino): inside, or outdoors when
+                                  // this is the nearest Quartel
     std::string stationNames;     // "Forja, Bancada" (the first ones)
     bool        found;            // false: only in the save, not seen now
     // Demanda de moradores (glossary), for a house with a work function:
@@ -39,7 +42,8 @@ struct HouseLine {
     int         covered;          // its slots held by people from outside
     std::string candidates;       // best free people: "Ana (30), Rui (22)"
     HouseLine() : fn(0), x(0), y(0), z(0), stationsInside(0),
-                  stationsOutside(0), storages(0), beds(0), found(false),
+                  stationsOutside(0), storages(0), beds(0), training(0),
+                  found(false),
                   slots(0), needed(0), workers(0), missing(0), covered(0) {}
 };
 
