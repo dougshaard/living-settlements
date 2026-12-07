@@ -66,7 +66,8 @@ struct GuardLine {
     std::string name;
     int         turretJobs;     // turret jobs in the job list
     bool        byRole;         // has the role Guarda
-    GuardLine() : turretJobs(0), byRole(false) {}
+    int         guardClass;     // domain::GuardClass (a guard by role)
+    GuardLine() : turretJobs(0), byRole(false), guardClass(0) {}
 };
 
 struct MedicLine {

@@ -12,6 +12,7 @@
 // MyGUI::Gui::getInstancePtr, createWidgetReal, eventMouseButtonClick.
 #include "ui/ControlPanel.h"
 #include "ui/MainMenu.h"
+#include "ui/LoadoutPanel.h"
 #include "core/RunSwitches.h"
 #include "core/Diagnostics.h"
 #include "core/LsConfig.h"
@@ -71,17 +72,19 @@ static const float KIT_ROW_H = 0.058f;
 // The groups of the list. 0 bits = everything.
 static const int KIT_GROUP_BITS[] = {
     features::KIT_GROUP_BUILD, features::KIT_GROUP_RESEARCH,
-    features::KIT_GROUP_TRAINING, features::KIT_GROUP_SEED,
+    features::KIT_GROUP_TRAINING, features::KIT_GROUP_GEAR,
+    features::KIT_GROUP_SEED,
     features::KIT_GROUP_SUPPLY, features::KIT_GROUP_BASE, 0
 };
 static const char* const KIT_GROUP_NAME[] = {
     "Construcao (materiais de obra)", "Tecnologia (o que paga pesquisa)",
     "Treino (bonecos, torres de treino, caixas)",
+    "Equipamento (armas, armaduras, bestas, virotes)",
     "Sementes (montar e pesquisar fazendas)",
     "Insumos (agua, combustivel, minerio...)",
     "O que a base tem, usa ou faz", "Todos"
 };
-static const int KIT_GROUP_COUNT = 7;
+static const int KIT_GROUP_COUNT = 8;
 int g_kitGroupIndex = 0;
 
 // "1.000.000" (the game writes money with dots too).
@@ -186,6 +189,11 @@ void refreshKit() {
             const int bits = KIT_GROUP_BITS[g_kitGroupIndex];
             s << "Item " << (at + 1) << "/" << n << ": " << it.name << " ("
               << it.units << " na base";
+            if (bits == features::KIT_GROUP_GEAR && !it.hasSample) {
+                // Nobody holds one to copy: the game creates it, and that
+                // was never tried in the game for a weapon.
+                s << "; sem amostra: salve antes";
+            }
             if (bits == features::KIT_GROUP_RESEARCH) {
                 s << "; paga " << it.paysFor << " pesquisas";
             } else if (bits == features::KIT_GROUP_BUILD
@@ -388,6 +396,7 @@ TitleScreen* titleHook(TitleScreen* thisptr) {
     diag::milestone("FERRAMENTAS DE DEV: janela criada, oculta (abre em "
                     "Ajustes > ferramentas de desenvolvimento)");
     createMainMenu(gui);
+    createLoadoutPanel(gui);
     return ts;
 }
 

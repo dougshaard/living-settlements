@@ -35,9 +35,14 @@ void setResidentBoardChanged(BoardChangedFn fn);
 //     the garrison of the base, the others the groups a guard may watch on a
 //     round (the Mineradores, the Refinadores, the people of each house). A
 //     drop gives the guard that round.
+//   BOARD_CLASSES: only the people with the role Guarda; one column per
+//     guard class (glossary: Classe de guarda). A drop gives the guard that
+//     class; the button at the bottom locks or unlocks the equipment of the
+//     selected guard.
 enum BoardMode {
     BOARD_RESIDENTS = 0,
-    BOARD_PATROLS = 1
+    BOARD_PATROLS = 1,
+    BOARD_CLASSES = 2
 };
 void setResidentBoardMode(BoardMode mode);
 

@@ -123,6 +123,7 @@
     <ClCompile Include="src\features\Medics.cpp" />
     <ClCompile Include="src\core\Territory.cpp" />
     <ClCompile Include="src\ui\ControlPanel.cpp" />
+    <ClCompile Include="src\ui\LoadoutPanel.cpp" />
     <ClCompile Include="src\ui\MainMenu.cpp" />
     <ClCompile Include="src\ui\Portraits.cpp" />
     <ClCompile Include="src\ui\ResidentBoard.cpp" />
@@ -170,6 +171,7 @@
     <ClInclude Include="src\features\Medics.h" />
     <ClInclude Include="src\core\Territory.h" />
     <ClInclude Include="src\ui\ControlPanel.h" />
+    <ClInclude Include="src\ui\LoadoutPanel.h" />
     <ClInclude Include="src\ui\MainMenu.h" />
     <ClInclude Include="src\ui\Portraits.h" />
     <ClInclude Include="src\ui\ResidentBoard.h" />

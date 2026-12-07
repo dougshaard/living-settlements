@@ -331,3 +331,77 @@ DEF_BARRACKS_NONE	Quartel: nenhum. Em Casas, dê a função Quartel a uma casa: 
 DEF_BARRACKS_HOMELESS	{0} guarda(s) sem Quartel: não treinam e não têm onde descansar.	{0} guard(s) with no Barracks: they do not train and have nowhere to rest.
 DEF_TRAIN_TESTING	Treino: a ordem de usar o equipamento ainda está em teste (jeito {0} de 3), um guarda por vez.	Training: the order to use the equipment is still being tested (way {0} of 3), one guard at a time.
 DEF_TRAIN_DEAD	Treino desligado: nenhuma das 3 ordens colocou um guarda no equipamento. Veja o log.	Training is off: none of the 3 orders put a guard on the equipment. See the log.
+CLASS_RECRUIT	Recruta	Recruit
+CLASS_TANK	Tanque	Tank
+CLASS_SHOOTER	Atirador	Shooter
+CLASS_ASSAULT	Assalto	Assault
+CLASS_MEDIC	Socorrista	Field medic
+CLASS_TITLE	Classes de guarda: {0} de {1} guarda(s) com classe	Guard classes: {0} of {1} guard(s) with a class
+CLASS_HINT	Arraste um Guarda para a classe dele. A classe diz o equipamento padrão que ele usa (botão Equipamento, em Defesa), o que ele treina no Quartel e quem vai primeiro para as torres (Atirador). Recruta: sem equipamento padrão, treina de tudo. Em paz, o guarda busca as peças no Arsenal (recipientes dentro do Quartel) ou na bancada que as fez, e veste; o que faltar é pedido às oficinas. Só com a Defesa em Agindo.	Drag a Guard to its class. The class says the standard equipment he uses (Equipment button, in Defense), what he trains at the Barracks and who goes to the turrets first (Shooter). Recruit: no standard equipment, trains a bit of everything. In peace the guard fetches the pieces from the Armoury (containers inside the Barracks) or from the bench that made them, and puts them on; what is missing is asked of the workshops. Only while Defense is Acting.
+CLASS_NO_GUARDS	Nenhum Guarda ainda. Em Moradores, arraste alguém para a coluna Guarda; depois volte aqui para dar a classe.	No Guard yet. In Residents, drag someone to the Guard column; then come back here to give the class.
+CLASS_STATUS	Agora: {0} com o equipamento inteiro, {1} buscando peças, {2} tipo(s) de peça em falta.	Now: {0} fully equipped, {1} fetching pieces, {2} kind(s) of piece missing.
+CLASS_SEL	{0}: {1}; equipamento {2}	{0}: {1}; equipment {2}
+CLASS_SEL_FREE	cuidado pelo mod	looked after by the mod
+CLASS_SEL_LOCKED	travado (o mod não mexe)	locked (the mod leaves it alone)
+CLASS_SEL_NONE	Arraste o retrato de um guarda para a classe dele. Clique no retrato para travar o equipamento dele.	Drag the portrait of a guard to its class. Click the portrait to lock its equipment.
+CLASS_LOCK	Travar equipamento	Lock equipment
+CLASS_UNLOCK	Destravar equipamento	Unlock equipment
+DEF_CLASSES_BTN	Classes ({0})	Classes ({0})
+DEF_LOADOUT_BTN	Equipamento	Equipment
+DEF_POSTS	Torres por ordem do mod: {0} com guarda no posto, {1} a caminho, {2} sem ninguém	Turrets by the mod's order: {0} with the guard on post, {1} on the way, {2} with nobody
+DEF_POSTS_FIXED	; {0} com cargo fixo ou outra pessoa	; {0} with a fixed job or someone else
+DEF_POST_TESTING	Torres: a ordem de ir à torre ainda está em teste (jeito {0} de 3), uma torre por vez.	Turrets: the order to man a turret is still being tested (way {0} of 3), one turret at a time.
+DEF_POST_DEAD	Torres: nenhuma das 3 ordens colocou um guarda numa torre; a guarnição voltou ao cargo fixo do jogo. Veja o log.	Turrets: none of the 3 orders put a guard on a turret; the garrison went back to the game's fixed job. See the log.
+DEF_ARMORY	Equipamento padrão: {0} guarda(s) com classe, {1} com tudo; Arsenal: {2} recipiente(s)	Standard equipment: {0} guard(s) with a class, {1} fully equipped; Armoury: {2} container(s)
+DEF_ARMORY_FETCHING	, {0} buscando peças	, {0} fetching pieces
+DEF_ARMORY_NO_STORE	Arsenal: nenhum recipiente dentro de um Quartel. Ponha um baú no Quartel: é de lá que os guardas pegam o equipamento.	Armoury: no container inside a Barracks. Put a chest in the Barracks: that is where the guards take their equipment from.
+DEF_ARMORY_MISSING	Falta: {0}	Missing: {0}
+DEF_ARMORY_MISSING_ITEM	{0} x{1}	{0} x{1}
+DEF_ARMORY_NO_BENCH	 (sem bancada que faça)	 (no bench makes it)
+DEF_ARMORY_MAKING	 ({0} sendo feita(s))	 ({0} being made)
+DEF_DRESS_TESTING	Vestir: o jeito de pôr a peça no guarda ainda está em teste (jeito {0} de 3), uma peça por vez.	Dressing: the way of putting a piece on a guard is still being tested (way {0} of 3), one piece at a time.
+DEF_DRESS_DEAD	Vestir desligado: nenhum dos 3 jeitos pôs uma peça num guarda. Veja o log.	Dressing is off: none of the 3 ways put a piece on a guard. See the log.
+DEF_CRAFT_DEAD	Pedido às oficinas desligado: a bancada não aceitou o pedido. Veja o log.	Workshop orders are off: the bench did not take the order. See the log.
+DEF_GUARD_CLASS	{0} ({1})	{0} ({1})
+LOAD_TITLE	LS - equipamento padrão	LS - standard equipment
+LOAD_CLASS	Classe: {0} - {1} guarda(s), {2} com tudo (clique: outra classe)	Class: {0} - {1} guard(s), {2} fully equipped (click: next class)
+LOAD_PLACE	{0}: {1}	{0}: {1}
+LOAD_PLACE_CHOSEN	> {0}: {1}	> {0}: {1}
+LOAD_EMPTY	(vazio)	(empty)
+LOAD_GONE	{0} (não existe neste jogo)	{0} (not in this game)
+LOAD_SLOT_WEAPON	Arma principal	Main weapon
+LOAD_SLOT_SIDEARM	Arma secundária	Second weapon
+LOAD_SLOT_AMMO	Munição	Ammunition
+LOAD_SLOT_HEAD	Cabeça	Head
+LOAD_SLOT_BODY	Corpo	Body
+LOAD_SLOT_SHIRT	Camisa	Shirt
+LOAD_SLOT_LEGS	Pernas	Legs
+LOAD_SLOT_BOOTS	Pés	Feet
+LOAD_SUB	Subcategoria: {0} - {1} peça(s) (clique: outra)	Subcategory: {0} - {1} piece(s) (click: next)
+LOAD_SUB_KATANA	Katanas	Katanas
+LOAD_SUB_SABRE	Sabres	Sabres
+LOAD_SUB_BLUNT	Armas contundentes	Blunt weapons
+LOAD_SUB_HEAVY	Armas pesadas	Heavy weapons
+LOAD_SUB_HACKER	Cutelos	Hackers
+LOAD_SUB_POLEARM	Armas de haste	Polearms
+LOAD_SUB_CROSSBOW	Bestas	Crossbows
+LOAD_SUB_AMMO	Virotes	Bolts
+LOAD_SUB_CLOTH	Roupa	Cloth
+LOAD_SUB_LIGHT	Armadura leve	Light armour
+LOAD_SUB_MEDIUM	Armadura média	Medium armour
+LOAD_SUB_HEAVY_ARMOUR	Armadura pesada	Heavy armour
+LOAD_ITEM	Peça {0}/{1}: {2}	Piece {0}/{1}: {2}
+LOAD_ITEM_STOCK	 - {0} no Arsenal e nas bancadas, {1} em uso	 - {0} in the Armoury and the benches, {1} in use
+LOAD_ITEM_NONE	(nenhuma peça desta subcategoria serve neste lugar)	(no piece of this subcategory fits this place)
+LOAD_PREV	< peça	< piece
+LOAD_NEXT	peça >	piece >
+LOAD_USE	Usar esta peça em: {0}	Use this piece for: {0}
+LOAD_CLEAR	Deixar vazio: {0}	Leave empty: {0}
+LOAD_SUGGEST	Preencher com o padrão sugerido: {0}	Fill with the suggested set: {0}
+LOAD_CRAFT_ON	Pedir às oficinas o que falta: sim	Ask the workshops for what is missing: yes
+LOAD_CRAFT_OFF	Pedir às oficinas o que falta: não	Ask the workshops for what is missing: no
+LOAD_DEV_GIVE	(dev) Dar esta peça ao personagem selecionado	(dev) Give this piece to the selected character
+LOAD_RESULT_NONE	(o que você mudar aparece aqui)	(what you change shows here)
+LOAD_RESULT_SET	{0}, {1}: {2}	{0}, {1}: {2}
+LOAD_RESULT_SUGGESTED	{0}: {1} lugar(es) preenchido(s) pelo padrão sugerido	{0}: {1} place(s) filled by the suggested set
+LOAD_NO_WORLD	Carregue um mundo e deixe a Defesa rodar uma vez: o catálogo de equipamento é lido do jogo.	Load a world and let Defense run once: the equipment catalogue is read from the game.

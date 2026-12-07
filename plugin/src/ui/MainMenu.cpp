@@ -20,6 +20,7 @@
 #include "ui/MainMenu.h"
 #include "ui/ControlPanel.h"
 #include "ui/ResidentBoard.h"
+#include "ui/LoadoutPanel.h"
 #include "ui/HouseLabels.h"
 #include "ui/Texts.h"
 #include "core/Diagnostics.h"
@@ -30,6 +31,7 @@
 #include "core/SaveState.h"
 #include "core/TickHost.h"
 #include "domain/HousePolicy.h"
+#include "domain/EquipPolicy.h"
 #include "domain/Requests.h"
 #include "features/BaseSurvey.h"
 #include "features/Construction.h"
@@ -37,6 +39,8 @@
 #include "features/Logistics.h"
 #include "features/Patrols.h"
 #include "features/Barracks.h"
+#include "features/Garrison.h"
+#include "features/Armory.h"
 #include "features/CombatStance.h"
 #include "features/Staffing.h"
 
@@ -224,6 +228,12 @@ bool            g_resBoardView = true;     // the board is the first view
 // with only the guards and one column per round. Opened from Defesa.
 bool            g_resPatrolView = false;
 MyGUI::Button*  g_defPatrols = 0;          // on the Defesa page
+// The Classes view (glossary: Classe de guarda): the same board again, one
+// column per guard class. Opened from Defesa. Never on with the Patrulhas
+// view.
+bool            g_resClassView = false;
+MyGUI::Button*  g_defClasses = 0;          // on the Defesa page
+MyGUI::Button*  g_defLoadout = 0;          // opens the Equipamento window
 
 // ---- the four area pages ----
 struct AreaPage {
@@ -762,6 +772,84 @@ std::string defenseContent() {
     addLine(text, trf(T_DEF_SUMMARY, num(static_cast<int>(v.turrets.size())),
                       num(v.turretsManned)));
     int patrolLines = 0;
+    // The turrets as posts held by the mod's order (glossary: Posto).
+    {
+        const features::GarrisonView& gv = features::garrisonView();
+        if (gv.known && gv.turrets > 0) {
+            if (gv.orderDead) {
+                addLine(text, tr(T_DEF_POST_DEAD));
+                ++patrolLines;
+            } else {
+                std::string line = trf(T_DEF_POSTS, num(gv.onPost),
+                                       num(gv.walking), num(gv.unmanned));
+                if (gv.fixedJobs > 0) {
+                    line += trf(T_DEF_POSTS_FIXED, num(gv.fixedJobs));
+                }
+                addLine(text, line);
+                ++patrolLines;
+                if (!gv.orderProven && !gv.observing) {
+                    addLine(text, trf(T_DEF_POST_TESTING, num(gv.orderWay)));
+                    ++patrolLines;
+                }
+            }
+        }
+    }
+    // The classes and the Arsenal (glossary: Classe de guarda, Equipamento
+    // padrao, Arsenal).
+    {
+        const features::ArmoryView& av = features::armoryView();
+        int withClass = 0, dressed = 0;
+        for (int c = 1; c < domain::CLASS_COUNT; ++c) {
+            withClass += av.classes[c].guards;
+            dressed += av.classes[c].dressed;
+        }
+        if (av.known && withClass > 0) {
+            std::string line = trf(T_DEF_ARMORY, num(withClass), num(dressed),
+                                   num(av.arsenals));
+            if (av.fetching > 0) {
+                line += trf(T_DEF_ARMORY_FETCHING, num(av.fetching));
+            }
+            addLine(text, line);
+            ++patrolLines;
+            if (av.arsenals == 0) {
+                addLine(text, tr(T_DEF_ARMORY_NO_STORE));
+                ++patrolLines;
+            }
+            if (!av.missing.empty()) {
+                std::string items;
+                for (size_t i = 0; i < av.missing.size() && i < 3; ++i) {
+                    const features::ArmoryMissing& m = av.missing[i];
+                    if (i > 0) {
+                        items += ", ";
+                    }
+                    items += trf(T_DEF_ARMORY_MISSING_ITEM, plain(m.name),
+                                 num(m.without));
+                    if (m.beingMade > 0) {
+                        items += trf(T_DEF_ARMORY_MAKING, num(m.beingMade));
+                    } else if (m.noBench) {
+                        items += tr(T_DEF_ARMORY_NO_BENCH);
+                    }
+                }
+                if (av.missing.size() > 3) {
+                    items += " " + trf(T_MORE_LINES,
+                        num(static_cast<int>(av.missing.size()) - 3));
+                }
+                addLine(text, trf(T_DEF_ARMORY_MISSING, items));
+                ++patrolLines;
+            }
+            if (av.dressDead) {
+                addLine(text, tr(T_DEF_DRESS_DEAD));
+                ++patrolLines;
+            } else if (!av.dressProven && !av.observing) {
+                addLine(text, trf(T_DEF_DRESS_TESTING, num(av.dressWay)));
+                ++patrolLines;
+            }
+            if (av.craftDead) {
+                addLine(text, tr(T_DEF_CRAFT_DEAD));
+                ++patrolLines;
+            }
+        }
+    }
     // Who fights (glossary: Postura de combate).
     {
         const features::StanceView& sv = features::combatStanceView();
@@ -860,7 +948,8 @@ std::string defenseContent() {
     }
     int shown = 0;
     const int n = static_cast<int>(v.turrets.size());
-    const int turretLines = 8 - patrolLines;   // room for the lines above
+    // Room for the lines above; two turrets are always shown.
+    const int turretLines = patrolLines > 6 ? 2 : 8 - patrolLines;
     for (int pass = 0; pass < 2; ++pass) {   // empty turrets first
         for (int i = 0; i < n && shown < turretLines; ++i) {
             const features::TurretLine& t = v.turrets[i];
@@ -888,8 +977,13 @@ std::string defenseContent() {
             if (i > 0) {
                 names += ", ";
             }
-            names += trf(T_DEF_GUARD_ITEM, plain(v.guards[i].name),
-                         num(v.guards[i].turretJobs));
+            // A guard by role shows the class the owner gave; somebody
+            // with a turret job and another role, how many.
+            names += v.guards[i].byRole
+                ? trf(T_DEF_GUARD_CLASS, plain(v.guards[i].name),
+                      guardClassLabel(v.guards[i].guardClass))
+                : trf(T_DEF_GUARD_ITEM, plain(v.guards[i].name),
+                      num(v.guards[i].turretJobs));
         }
         if (v.guards.size() > 8) {
             names += " " + trf(T_MORE_LINES,
@@ -1022,6 +1116,7 @@ void onNav(MyGUI::Widget* sender) {
         }
     }
     g_resPatrolView = false;   // "Moradores" on the left opens the residents
+    g_resClassView = false;
     g_giveBackArmed = false;   // a confirmation does not survive leaving
     repaint();
 }
@@ -1029,8 +1124,24 @@ void onNav(MyGUI::Widget* sender) {
 // Defesa -> the Patrulhas view (the board of the guards).
 void onOpenPatrols(MyGUI::Widget* /*sender*/) {
     g_resPatrolView = true;
+    g_resClassView = false;
     g_resVetoView = false;
     g_current = PAGE_RESIDENTS;
+    repaint();
+}
+
+// Defesa -> the Classes view (the board of the guards, by class).
+void onOpenClasses(MyGUI::Widget* /*sender*/) {
+    g_resClassView = true;
+    g_resPatrolView = false;
+    g_resVetoView = false;
+    g_current = PAGE_RESIDENTS;
+    repaint();
+}
+
+// Defesa -> the window where the standard equipment of a class is chosen.
+void onOpenLoadout(MyGUI::Widget* /*sender*/) {
+    setLoadoutPanelVisible(!loadoutPanelVisible());
     repaint();
 }
 
@@ -1141,8 +1252,9 @@ void onResidentNav(MyGUI::Widget* sender) {
 
 // In the Patrulhas view this button is "Ver moradores".
 void onResidentView(MyGUI::Widget* /*sender*/) {
-    if (g_resPatrolView) {
+    if (g_resPatrolView || g_resClassView) {
         g_resPatrolView = false;
+        g_resClassView = false;
     } else {
         g_resVetoView = !g_resVetoView;
     }
@@ -1153,8 +1265,9 @@ void onResidentView(MyGUI::Widget* /*sender*/) {
 // Board of portraits <-> the list with one button per person. In the
 // Patrulhas view this button goes back to Defesa.
 void onResidentMode(MyGUI::Widget* /*sender*/) {
-    if (g_resPatrolView) {
+    if (g_resPatrolView || g_resClassView) {
         g_resPatrolView = false;
+        g_resClassView = false;
         g_current = PAGE_DEFENSE;
     } else {
         g_resBoardView = !g_resBoardView;
@@ -1423,9 +1536,14 @@ void buildArea(MyGUI::Widget* page, int a) {
     const bool logistics = (a == core::AREA_LOGISTICS);
     p.title = makeLine(page, 0.0f, 0.00f, 1.0f, 0.07f, true);
     if (a == core::AREA_DEFENSE) {
-        // At the right of the title: opens the Patrulhas view.
-        g_defPatrols = makeButton(page, SKIN_BUTTON, 0.68f, 0.00f, 0.32f,
+        // At the right of the title: the Patrulhas view, the Classes
+        // view and the window of the standard equipment.
+        g_defPatrols = makeButton(page, SKIN_BUTTON, 0.34f, 0.00f, 0.21f,
                                   0.07f, onOpenPatrols);
+        g_defClasses = makeButton(page, SKIN_BUTTON, 0.56f, 0.00f, 0.21f,
+                                  0.07f, onOpenClasses);
+        g_defLoadout = makeButton(page, SKIN_BUTTON, 0.78f, 0.00f, 0.22f,
+                                  0.07f, onOpenLoadout);
     }
     for (int s = 0; s < 3; ++s) {
         p.state[s] = makeButton(page, SKIN_TOGGLE, 0.34f * s, 0.08f, 0.32f,
@@ -1948,14 +2066,60 @@ void paintPatrolBoard() {
     }
 }
 
+// The Classes view: the board, with only the guards and the classes.
+void paintClassBoard() {
+    const std::vector<core::RosterEntry>& r = core::roster();
+    int guards = 0, withClass = 0;
+    for (size_t i = 0; i < r.size(); ++i) {
+        if (r[i].h.isValid() && r[i].role == core::ROLE_GUARD) {
+            ++guards;
+            if (core::guardClassOfHand(r[i].h) != domain::CLASS_RECRUIT) {
+                ++withClass;
+            }
+        }
+    }
+    setText(g_resTitle, trf(T_CLASS_TITLE, num(withClass), num(guards)));
+    std::string hint = tr(guards == 0 ? T_CLASS_NO_GUARDS : T_CLASS_HINT);
+    {
+        const features::ArmoryView& av = features::armoryView();
+        if (av.known && withClass > 0) {
+            int dressed = 0;
+            for (int c = 1; c < domain::CLASS_COUNT; ++c) {
+                dressed += av.classes[c].dressed;
+            }
+            addLine(hint, trf(T_CLASS_STATUS, num(dressed), num(av.fetching),
+                              num(static_cast<int>(av.missing.size()))));
+        }
+    }
+    setPara(g_resHint, hint);
+    for (int i = 0; i < RESIDENT_ROWS; ++i) {
+        g_resRowHand[i] = hand();
+        g_resRowName[i].clear();
+        g_resRowHasVeto[i] = false;
+        show(g_resName[i], false);
+        show(g_resVetoText[i], false);
+        show(g_resRole[i], false);
+        show(g_resGive[i], false);
+    }
+    show(g_resAll, false);
+    show(g_resNone, false);
+    setCaption(g_resView, tr(T_RES_SHOW_PEOPLE));
+    if (g_current == PAGE_RESIDENTS) {
+        paintResidentBoard();
+    }
+}
+
 void paintResidents() {
     setCaption(g_resPrev, tr(T_RES_PREV));
     setCaption(g_resNext, tr(T_RES_NEXT));
     setCaption(g_resAll, tr(T_RES_ALL));
     setCaption(g_resNone, tr(T_RES_NONE));
-    const bool patrol = g_resPatrolView;
+    const bool classes = g_resClassView;
+    // "patrol" below: one of the two views of the guards opened from Defesa.
+    const bool patrol = g_resPatrolView || classes;
     const bool board = patrol || (g_resBoardView && !g_resVetoView);
-    setResidentBoardMode(patrol ? BOARD_PATROLS : BOARD_RESIDENTS);
+    setResidentBoardMode(classes ? BOARD_CLASSES
+                         : patrol ? BOARD_PATROLS : BOARD_RESIDENTS);
     // Off the page the board is hidden too: that also ends a drag whose
     // release would never come (the menu changed page by itself).
     showResidentBoard(board && g_current == PAGE_RESIDENTS);
@@ -1966,7 +2130,9 @@ void paintResidents() {
     setCaption(g_resMode, tr(patrol ? T_PATROL_BACK
                                     : (g_resBoardView ? T_RES_SHOW_LIST
                                                       : T_RES_SHOW_BOARD)));
-    if (patrol) {
+    if (classes) {
+        paintClassBoard();
+    } else if (patrol) {
         paintPatrolBoard();
     } else if (board) {
         paintResidentsBoard();
@@ -2052,6 +2218,19 @@ void paintArea(int a, const core::GateView& g) {
     if (area == core::AREA_DEFENSE) {
         setCaption(g_defPatrols, trf(T_DEF_PATROLS_BTN,
                                      num(guardsOnPatrol())));
+        {
+            const std::vector<core::RosterEntry>& r = core::roster();
+            int withClass = 0;
+            for (size_t i = 0; i < r.size(); ++i) {
+                if (r[i].h.isValid() && r[i].role == core::ROLE_GUARD
+                    && core::guardClassOfHand(r[i].h)
+                           != domain::CLASS_RECRUIT) {
+                    ++withClass;
+                }
+            }
+            setCaption(g_defClasses, trf(T_DEF_CLASSES_BTN, num(withClass)));
+        }
+        setChoice(g_defLoadout, tr(T_DEF_LOADOUT_BTN), loadoutPanelVisible());
     }
     for (int s = 0; s < 3; ++s) {
         setChoice(p.state[s], tr(stateText(static_cast<core::AreaState>(s))),
@@ -2255,6 +2434,7 @@ void createMainMenu(MyGUI::Gui* gui) {
     g_resVetoView = false;
     g_resBoardView = true;
     g_resPatrolView = false;
+    g_resClassView = false;
     g_giveBackArmed = false;
     g_lastPhase = core::PHASE_NO_WORLD;
     // Painted once while visible so every widget has its text, then hidden:
@@ -2268,6 +2448,7 @@ void createMainMenu(MyGUI::Gui* gui) {
 
 void refreshMainMenu() {
     repaint();
+    refreshLoadoutPanel();
 }
 
 } // namespace ui

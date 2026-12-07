@@ -402,6 +402,8 @@ void baseSurveyTick(GameWorld* world) {
             g.name = c->getName();
             g.turretJobs = turretJobs;
             g.byRole = resident && role == core::ROLE_GUARD;
+            g.guardClass = g.byRole
+                ? core::guardClassOfHand(c->getHandle()) : 0;
             if (v.guards.size() < SURVEY_MAX_LINES) {
                 v.guards.push_back(g);
             }

@@ -25,6 +25,10 @@
 // only the people with the role Guarda, and the columns are the garrison of
 // the base and the groups a guard may watch on a round.
 //
+// And the Classes view (BOARD_CLASSES, opened from Defesa too): the guards
+// again, one column per guard class; the button at the bottom locks the
+// equipment of the selected guard.
+//
 // Drag, done by hand with three events of MyGUI (mygui/MyGUI_WidgetInput.h):
 //   eventMouseButtonPressed  (:154)  remember who was pressed
 //   eventMouseDrag           (:130)  after a few pixels, show the "ghost"
@@ -42,12 +46,14 @@
 #include "ui/ResidentBoard.h"
 #include "ui/Portraits.h"
 #include "ui/HouseLabels.h"
+#include "ui/LoadoutPanel.h"   // guardClassLabel
 #include "ui/Texts.h"
 #include "core/Diagnostics.h"
 #include "core/JobLedger.h"
 #include "core/Roster.h"
 #include "core/SaveState.h"
 #include "domain/HousePolicy.h"   // Profession
+#include "domain/EquipPolicy.h"   // GuardClass
 
 #include <kenshi/util/hand.h>
 #include <mygui/MyGUI_Gui.h>
@@ -76,7 +82,8 @@ enum ColumnKind {
     COL_ROLE = 0,       // a role
     COL_HOUSE = 1,      // a house with a function
     COL_PROF = 2,       // a profession
-    COL_PATROL = 3      // BOARD_PATROLS: a round, or the garrison
+    COL_PATROL = 3,     // BOARD_PATROLS: a round, or the garrison
+    COL_CLASS = 4       // BOARD_CLASSES: a guard class
 };
 
 // One column of the list behind the board.
@@ -86,10 +93,11 @@ struct Column {
     std::string houseKey;   // COL_HOUSE
     int         prof;       // COL_PROF: domain::Profession
     std::string patrol;     // COL_PATROL: the target; "" = the garrison
+    int         cls;        // COL_CLASS: domain::GuardClass
     std::string id;         // stable name of the column: its page is kept by it
     std::string caption;    // shown in the header
     std::string logName;    // ASCII, for the log
-    Column() : kind(COL_ROLE), role(core::ROLE_FREE), prof(0) {}
+    Column() : kind(COL_ROLE), role(core::ROLE_FREE), prof(0), cls(0) {}
 };
 
 BoardMode g_mode = BOARD_RESIDENTS;
@@ -146,7 +154,17 @@ std::map<std::string, int> g_pageOf;   // column id -> page of that column
 void rebuildColumns() {
     g_cols.clear();
     const std::vector<core::HouseRecord> houses = core::houseRecords();
-    if (g_mode == BOARD_PATROLS) {
+    if (g_mode == BOARD_CLASSES) {
+        for (int k = 0; k < domain::CLASS_COUNT; ++k) {
+            Column c;
+            c.kind = COL_CLASS;
+            c.cls = k;
+            c.id = std::string("class:") + domain::guardClassLogName(k);
+            c.caption = guardClassLabel(k);
+            c.logName = domain::guardClassLogName(k);
+            g_cols.push_back(c);
+        }
+    } else if (g_mode == BOARD_PATROLS) {
         g_cols.push_back(patrolColumn(std::string(), tr(T_PATROL_COL_BASE),
                                       "guarnicao"));
         // The patrols the player makes (glossary: Patrulha).
@@ -293,7 +311,7 @@ void endDrag() {
 
 // Is this person on the board in the mode it is in?
 bool onBoard(const hand& h) {
-    return g_mode != BOARD_PATROLS
+    return g_mode == BOARD_RESIDENTS
         || core::roleOfHand(h) == core::ROLE_GUARD;
 }
 
@@ -301,6 +319,10 @@ bool onBoard(const hand& h) {
 // otherwise the profession, otherwise the role. In the Patrulhas view: the
 // round the guard is on (the garrison when none, or when the group is gone).
 int columnOfHand(const hand& h) {
+    if (g_mode == BOARD_CLASSES) {
+        const int cls = domain::clampGuardClass(core::guardClassOfHand(h));
+        return cls < static_cast<int>(g_cols.size()) ? cls : 0;
+    }
     if (g_mode == BOARD_PATROLS) {
         const std::string target = core::patrolOfHand(h);
         for (size_t c = 0; c < g_cols.size(); ++c) {
@@ -389,10 +411,14 @@ void dropOn(int place) {
         return;
     }
     const Column to = g_cols[col];
-    diag::milestone(std::string(g_mode == BOARD_PATROLS ? "PATRULHAS" : "QUADRO")
+    diag::milestone(std::string(g_mode == BOARD_PATROLS ? "PATRULHAS"
+                                : g_mode == BOARD_CLASSES ? "CLASSES" : "QUADRO")
                     + ": \"" + name + "\" arrastado de '"
                     + g_cols[from].logName + "' para '" + to.logName + "'");
-    if (to.kind == COL_PATROL) {
+    if (to.kind == COL_CLASS) {
+        // The class of the guard: his standard equipment, what he trains.
+        core::setGuardClassHand(h, to.cls, name.c_str());
+    } else if (to.kind == COL_PATROL) {
         // The round of the guard; "" = back to the garrison of the base.
         core::setPatrolHand(h, to.patrol, name.c_str());
     } else if (to.kind == COL_PROF) {
@@ -503,6 +529,17 @@ void onScrollColumns(MyGUI::Widget* sender) {
 // Same as "Devolver" of the list: the jobs the mod gave go back and the
 // person leaves the mod, so that no area gives them again.
 void onGive(MyGUI::Widget* /*sender*/) {
+    if (g_mode == BOARD_CLASSES) {
+        // In the Classes view this button locks or unlocks the equipment
+        // of the selected guard (the Arsenal leaves a locked guard alone).
+        if (g_selHand.isValid()) {
+            core::setEquipLockedHand(g_selHand,
+                                     !core::equipLockedHand(g_selHand),
+                                     g_selName.c_str());
+        }
+        changed();
+        return;
+    }
     if (g_selHand.isValid()) {
         core::requestGiveBackOf(g_selHand, g_selName.c_str());
         if (core::isResidentHand(g_selHand)) {
@@ -762,7 +799,19 @@ void paintResidentBoard() {
             }
         }
     }
-    if (g_selHand.isValid()) {
+    if (g_selHand.isValid() && g_mode == BOARD_CLASSES) {
+        const bool locked = core::equipLockedHand(g_selHand);
+        if (g_selText != 0) {
+            g_selText->setCaption(trf(
+                T_CLASS_SEL, plain(g_selName),
+                g_cols[columnOfHand(g_selHand)].caption,
+                tr(locked ? T_CLASS_SEL_LOCKED : T_CLASS_SEL_FREE)));
+        }
+        if (g_selGive != 0) {
+            g_selGive->setCaption(tr(locked ? T_CLASS_UNLOCK : T_CLASS_LOCK));
+        }
+        show(g_selGive, true);
+    } else if (g_selHand.isValid()) {
         const int jobs = core::modJobCountOf(g_selHand);
         if (g_selText != 0) {
             g_selText->setCaption(trf(T_BOARD_SEL, plain(g_selName),
@@ -779,7 +828,9 @@ void paintResidentBoard() {
         if (g_selText != 0) {
             g_selText->setCaption(tr(g_mode == BOARD_PATROLS
                                          ? T_PATROL_SEL_NONE
-                                         : T_BOARD_SEL_NONE));
+                                         : g_mode == BOARD_CLASSES
+                                               ? T_CLASS_SEL_NONE
+                                               : T_BOARD_SEL_NONE));
         }
         show(g_selGive, false);
     }
