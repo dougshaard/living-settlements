@@ -1,4 +1,4 @@
-Living Settlements 1.1.0 - pacote do mod
+Living Settlements 1.2.0 - pacote do mod
 =======================================
 
 Conteudo desta pasta (ela vai inteira para <Kenshi>/mods/LivingSettlements/):

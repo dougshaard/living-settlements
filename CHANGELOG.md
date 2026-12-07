@@ -1,5 +1,58 @@
 # Histórico de versões
 
+## 1.2.0 — 2026-12-07
+
+Segundo lote da Defesa nova: **classes de guarda, equipamento padrão, Arsenal e Torre por ordem**.
+Decisões do dono de 07/12 (seção 13.6 de `docs/design/defesa-e-quartel-proposta-2026-12-07.md`).
+
+- **Classes de guarda**: Tanque, Atirador, Assalto e Socorrista, mais o Recruta (sem classe). Quem
+  dá a classe é o dono, no quadro novo **Defesa > Classes** (arrastar o guarda para a coluna). A
+  classe fica no save.
+- **Catálogo de equipamento**: o mod lê do jogo todas as armas, armaduras, bestas e virotes e
+  separa por categoria e subcategoria (katanas, sabres, contundentes, pesadas, cutelos, hastes;
+  bestas, virotes; roupa, armadura leve, média, pesada).
+- **Equipamento padrão**: janela nova **Defesa > Equipamento**. Para cada classe, uma peça exata
+  por lugar (arma principal, arma secundária, munição, cabeça, corpo, camisa, pernas, pés),
+  escolhida andando pelo catálogo. Há um botão de padrão sugerido por classe. Besta escolhida: a
+  munição passa a ser o virote que a besta usa (lido do jogo). Fica no save.
+- **Arsenal**: os recipientes dentro de um Quartel. Em paz, o guarda com classe vai buscar a peça
+  que falta (Arsenal do Quartel dele, outro Arsenal, ou a bancada que a fez), veste, e guarda a
+  peça antiga no Arsenal. O guarda pode ser travado ("o mod não mexe no equipamento dele"). Com
+  inimigo na base ninguém sai para se vestir.
+- **Pedido às oficinas**: a peça que falta e que nenhum Arsenal tem vira pedido de fabricação na
+  bancada que sabe fazê-la (uma por rodada, a de fila mais curta). Liga e desliga na janela de
+  Equipamento.
+- **Torre por ordem do mod**: a torre deixou de ser cargo fixo do jogo. A cada rodada o mod confere
+  quem está no posto e manda de novo quem saiu. A escolha é pela classe (Atirador primeiro) e
+  depois pela habilidade que a torre usa. Um Atirador livre troca de lugar com quem não é. Os
+  cargos fixos de torre que o mod deu em versões antigas são retirados quando a ordem estiver
+  provada. Guarda no posto não é da Reserva.
+- **Quartel**: o treino segue a classe (Atirador na torreta de treino, Assalto no boneco e no
+  boneco de assassinato, Tanque e Socorrista no boneco; Recruta em qualquer um).
+- **Kit de teste**: grupo novo **Equipamento** (armas, armaduras, bestas, virotes), e na janela de
+  Equipamento, com as ferramentas de desenvolvimento abertas, o botão "(dev) Dar esta peça ao
+  personagem selecionado".
+- Menu, página Defesa: três botões (Patrulhas, Classes, Equipamento) e linhas novas: torres por
+  ordem, classes e Arsenal, o que falta, avisos do que ainda está em teste.
+
+**Não provado em jogo** (o log diz o resultado de cada um):
+
+- a ordem que põe o guarda na torre: três jeitos, uma torre por vez
+  (`TORRE: PROVADO -- o jeito N`). Se nenhum funcionar, a guarnição volta ao cargo fixo do jogo,
+  como era até a 1.1.0, e o menu avisa;
+- o jeito de pôr a peça no guarda: três jeitos, uma peça por vez
+  (`VESTIR: PROVADO -- o jeito N`). Se nenhum funcionar, o vestir se desliga; classes e pedidos
+  continuam;
+- o pedido de fabricação na bancada (`OFICINA: pedido ... PROVADO`), e depois dele se a bancada
+  recebe operador e material pelo Trabalho e pela Logística;
+- se a ordem de andar tira o guarda da torre numa troca de posto;
+- criar arma ou besta pelo kit de teste quando ninguém na base tem uma para copiar (o kit avisa
+  "sem amostra: salve antes").
+
+**Fica para depois:** o Socorrista já tem classe e equipamento, mas socorrer feridos em campo é do
+lote "depois da luta". Com a Defesa em Observando ninguém é mandado à torre (uma ordem não vira
+proposta).
+
 ## 1.1.0 — 2026-12-07
 
 Primeiro lote da Defesa nova: o **Quartel vivo**. Decisões do dono de 07/12 (proposta

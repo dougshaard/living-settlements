@@ -83,10 +83,11 @@ mundo, só as vistas das funções; **toda ordem ao jogo passa por `adapters/Ord
 | `HousePolicy` | Função do prédio, Papel do Morador da casa, Profissão, alcance do minerador | `test_housepolicy` |
 | `PatrolRoute` | a ronda da Patrulha: lugares, formação, inimigo, socorro | `test_patrolroute` |
 | `BarracksPolicy` | o Quartel: a vez de treinar, o turno de treino, a prova da ordem de treino | `test_barrackspolicy` |
+| `EquipPolicy` | Classes de guarda, lugares do Equipamento padrão, categorias e subcategorias do Catálogo, padrão sugerido, quanto pedir às oficinas, virotes, o que cada classe treina | `test_equippolicy` |
 | `VeinList` | a Lista de veios e a conferência periódica | `test_veinlist` |
 | `Debouncer` | uma leitura só vale depois de N rodadas iguais | `test_debouncer` |
 
-A nona suíte, `test_writefence`, testa a parte pura de `core/LifecycleGate` (a cerca de escrita).
+A décima primeira suíte, `test_writefence`, testa a parte pura de `core/LifecycleGate` (a cerca de escrita).
 
 ### 3.2 `adapters/` — fronteira com o jogo
 
@@ -123,20 +124,21 @@ A nona suíte, `test_writefence`, testa a parte pura de `core/LifecycleGate` (a 
 | `Logistics` | Logística | Pedidos, Rotas dos Coletores, Escoamento, Coleta do chão |
 | `CombatStance` | Defesa | quem luta e quem fica em "passivo" |
 | `Patrols` | Defesa | Patrulhas; chama a Reserva quando há inimigo na base ou alguém em apuros |
-| `Garrison` | Defesa | Guardas nas torres |
+| `Garrison` | Defesa | Torres: cada torre é um Posto mantido por ordem do mod, rodada a rodada; o cargo fixo do jogo é a reserva se a ordem não funcionar |
+| `Armory` | Defesa | Catálogo de equipamento, Arsenal, vestir os guardas conforme a classe, pedido às oficinas |
 | `Barracks` | Defesa | Quartel: treino em rodízio e descanso da Reserva |
 | `Medics` | Saúde | médicos de plantão |
 | `ClearJobs` | — | botão "limpar cargos" |
 | `DevKit` | auxiliar | kit de teste (seção 5) |
 
 Ordem de uma rodada: moradores (mortos, pelotão) → cargos do mod → leitura da base e das casas →
-Saúde → Trabalho (obras, depois estações) → Defesa (postura, patrulhas, guarnição, Quartel) → Logística.
+Saúde → Trabalho (obras, depois estações) → Defesa (postura, patrulhas, guarnição, Arsenal, Quartel) → Logística.
 
 ### 3.5 `ui/`
 
-`MainMenu` (o menu, uma página por área), `ResidentBoard` (quadro de Moradores e página Patrulhas,
-com arrastar e soltar), `BuildingPanel` (janela por prédio), `ControlPanel` (painel de
-desenvolvimento), `HouseLabels`, `Portraits`, `Texts` (todos os textos vêm de `ui/texts.tsv`, em
+`MainMenu` (o menu, uma página por área), `ResidentBoard` (quadro de Moradores e as visões
+Patrulhas e Classes, com arrastar e soltar), `LoadoutPanel` (janela do Equipamento padrão),
+`BuildingPanel` (janela por prédio), `ControlPanel` (painel de desenvolvimento), `HouseLabels`, `Portraits`, `Texts` (todos os textos vêm de `ui/texts.tsv`, em
 pt-BR e inglês; `plugin/tools/gen_texts.py` gera `TextTable.gen.h`).
 
 ### 3.6 `probes/`
@@ -172,7 +174,7 @@ Planejados, **ainda não existem** (ficam para depois do 1.0, cada um com decis�
 | Carga, versão, rodada, log, save | provado em várias partidas |
 | Portão do território, moradores, papéis, casas, quadro | provado |
 | Estações e mineradores (Trabalho), Construtores | provado |
-| Postura de combate, médicos, guarnição | provado |
+| Postura de combate, médicos, guarnição por cargo fixo | provado |
 | Lista de veios | provado (partida de 07/12) |
 | Rota do Coletor (coleta e ida ao depósito) | uma rota de um trabalho rodou; a entrega foi concluída pelo jogo |
 | Escoamento com operador na estação | **não provado** (regra nova do 0.8.0) |
@@ -180,6 +182,10 @@ Planejados, **ainda não existem** (ficam para depois do 1.0, cada um com decis�
 | Patrulha que dá a volta pela base | **não provado** (0.8.0) |
 | Ordem de atacar (`Character::attackTarget`) | **não provado** (0.8.0); se não pegar, o guarda anda até o inimigo |
 | Morte e troca de pelotão | **não provado** (0.8.0) |
+| Treino da Reserva: a ordem de usar o equipamento de treino | **não provado** (1.1.0); o log diz `TREINO: PROVADO -- o jeito N` |
+| Torre por ordem do mod | **não provado** (1.2.0); o log diz `TORRE: PROVADO -- o jeito N`; se os três jeitos falharem, volta o cargo fixo (esse, provado) |
+| Vestir o guarda com a peça do Arsenal | **não provado** (1.2.0); o log diz `VESTIR: PROVADO -- o jeito N` |
+| Pedido de fabricação na bancada | **não provado** (1.2.0); o log diz `OFICINA: pedido ... PROVADO` |
 
 A bateria de testes do dono está no relatório da sessão (`docs/refatoracao-2026-12/`).
 
@@ -190,20 +196,21 @@ A bateria de testes do dono está no relatório da sessão (`docs/refatoracao-20
 | Rotas dos Coletores (`Logistics`) | manda andar até a parada e faz a transferência na chegada | **o mod** |
 | Patrulhas e Reserva (`Patrols`) | manda andar até o lugar; manda atacar o inimigo | **o mod** |
 | Treino e descanso da Reserva (`Barracks`) | uma ordem por turno para usar o equipamento de treino; manda andar de volta ao Quartel | **o mod** (a ordem de treino ainda não foi provada em jogo) |
+| Torres (`Garrison`) | confere o posto a cada rodada e manda de novo quem saiu da torre | **o mod** (a ordem ainda não foi provada em jogo; se os três jeitos falharem, volta ao cargo fixo e quem decide é o jogo) |
+| Equipamento dos guardas (`Armory`) | manda o guarda andar até o Arsenal ou a bancada, troca a peça na chegada, põe pedido de fabricação na fila da bancada | **o mod** (vestir e pedir à bancada ainda não foram provados em jogo) |
 | Postura de combate (`CombatStance`) | liga ou desliga a ordem "passivo" do personagem | o mod escolhe quem; **o jogo** decide a luta |
 | Estações e veios (`Staffing`) | dá ao Morador um cargo fixo do jogo (o mesmo do Shift + botão direito) e o confere a cada rodada | **o jogo** (o Morador repete o cargo sozinho; é por isso que o minerador levava o minério) |
 | Obras (`Construction`) | cargo fixo de construtor | **o jogo** |
-| Torres (`Garrison`) | cargo fixo na torre | **o jogo** |
 | Médicos (`Medics`) | cargo fixo de médico | **o jogo** (escolhe quem curar e quando) |
 
-As quatro últimas linhas são o que falta para o princípio da seção 0. O caminho, uma função por
+As três últimas linhas são o que falta para o princípio da seção 0. O caminho, uma função por
 vez, cada uma com decisão do dono e ADR (é mudança de base do mod):
 
 1. **Médicos**: o mod escolhe o ferido mais grave e manda o médico tratar aquele ferido; ferido sem
    médico vai para uma cama. Resolve também os "parados na base" da partida de 07/12.
 2. **Estações e veios**: o mod manda operar a estação (ordem de uma ação; `emitOperate` já existe e
    foi provado em jogo) e confere a cada rodada, em vez do cargo fixo.
-3. **Obras e torres**: o mesmo.
+3. **Obras**: o mesmo. (As torres passaram a ser por ordem do mod na 1.2.0.)
 
 Enquanto isso não muda, os Coletores já tiram o produto antes de o cargo do jogo mandar o operador
 carregar (Escoamento, 0.8.0).
