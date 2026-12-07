@@ -102,6 +102,7 @@
     <ClCompile Include="src\domain\CarrierRoute.cpp" />
     <ClCompile Include="src\domain\HaulPolicy.cpp" />
     <ClCompile Include="src\domain\BarracksPolicy.cpp" />
+    <ClCompile Include="src\domain\EquipPolicy.cpp" />
     <ClCompile Include="src\domain\HousePolicy.cpp" />
     <ClCompile Include="src\domain\PatrolRoute.cpp" />
     <ClCompile Include="src\domain\VeinList.cpp" />
@@ -147,6 +148,7 @@
     <ClInclude Include="src\domain\CarrierRoute.h" />
     <ClInclude Include="src\domain\HaulPolicy.h" />
     <ClInclude Include="src\domain\BarracksPolicy.h" />
+    <ClInclude Include="src\domain\EquipPolicy.h" />
     <ClInclude Include="src\domain\HousePolicy.h" />
     <ClInclude Include="src\domain\PatrolRoute.h" />
     <ClInclude Include="src\domain\VeinList.h" />

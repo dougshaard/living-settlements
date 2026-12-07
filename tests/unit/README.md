@@ -24,6 +24,7 @@ com as fontes de que ela precisa e roda. Os binários vão para a pasta de saíd
 | `test_housepolicy` | função do prédio, papel do morador da casa, profissão |
 | `test_patrolroute` | a ronda da patrulha: lugares, formação, inimigo, socorro |
 | `test_barrackspolicy` | o Quartel: de quem é a vez de treinar, o turno de treino, qual jeito de dar a ordem funciona |
+| `test_equippolicy` | classes de guarda, lugares e subcategorias do equipamento, padrão sugerido, quanto pedir às oficinas, virotes, o que cada classe treina |
 | `test_haulpolicy` | viagem do coletor: chegada, escoamento, escolha do depósito |
 | `test_veinlist` | a lista de veios e a conferência periódica |
 | `test_carrierroute` | a rota: quais trabalhos cabem numa caminhada e em que ordem |
