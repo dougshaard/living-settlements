@@ -50,24 +50,64 @@ bool eligible(Character* c) {
         && c->canTakePlayerOrdersAtThisTime();
 }
 
-Character* referenceCharacter(PlayerInterface* pl) {
+// The base of the last reading (see activeBase() in the header).
+TownBase* g_activeBase = 0;
+
+bool isOneOf(TownBase* town, const lektor<TownBase*>& bases, uint32_t count) {
+    if (town == 0) {
+        return false;
+    }
+    for (uint32_t i = 0; i < count; ++i) {
+        if (bases[i] == town) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// The reference character: the first player character able to take orders
+// who stands in one of the player's bases. Until 0.7.0 it was the first of
+// the list wherever it stood, and the whole mod slept when that one walked
+// out of the base (seen in the owner's play session of 2026-12-06, when the
+// first character was a miner). With nobody in a base: the first able one,
+// for the log (`first` gets it in both cases).
+Character* referenceCharacter(PlayerInterface* pl,
+                              const lektor<TownBase*>& bases, uint32_t count,
+                              Character*& first) {
+    first = 0;
     lektor<Character*>& chars = pl->playerCharacters;
     uint32_t n = chars.size();
     if (n > TER_MAX_CHARS) {
         n = TER_MAX_CHARS;
     }
     for (uint32_t i = 0; i < n; ++i) {
-        if (eligible(chars[i])) {
-            return chars[i];
+        Character* c = chars[i];
+        if (!eligible(c)) {
+            continue;
+        }
+        if (first == 0) {
+            first = c;
+        }
+        if (isOneOf(c->getCurrentTownLocation(), bases, count)) {
+            return c;
         }
     }
-    return 0;
+    return first;
 }
 
 } // namespace
 
+TownBase* activeBase() {
+    return g_activeBase;
+}
+
+void forgetActiveBase() {
+    g_activeBase = 0;
+}
+
 TerritoryStatus readTerritory(GameWorld* world) {
     TerritoryStatus st;
+    g_activeBase = 0;
 
     if (world == 0 || world->player == 0) {
         diag::log("TERRITORIO: mundo sem jogador -- nao lido");
@@ -128,19 +168,15 @@ TerritoryStatus readTerritory(GameWorld* world) {
         diag::log(line.str());
     }
 
-    Character* ref = referenceCharacter(pl);
+    Character* firstAble = 0;
+    Character* ref = referenceCharacter(pl, bases, count, firstAble);
     if (ref == 0) {
         diag::log("TERRITORIO: sem personagem de referencia -- base do jogador: nao");
     } else {
         TownBase* refTown = ref->getCurrentTownLocation();
-        bool inList = false;
-        if (refTown != 0) {
-            for (uint32_t i = 0; i < count; ++i) {
-                if (bases[i] == refTown) {
-                    inList = true;
-                    break;
-                }
-            }
+        const bool inList = isOneOf(refTown, bases, count);
+        if (inList) {
+            g_activeBase = refTown;
         }
         st.referenceInPlayerBase = inList;
         st.referenceName = ref->getName();
@@ -166,6 +202,10 @@ TerritoryStatus readTerritory(GameWorld* world) {
             }
         }
         line << " -- base do jogador: " << (inList ? "sim" : "nao");
+        if (inList && firstAble != 0 && firstAble != ref) {
+            line << " (o primeiro personagem da lista, \""
+                 << firstAble->getName() << "\", esta fora da base)";
+        }
         diag::log(line.str());
     }
 

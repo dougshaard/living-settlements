@@ -10,6 +10,8 @@
 //   territory           -- place where the mod is allowed to act
 //   player base         -- town owned by the player's faction (ADR-033)
 //   reference character -- first player character able to take orders
+//                          who stands in a player base (0.7.1; before, the
+//                          first of the list wherever it stood)
 //
 // READ ONLY: no job, order, item or state of the game is changed here.
 #ifndef LS_CORE_TERRITORY_H
@@ -19,6 +21,7 @@
 #include <vector>
 
 class GameWorld;
+class TownBase;
 
 namespace ls {
 namespace core {
@@ -42,6 +45,13 @@ struct TerritoryStatus {
 
 // Call once per POC round, main thread only (ADR-014).
 TerritoryStatus readTerritory(GameWorld* world);
+
+// The base the mod works in: the player base the reference character stood
+// in at the last readTerritory (0 = none). Every feature of a round asks
+// this, so they all work in the same base as the gate. Valid only inside
+// the round that read it.
+TownBase* activeBase();
+void forgetActiveBase();
 
 } // namespace core
 } // namespace ls

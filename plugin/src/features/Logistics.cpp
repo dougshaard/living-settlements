@@ -30,6 +30,7 @@
 #include "core/RunSwitches.h"
 #include "core/Roster.h"
 #include "core/Diagnostics.h"
+#include "core/Territory.h"
 #include "core/LifecycleGate.h"
 #include "core/LsConfig.h"
 #include "core/SaveState.h"
@@ -1841,7 +1842,9 @@ void logisticsTick(GameWorld* world) {
     if (anchor == 0) {
         return;
     }
-    TownBase* town = anchor->getCurrentTownLocation();
+    // The base the territory gate found this round (the reference
+    // character's): the same one for every feature.
+    TownBase* town = core::activeBase();
     if (town == 0) {
         return;
     }

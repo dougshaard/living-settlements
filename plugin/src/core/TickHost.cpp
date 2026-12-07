@@ -136,6 +136,7 @@ void forgetWorld() {
     features::resetStaffingAssignments();
     features::patrolsForgetWorld();
     features::devKitForgetWorld();
+    core::forgetActiveBase();
     // A click of the previous world must not act on this one.
     runSwitchesMutable().clearJobs = false;
     runSwitchesMutable().haulOnce = false;
