@@ -52,7 +52,9 @@ struct ResidentRec {
     int         role;   // Role
     std::string post;   // post key of a hauler; "" = none
     std::string home;   // key of the house the person lives in; "" = none
-    ResidentRec() : role(ROLE_FREE) {}
+    int         prof;   // domain::Profession; only a Trabalhador with no house
+    std::string patrol; // patrol target of a Guarda; "" = none
+    ResidentRec() : role(ROLE_FREE), prof(0) {}
 };
 
 // domain::HouseRole is written with the numbers of Role.
@@ -239,6 +241,12 @@ void writeRecord(GameData* d, const ModState& st, int language) {
         if (!st.residents[i].post.empty()) {
             putStr(d, keyOf("resident_", i, "_post"), st.residents[i].post);
         }
+        if (st.residents[i].prof != 0) {
+            putInt(d, keyOf("resident_", i, "_prof"), st.residents[i].prof);
+        }
+        if (!st.residents[i].patrol.empty()) {
+            putStr(d, keyOf("resident_", i, "_patrol"), st.residents[i].patrol);
+        }
         if (!st.residents[i].home.empty()) {
             putStr(d, keyOf("resident_", i, "_home"), st.residents[i].home);
         }
@@ -332,6 +340,15 @@ void readRecord(GameData* d, ModState& st, int& schema, int& declared,
         r.role = clampRole(getInt(d, keyOf("resident_", i, "_role"), ROLE_FREE));
         r.post = getStr(d, keyOf("resident_", i, "_post"));
         r.home = getStr(d, keyOf("resident_", i, "_home"));
+        r.prof = ls::domain::clampProfession(
+            getInt(d, keyOf("resident_", i, "_prof"), 0));
+        r.patrol = getStr(d, keyOf("resident_", i, "_patrol"));
+        if (r.role != ROLE_WORKER || !r.home.empty()) {
+            r.prof = 0;         // a profession is of a worker with no house
+        }
+        if (r.role != ROLE_GUARD) {
+            r.patrol.clear();   // only a guard patrols
+        }
         st.residents.push_back(r);
     }
     // Houses: a save written before "Funcao do predio" has none.
@@ -801,6 +818,12 @@ void setRoleHand(const hand& h, Role r, const char* nameForLog) {
             if (r != ROLE_CARRIER) {
                 g_state.residents[i].post.clear(); // only haulers have a post
             }
+            if (r != ROLE_WORKER) {
+                g_state.residents[i].prof = 0;     // only workers have one
+            }
+            if (r != ROLE_GUARD) {
+                g_state.residents[i].patrol.clear(); // only guards patrol
+            }
             // The house gives the role: another role means leaving it.
             if (!g_state.residents[i].home.empty()
                 && ls::domain::roleOfHouse(
@@ -1005,6 +1028,15 @@ void setHouseFunction(const HouseRecord& in) {
                     g_state.posts.push_back(post);
                 }
             }
+            // A house with no function is nobody's patrol any more.
+            if (fn == ls::domain::HOUSE_NONE) {
+                const std::string target = patrolTargetOfHouse(in.key);
+                for (size_t r = 0; r < g_state.residents.size(); ++r) {
+                    if (g_state.residents[r].patrol == target) {
+                        g_state.residents[r].patrol.clear();
+                    }
+                }
+            }
             // The people of the house follow the function.
             const int role = ls::domain::roleOfHouse(fn);
             for (size_t r = 0; r < g_state.residents.size(); ++r) {
@@ -1018,6 +1050,10 @@ void setHouseFunction(const HouseRecord& in) {
                     continue;
                 }
                 rec.role = role;
+                rec.prof = 0;
+                if (role != ROLE_GUARD) {
+                    rec.patrol.clear();
+                }
                 rec.post = (fn == ls::domain::HOUSE_WAREHOUSE
                             && postExistsLocked(in.key))
                                ? in.key : std::string();
@@ -1097,10 +1133,15 @@ bool moveToHouse(const hand& h, const std::string& houseKey,
         const std::string post =
             (fn == ls::domain::HOUSE_WAREHOUSE && postExistsLocked(houseKey))
                 ? houseKey : std::string();
-        if (rec.home != houseKey || rec.role != role || rec.post != post) {
+        if (rec.home != houseKey || rec.role != role || rec.post != post
+            || rec.prof != 0) {
             rec.home = houseKey;
             rec.role = role;
             rec.post = post;
+            rec.prof = 0;       // the house says what the person does
+            if (role != ROLE_GUARD) {
+                rec.patrol.clear();
+            }
             changed = true;
         }
         if (changed) {
@@ -1139,6 +1180,150 @@ void leaveHouseHand(const hand& h, const char* nameForLog) {
                         + (nameForLog != 0 ? nameForLog : "?") + "\" [" + key
                         + "] saiu da casa onde morava (vale depois de salvar)");
     }
+}
+
+int professionOfHand(const hand& h) {
+    if (!g_csReady || !h.isValid()) {
+        return ls::domain::PROF_NONE;
+    }
+    const std::string key = h.toString();
+    Lock l;
+    const int i = findResidentLocked(key);
+    return i >= 0 ? g_state.residents[i].prof
+                  : static_cast<int>(ls::domain::PROF_NONE);
+}
+
+void setProfessionHand(const hand& h, int profession, const char* nameForLog) {
+    if (!g_csReady || !h.isValid()) {
+        return;
+    }
+    const int prof = ls::domain::clampProfession(profession);
+    const std::string key = h.toString();
+    bool changed = false;
+    {
+        Lock l;
+        int i = findResidentLocked(key);
+        if (i < 0) {
+            if (prof == ls::domain::PROF_NONE
+                || static_cast<int>(g_state.residents.size()) >= MAX_RESIDENTS) {
+                return;
+            }
+            ResidentRec rec;
+            rec.hand = key;
+            g_state.residents.push_back(rec);
+            i = static_cast<int>(g_state.residents.size()) - 1;
+            changed = true;
+        }
+        ResidentRec& rec = g_state.residents[i];
+        if (prof == ls::domain::PROF_NONE) {
+            if (rec.prof != 0) {
+                rec.prof = 0;
+                changed = true;
+            }
+        } else if (rec.prof != prof || rec.role != ROLE_WORKER
+                   || !rec.home.empty()) {
+            rec.prof = prof;
+            rec.role = ROLE_WORKER;
+            rec.home.clear();       // a profession needs no house
+            rec.post.clear();
+            rec.patrol.clear();
+            changed = true;
+        }
+        if (changed) {
+            ++g_revision;
+        }
+    }
+    if (changed) {
+        std::ostringstream s;
+        s << "PROFISSAO: " << "\"" << (nameForLog != 0 ? nameForLog : "?") << "\""
+          << " [" << key << "] ";
+        if (prof == ls::domain::PROF_NONE) {
+            s << "ficou sem profissao";
+        } else {
+            s << "agora e " << ls::domain::professionLogName(prof)
+              << " (papel Trabalhador, sem casa)";
+        }
+        s << " (vale depois de salvar)";
+        diag::milestone(s.str());
+    }
+}
+
+std::string patrolTargetOfProfession(int profession) {
+    const int prof = ls::domain::clampProfession(profession);
+    if (prof == ls::domain::PROF_NONE) {
+        return std::string();
+    }
+    std::ostringstream s;
+    s << "prof:" << prof;
+    return s.str();
+}
+
+std::string patrolTargetOfHouse(const std::string& houseKey) {
+    return houseKey.empty() ? std::string() : "house:" + houseKey;
+}
+
+bool patrolTargetIsProfession(const std::string& target, int& profession) {
+    if (target.compare(0, 5, "prof:") != 0 || target.size() != 6) {
+        return false;
+    }
+    const int prof = ls::domain::clampProfession(target[5] - '0');
+    if (prof == ls::domain::PROF_NONE) {
+        return false;
+    }
+    profession = prof;
+    return true;
+}
+
+bool patrolTargetIsHouse(const std::string& target, std::string& houseKey) {
+    if (target.compare(0, 6, "house:") != 0 || target.size() <= 6) {
+        return false;
+    }
+    houseKey = target.substr(6);
+    return true;
+}
+
+std::string patrolOfHand(const hand& h) {
+    if (!g_csReady || !h.isValid()) {
+        return std::string();
+    }
+    const std::string key = h.toString();
+    Lock l;
+    const int i = findResidentLocked(key);
+    return i >= 0 ? g_state.residents[i].patrol : std::string();
+}
+
+bool setPatrolHand(const hand& h, const std::string& target,
+                   const char* nameForLog) {
+    if (!g_csReady || !h.isValid()) {
+        return false;
+    }
+    const std::string key = h.toString();
+    bool changed = false;
+    {
+        Lock l;
+        const int i = findResidentLocked(key);
+        if (i < 0 || g_state.residents[i].role != ROLE_GUARD) {
+            return false;
+        }
+        if (g_state.residents[i].patrol != target) {
+            g_state.residents[i].patrol = target;
+            changed = true;
+            ++g_revision;
+        }
+    }
+    if (changed) {
+        std::ostringstream s;
+        s << "PATRULHA: " << "\"" << (nameForLog != 0 ? nameForLog : "?") << "\""
+          << " [" << key << "] ";
+        if (target.empty()) {
+            s << "voltou para a guarnicao da base";
+        } else {
+            s << "agora faz a ronda de '" << target << "'";
+        }
+        s << " (vale depois de salvar)";
+        diag::milestone(s.str());
+    }
+    return true;
 }
 
 int houseResidentCount(const std::string& houseKey) {

@@ -198,6 +198,26 @@ bool moveToHouse(const hand& h, const std::string& houseKey,
 void leaveHouseHand(const hand& h, const char* nameForLog);
 int  houseResidentCount(const std::string& houseKey);
 
+// ---------------- professions and patrols (glossary: Profissao, Patrulha) --
+// domain::Profession of a resident (PROF_NONE when none, or not a resident).
+int  professionOfHand(const hand& h);
+// Gives a profession: the person becomes a resident with the role
+// Trabalhador and no house (a profession needs none). PROF_NONE only takes
+// the profession away. Any other role, or moving into a house, clears it.
+void setProfessionHand(const hand& h, int profession, const char* nameForLog);
+// The group a Guarda patrols: "" = none (garrison of the base),
+// patrolTargetOfProfession(p) or patrolTargetOfHouse(key).
+std::string patrolTargetOfProfession(int profession);
+std::string patrolTargetOfHouse(const std::string& houseKey);
+// Reads a target back: true and the profession, or true and the house key;
+// false for "" or anything else.
+bool patrolTargetIsProfession(const std::string& target, int& profession);
+bool patrolTargetIsHouse(const std::string& target, std::string& houseKey);
+std::string patrolOfHand(const hand& h);
+// Only a resident with the role Guarda has a patrol; false otherwise.
+bool setPatrolHand(const hand& h, const std::string& target,
+                   const char* nameForLog);
+
 // ---------------- areas (ADR-035) ----------------
 AreaState   areaState(Area a);
 void        setAreaState(Area a, AreaState s);
