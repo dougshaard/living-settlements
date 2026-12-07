@@ -24,6 +24,7 @@ call :one test_writefence
 call :one test_requests "%D%\Requests.cpp"
 call :one test_housepolicy "%D%\HousePolicy.cpp"
 call :one test_patrolroute "%D%\PatrolRoute.cpp"
+call :one test_barrackspolicy "%D%\BarracksPolicy.cpp"
 call :one test_haulpolicy "%D%\HaulPolicy.cpp"
 call :one test_veinlist "%D%\VeinList.cpp"
 call :one test_carrierroute "%D%\CarrierRoute.cpp"
