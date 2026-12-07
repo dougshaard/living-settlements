@@ -8,7 +8,7 @@ quem carrega o quê, quem patrulha, quem fica na torre, quem cuida dos feridos.
 com os bindings do [KenshiLib](https://github.com/KenshiReclaimer/KenshiLib). Não tem mod de
 conteúdo: funciona com o jogo base.
 
-**Versão 1.0.2.** O 1.0.0 é o primeiro pacote fechado: o que existe está organizado e documentado, mas nem
+**Versão 1.1.0.** O 1.0.0 é o primeiro pacote fechado: o que existe está organizado e documentado, mas nem
 tudo foi provado em jogo. A tabela abaixo diz o que foi.
 
 ## O que o mod faz
@@ -20,6 +20,7 @@ tudo foi provado em jogo. A tabela abaixo diz o que foi.
 | Logística | cada falta vira um pedido; os coletores andam uma rota com vários trabalhos, tiram o produto das estações e dos veios e guardam nos depósitos | em parte (uma rota de um trabalho) |
 | Logística | pegar item solto no chão | não |
 | Defesa | só os guardas lutam; guardas nas torres; patrulhas que andam a base em grupo e atacam inimigo dentro dela | postura e torres: sim; patrulha nova e ataque: não |
+| Defesa | Quartel: os guardas sem patrulha e sem torre (a Reserva) treinam em rodízio no equipamento de treino e descansam junto do Quartel; só saem, em grupo, com inimigo na base ou alguém em apuros | não |
 | Saúde | mantém médicos de plantão conforme o número de feridos | sim |
 | Menu | uma janela dentro do jogo, em português e inglês; cada área pode ficar Desligada, Observando (só propõe) ou Agindo | sim |
 
@@ -47,7 +48,7 @@ O mod escreve `living_settlements.log` na pasta do Kenshi: é onde se vê o que 
 
 ```
 plugin\LivingSettlements.sln      Release | x64   ->  plugin\x64\Release\LivingSettlements.dll
-tests\unit\run_tests.cmd <pasta nova>             ->  9 suítes, "N verificacoes, 0 falhas"
+tests\unit\run_tests.cmd <pasta nova>             ->  10 suítes, "N verificacoes, 0 falhas"
 ```
 
 Os testes cobrem as regras puras (`plugin/src/domain`) e não precisam do jogo.

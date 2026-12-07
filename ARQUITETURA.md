@@ -82,6 +82,7 @@ mundo, só as vistas das funções; **toda ordem ao jogo passa por `adapters/Ord
 | `CarrierRoute` | a Rota: quais trabalhos cabem numa caminhada e em que ordem | `test_carrierroute` |
 | `HousePolicy` | Função do prédio, Papel do Morador da casa, Profissão, alcance do minerador | `test_housepolicy` |
 | `PatrolRoute` | a ronda da Patrulha: lugares, formação, inimigo, socorro | `test_patrolroute` |
+| `BarracksPolicy` | o Quartel: a vez de treinar, o turno de treino, a prova da ordem de treino | `test_barrackspolicy` |
 | `VeinList` | a Lista de veios e a conferência periódica | `test_veinlist` |
 | `Debouncer` | uma leitura só vale depois de N rodadas iguais | `test_debouncer` |
 
@@ -121,14 +122,15 @@ A nona suíte, `test_writefence`, testa a parte pura de `core/LifecycleGate` (a 
 | `Construction` | Trabalho | Construtores para as obras |
 | `Logistics` | Logística | Pedidos, Rotas dos Coletores, Escoamento, Coleta do chão |
 | `CombatStance` | Defesa | quem luta e quem fica em "passivo" |
-| `Patrols` | Defesa | Patrulhas e Ronda da base |
+| `Patrols` | Defesa | Patrulhas; chama a Reserva quando há inimigo na base ou alguém em apuros |
 | `Garrison` | Defesa | Guardas nas torres |
+| `Barracks` | Defesa | Quartel: treino em rodízio e descanso da Reserva |
 | `Medics` | Saúde | médicos de plantão |
 | `ClearJobs` | — | botão "limpar cargos" |
 | `DevKit` | auxiliar | kit de teste (seção 5) |
 
 Ordem de uma rodada: moradores (mortos, pelotão) → cargos do mod → leitura da base e das casas →
-Saúde → Trabalho (obras, depois estações) → Defesa (postura, patrulhas, guarnição) → Logística.
+Saúde → Trabalho (obras, depois estações) → Defesa (postura, patrulhas, guarnição, Quartel) → Logística.
 
 ### 3.5 `ui/`
 
@@ -186,7 +188,8 @@ A bateria de testes do dono está no relatório da sessão (`docs/refatoracao-20
 | Função | Como age no 1.0 | Quem decide a cada momento |
 |---|---|---|
 | Rotas dos Coletores (`Logistics`) | manda andar até a parada e faz a transferência na chegada | **o mod** |
-| Patrulhas e Ronda da base (`Patrols`) | manda andar até o lugar; manda atacar o inimigo | **o mod** |
+| Patrulhas e Reserva (`Patrols`) | manda andar até o lugar; manda atacar o inimigo | **o mod** |
+| Treino e descanso da Reserva (`Barracks`) | uma ordem por turno para usar o equipamento de treino; manda andar de volta ao Quartel | **o mod** (a ordem de treino ainda não foi provada em jogo) |
 | Postura de combate (`CombatStance`) | liga ou desliga a ordem "passivo" do personagem | o mod escolhe quem; **o jogo** decide a luta |
 | Estações e veios (`Staffing`) | dá ao Morador um cargo fixo do jogo (o mesmo do Shift + botão direito) e o confere a cada rodada | **o jogo** (o Morador repete o cargo sozinho; é por isso que o minerador levava o minério) |
 | Obras (`Construction`) | cargo fixo de construtor | **o jogo** |

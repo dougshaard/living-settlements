@@ -1,5 +1,34 @@
 # Histórico de versões
 
+## 1.1.0 — 2026-12-07
+
+Primeiro lote da Defesa nova: o **Quartel vivo**. Decisões do dono de 07/12 (proposta
+`docs/design/defesa-e-quartel-proposta-2026-12-07.md`).
+
+- **Reserva** no lugar da "Ronda da base". O guarda sem patrulha e sem torre não anda mais a base
+  inteira: em paz ele fica no Quartel (treino e descanso). Com inimigo de pé dentro da base ou
+  morador em apuros a Reserva sai em grupo, como a Ronda da base saía. No quadro de Patrulhas a
+  coluna "Guarnição" passou a se chamar "Torre / Reserva".
+- **Treino**: a cada rodada o mod põe um guarda da Reserva em cada equipamento de treino livre do
+  Quartel dele (boneco de treino, torreta de treino, boneco de assassinato). A vez é de quem
+  esperou mais; no empate, de quem sabe menos. Um turno dura cerca de 3 minutos. Quem não aprendeu
+  nada num equipamento não volta a ele por cerca de 30 minutos. Equipamento ao ar livre é do
+  Quartel mais próximo.
+- **Descanso**: guarda da Reserva sem nada para fazer e longe do Quartel é chamado de volta para
+  junto dele.
+- É o mod que manda, rodada a rodada: ninguém recebe cargo fixo do jogo para treinar.
+- Menu, página Defesa: linha de cada Quartel (guardas, Reserva, treinando, equipamentos, camas),
+  aviso de guarda sem Quartel e de Quartel sem equipamento, linha da Reserva.
+- Leitura das casas: conta os equipamentos de treino de cada Quartel.
+
+**Não provado em jogo:**
+
+- a ordem que põe o guarda no equipamento de treino. O mod tenta três jeitos de dar a ordem, um
+  guarda por vez, mede o resultado e grava no log qual funcionou (`TREINO: PROVADO -- o jeito N`).
+  Se nenhum funcionar, o treino se desliga e o menu avisa;
+- se a ordem de andar tira o guarda do equipamento no fim do turno (o log diz);
+- dormir na cama não é mandado nesta versão: descansar é ficar junto do Quartel.
+
 ## 1.0.2 — 2026-12-07
 
 Só o kit de teste.
