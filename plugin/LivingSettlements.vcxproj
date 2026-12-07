@@ -107,9 +107,11 @@
     <ClCompile Include="src\domain\Assignment.cpp" />
     <ClCompile Include="src\domain\StockPolicy.cpp" />
     <ClCompile Include="src\domain\Requests.cpp" />
+    <ClCompile Include="src\domain\CarrierRoute.cpp" />
     <ClCompile Include="src\domain\HaulPolicy.cpp" />
     <ClCompile Include="src\domain\HousePolicy.cpp" />
     <ClCompile Include="src\domain\PatrolRoute.cpp" />
+    <ClCompile Include="src\domain\VeinList.cpp" />
     <ClCompile Include="src\features\BaseSurvey.cpp" />
     <ClCompile Include="src\features\Houses.cpp" />
     <ClCompile Include="src\features\Construction.cpp" />
@@ -163,9 +165,11 @@
     <ClInclude Include="src\adapters\BuildingKey.h" />
     <ClInclude Include="src\adapters\MineKind.h" />
     <ClInclude Include="src\domain\Requests.h" />
+    <ClInclude Include="src\domain\CarrierRoute.h" />
     <ClInclude Include="src\domain\HaulPolicy.h" />
     <ClInclude Include="src\domain\HousePolicy.h" />
     <ClInclude Include="src\domain\PatrolRoute.h" />
+    <ClInclude Include="src\domain\VeinList.h" />
     <ClInclude Include="src\features\BaseSurvey.h" />
     <ClInclude Include="src\features\Houses.h" />
     <ClInclude Include="src\features\Construction.h" />
