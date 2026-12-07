@@ -95,6 +95,15 @@ bool shouldSwap(int idleSkill, int holderSkill);
 // Builders the base wants for this many construction sites.
 int buildersWanted(int sites);
 
+// Demanda de moradores (glossary): the people a work house asks for.
+// slots = operator slots of all its stations; biggestStation = the slots of
+// its biggest station. One person holds up to HOUSE_MAX_JOBS_PER_PERSON jobs
+// but only one slot of the same station, so a station with three slots asks
+// for three people.
+int peopleNeeded(int slots, int biggestStation);
+// Of those, the ones still missing (never negative).
+int peopleMissing(int needed, int peopleAbleToWork);
+
 } // namespace domain
 } // namespace ls
 

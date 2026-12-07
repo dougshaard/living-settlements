@@ -88,5 +88,21 @@ int buildersWanted(int sites) {
     return n > 4 ? 4 : n;
 }
 
+int peopleNeeded(int slots, int biggestStation) {
+    if (slots <= 0) {
+        return 0;
+    }
+    const int bySlots = (slots + HOUSE_MAX_JOBS_PER_PERSON - 1)
+                        / HOUSE_MAX_JOBS_PER_PERSON;
+    return biggestStation > bySlots ? biggestStation : bySlots;
+}
+
+int peopleMissing(int needed, int peopleAbleToWork) {
+    if (peopleAbleToWork < 0) {
+        peopleAbleToWork = 0;
+    }
+    return needed > peopleAbleToWork ? needed - peopleAbleToWork : 0;
+}
+
 } // namespace domain
 } // namespace ls

@@ -31,8 +31,16 @@ struct HouseLine {
     int         beds;             // beds inside
     std::string stationNames;     // "Forja, Bancada" (the first ones)
     bool        found;            // false: only in the save, not seen now
+    // Demanda de moradores (glossary), for a house with a work function:
+    int         slots;            // operator slots of all its stations
+    int         needed;           // people those slots ask for
+    int         workers;          // its residents who can work now
+    int         missing;          // needed - workers, never negative
+    int         covered;          // its slots held by people from outside
+    std::string candidates;       // best free people: "Ana (30), Rui (22)"
     HouseLine() : fn(0), x(0), y(0), z(0), stationsInside(0),
-                  stationsOutside(0), storages(0), beds(0), found(false) {}
+                  stationsOutside(0), storages(0), beds(0), found(false),
+                  slots(0), needed(0), workers(0), missing(0), covered(0) {}
 };
 
 struct HousesView {
@@ -41,9 +49,11 @@ struct HousesView {
                                     // player gave them), then by name
     int  stations;              // work stations of the base
     int  stationsWithHouse;     // of those, the ones that belong to a house
+    bool incomplete;            // a cap cut the reading: a station or a house
+                                // may be missing from it
     unsigned int revision;
     HousesView() : known(false), stations(0), stationsWithHouse(0),
-                   revision(0) {}
+                   incomplete(false), revision(0) {}
 };
 
 // Once per round, before the areas run.
@@ -54,6 +64,10 @@ void housesFrame(GameWorld* world);
 void housesForgetWorld();
 
 const HousesView& housesView();
+// True when the last call of housesTick read the base. A round in which it
+// could not (load in course, busy thread queues) leaves the previous map in
+// place: who acts on "which house is this station of" waits for a fresh one.
+bool housesReadThisRound();
 // House a station or a storage belongs to, by adapters::buildingKey.
 // "" = none. Valid for the last reading.
 std::string houseOfBuilding(const std::string& buildingKey);

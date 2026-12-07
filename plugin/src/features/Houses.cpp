@@ -17,6 +17,8 @@
 //   UseableStuff::needsOperating :115, getDefaultTask :95   (Staffing)
 //   PlayerInterface::selectedObject           PlayerInterface.h:241
 //   hand::getBuilding()                       util/hand.h:52
+//   UseableStuff::numOperatorsMax :116, getStatUsed() :150   (Staffing)
+//   CharStats::getStat(StatsEnumerated, bool)  CharStats.h:81 (Staffing)
 //
 // "Inside the house" is read from the game in two ways, in this order:
 // isIndoors() of the piece of furniture, then furnitureParentBuilding().
@@ -33,6 +35,7 @@
 #include <kenshi/GameWorld.h>
 #include <kenshi/PlayerInterface.h>
 #include <kenshi/Character.h>
+#include <kenshi/CharStats.h>
 #include <kenshi/Town.h>
 #include <kenshi/Building/Building.h>
 #include <kenshi/Building/UseableStuff.h>
@@ -64,6 +67,8 @@ HousesView g_view;
 std::map<std::string, std::string> g_houseOf;   // building key -> house key
 std::string g_logged;                           // what the log said last
 bool g_firstInsideRead = true;
+bool g_readThisRound = false;                   // housesTick read the base
+bool g_cutLogged = false;                       // "reading cut" said once
 
 hand         g_lastSelected;                    // housesFrame
 std::string  g_clickedKey;
@@ -120,7 +125,57 @@ struct HouseFound {
     HouseLine     line;
     Ogre::Vector3 pos;
     int           nameCount;
-    HouseFound() : b(0), pos(0.0f, 0.0f, 0.0f), nameCount(0) {}
+    int           biggest;          // slots of its biggest station
+    std::map<int, int> statSlots;   // stat a station asks for -> slots
+    HouseFound() : b(0), pos(0.0f, 0.0f, 0.0f), nameCount(0), biggest(0) {}
+};
+
+// A station that belongs to this house: its operator slots count for the
+// Demanda de moradores of the house.
+void addStationSlots(HouseFound& h, Building* b) {
+    UseableStuff* us = b->getUseableStuff();
+    if (us == 0) {
+        return;
+    }
+    const int slots = us->numOperatorsMax;
+    if (slots <= 0) {
+        return;
+    }
+    h.line.slots += slots;
+    if (slots > h.biggest) {
+        h.biggest = slots;
+    }
+    h.statSlots[static_cast<int>(us->getStatUsed())] += slots;
+}
+
+bool canTakeOrders(Character* c) {
+    return c != 0 && c->isAnimal() == 0 && !c->isDead() && !c->isUnconcious()
+        && c->canTakePlayerOrdersAtThisTime();
+}
+
+// Skill of the person in a stat; -1 = unknown. Plain data of the character,
+// safe to read at any time (the same reading Staffing does).
+int skillIn(Character* c, int stat) {
+    if (c == 0 || stat < 0) {
+        return -1;
+    }
+    CharStats* st = c->getStats();
+    if (st == 0) {
+        return -1;
+    }
+    return static_cast<int>(
+        st->getStat(static_cast<StatsEnumerated>(stat), false));
+}
+
+struct FreePerson {
+    Character* c;
+    int        skill;
+};
+
+struct BetterSkill {
+    bool operator()(const FreePerson& a, const FreePerson& b) const {
+        return a.skill > b.skill;
+    }
 };
 
 void addStationName(HouseFound& h, const std::string& name) {
@@ -151,7 +206,8 @@ void logReading(const HousesView& v, int byIndoors, int byParent,
         const HouseLine& h = v.houses[i];
         key << ";" << h.key << "=" << h.fn << "," << h.stationsInside << ","
             << h.stationsOutside << "," << h.storages << "," << h.beds << ","
-            << (h.found ? 1 : 0) << "," << core::houseResidentCount(h.key);
+            << (h.found ? 1 : 0) << "," << core::houseResidentCount(h.key)
+            << "," << h.slots << "," << h.needed << "," << h.workers;
     }
     if (key.str() == g_logged) {
         return;
@@ -192,6 +248,18 @@ void logReading(const HousesView& v, int byIndoors, int byParent,
             }
         }
         s << "; moradores da casa: " << core::houseResidentCount(h.key);
+        if (h.slots > 0) {
+            s << "; DEMANDA: " << h.slots << " vaga(s) de estacao pedem "
+              << h.needed << " pessoa(s), " << h.workers
+              << " morador(es) podem trabalhar, faltam " << h.missing << " ("
+              << h.covered << " vaga(s) com gente de fora";
+            if (h.missing > 0) {
+                s << "; melhores Livres: "
+                  << (h.candidates.empty() ? std::string("nenhum")
+                                           : h.candidates);
+            }
+            s << ")";
+        }
         diag::log(s.str());
     }
     if (plain > HOUSES_LOG_NO_FUNCTION) {
@@ -206,6 +274,10 @@ void logReading(const HousesView& v, int byIndoors, int byParent,
 
 const HousesView& housesView() {
     return g_view;
+}
+
+bool housesReadThisRound() {
+    return g_readThisRound;
 }
 
 std::string houseOfBuilding(const std::string& buildingKey) {
@@ -231,6 +303,8 @@ void housesForgetWorld() {
     g_view.revision = rev;
     g_houseOf.clear();
     g_logged.clear();
+    g_readThisRound = false;
+    g_cutLogged = false;
     g_lastSelected = hand();
     g_clickedKey.clear();
     ++g_clickedSerial;
@@ -279,6 +353,7 @@ void housesFrame(GameWorld* world) {
 }
 
 void housesTick(GameWorld* world) {
+    g_readThisRound = false;
     if (world == 0) {
         return;
     }
@@ -329,6 +404,8 @@ void housesTick(GameWorld* world) {
     lektor<RootObject*> results;
     world->getObjectsWithinSphere(results, center, radius, BUILDING,
                                   LS_M0_MAX_RESULTS, 0);
+    // A reading cut by a cap is not the whole base.
+    bool incomplete = static_cast<int>(results.size()) >= LS_M0_MAX_RESULTS;
 
     // ---- Pass 1: the houses. ----
     std::vector<HouseFound> houses;
@@ -430,6 +507,7 @@ void housesTick(GameWorld* world) {
             if (domain::isWorkHouse(houses[inside].line.fn)) {
                 houseOf[key] = houses[inside].line.key;
                 ++stationsWithHouse;
+                addStationSlots(houses[inside], b);
                 continue;
             }
             // Inside a house that is not a work house: treated like an
@@ -455,6 +533,7 @@ void housesTick(GameWorld* world) {
         if (best >= 0) {
             houseOf[key] = houses[best].line.key;
             ++stationsWithHouse;
+            addStationSlots(houses[best], b);
             if (best != inside) {
                 ++houses[best].line.stationsOutside;
                 addStationName(houses[best], b->getName());
@@ -467,10 +546,123 @@ void housesTick(GameWorld* world) {
         results.count = 0;
         results.maxSize = 0;
     }
+    if (houses.size() >= HOUSES_MAX || parts >= HOUSES_MAX_PARTS) {
+        incomplete = true;
+    }
+    if (incomplete && !g_cutLogged) {
+        g_cutLogged = true;
+        std::ostringstream s;
+        s << "CASAS: a leitura da base foi CORTADA por um limite (predios lidos="
+          << LS_M0_MAX_RESULTS << " no maximo, casas=" << houses.size()
+          << " de " << HOUSES_MAX << ", pecas=" << parts << " de "
+          << HOUSES_MAX_PARTS << ") -- enquanto for assim o Trabalho nao "
+          << "devolve cargo por causa de casa";
+        diag::milestone(s.str());
+    }
+
+    // ---- Pass 3: Demanda de moradores (glossary). What the stations of
+    //      each work house ask for, against the residents who can work now;
+    //      and, when people are missing, the best free ones to move in. ----
+    {
+        std::map<std::string, int> ableOf;      // house key -> residents
+        std::vector<Character*> freePeople;     // residents of no work house
+        lektor<Character*>& chars = pl->playerCharacters;
+        uint32_t n = chars.size();
+        if (n > HOUSES_MAX_CHARS) {
+            n = HOUSES_MAX_CHARS;
+        }
+        for (uint32_t i = 0; i < n; ++i) {
+            Character* c = chars[i];
+            if (!canTakeOrders(c) || !core::mayWorkIn(c, core::AREA_WORK)) {
+                continue;
+            }
+            const std::string home = core::homeOfHand(c->getHandle());
+            const int homeFn = core::houseFunction(home);
+            if (!home.empty() && domain::isWorkHouse(homeFn)) {
+                ++ableOf[home];
+            } else {
+                freePeople.push_back(c);
+            }
+        }
+        // Slots of each house held, by the ledger, by people who do not
+        // live in it.
+        std::map<std::string, int> coveredOf;
+        {
+            const std::vector<core::JobRecord> jobs = core::jobRecords();
+            for (size_t j = 0; j < jobs.size(); ++j) {
+                if (jobs[j].area != core::AREA_WORK || jobs[j].subject.empty()) {
+                    continue;
+                }
+                hand sh;
+                sh.fromString(jobs[j].subject);
+                Building* sb = sh.getBuilding();
+                if (sb == 0) {
+                    continue;
+                }
+                std::map<std::string, std::string>::const_iterator it =
+                    houseOf.find(adapters::buildingKey(sb));
+                if (it == houseOf.end()) {
+                    continue;
+                }
+                hand wh;
+                wh.fromString(jobs[j].worker);
+                if (core::homeOfHand(wh) != it->second) {
+                    ++coveredOf[it->second];
+                }
+            }
+        }
+        for (size_t h = 0; h < houses.size(); ++h) {
+            HouseFound& hf = houses[h];
+            if (!domain::isWorkHouse(hf.line.fn) || hf.line.slots <= 0) {
+                continue;
+            }
+            hf.line.needed = domain::peopleNeeded(hf.line.slots, hf.biggest);
+            std::map<std::string, int>::const_iterator ab =
+                ableOf.find(hf.line.key);
+            hf.line.workers = ab != ableOf.end() ? ab->second : 0;
+            hf.line.missing = domain::peopleMissing(hf.line.needed,
+                                                    hf.line.workers);
+            std::map<std::string, int>::const_iterator cv =
+                coveredOf.find(hf.line.key);
+            hf.line.covered = cv != coveredOf.end() ? cv->second : 0;
+            if (hf.line.missing <= 0 || freePeople.empty()) {
+                continue;
+            }
+            // The stat most of its slots ask for.
+            int stat = -1, statWeight = 0;
+            for (std::map<int, int>::const_iterator st = hf.statSlots.begin();
+                 st != hf.statSlots.end(); ++st) {
+                if (st->first >= 0 && st->second > statWeight) {
+                    stat = st->first;
+                    statWeight = st->second;
+                }
+            }
+            std::vector<FreePerson> ranked;
+            for (size_t f = 0; f < freePeople.size(); ++f) {
+                FreePerson fp;
+                fp.c = freePeople[f];
+                fp.skill = skillIn(fp.c, stat);
+                ranked.push_back(fp);
+            }
+            std::stable_sort(ranked.begin(), ranked.end(), BetterSkill());
+            for (size_t f = 0; f < ranked.size() && f < 3; ++f) {
+                std::ostringstream one;
+                one << ranked[f].c->getName();
+                if (ranked[f].skill >= 0) {
+                    one << " (" << ranked[f].skill << ")";
+                }
+                if (!hf.line.candidates.empty()) {
+                    hf.line.candidates += ", ";
+                }
+                hf.line.candidates += one.str();
+            }
+        }
+    }
 
     // ---- Publish: with a function first, in the order of the save. ----
     HousesView v;
     v.known = true;
+    v.incomplete = incomplete;
     v.revision = g_view.revision + 1;
     v.stations = stations;
     v.stationsWithHouse = stationsWithHouse;
@@ -505,6 +697,7 @@ void housesTick(GameWorld* world) {
     logReading(v, byIndoors, byParent, insideUnknown);
     g_houseOf.swap(houseOf);
     g_view = v;
+    g_readThisRound = true;
 }
 
 } // namespace features

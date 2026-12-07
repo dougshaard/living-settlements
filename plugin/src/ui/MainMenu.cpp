@@ -114,7 +114,7 @@ static const int RESIDENT_ROWS = 9;
 static const int CARRIER_ROWS = 3;
 static const int STATION_LINES = 9;
 static const int REQUEST_LINES = 5;
-static const int HOUSE_ROWS = 6;
+static const int HOUSE_ROWS = 5;
 static const int HOUSE_FN_BUTTONS = 8;
 // The function buttons of the page "Casas", left to right, two rows.
 static const int HOUSE_FN_ORDER[HOUSE_FN_BUTTONS] = {
@@ -557,6 +557,39 @@ std::string logisticsContent() {
     return text;
 }
 
+// "Fazenda 1 (faltam 2), Mina 1 (faltam 1)": the houses asking for residents.
+// `count`, when given, receives how many they are.
+std::string houseDemandList(const features::HousesView& hv, int* count = 0) {
+    std::string list;
+    int n = 0;
+    if (hv.known) {
+        for (size_t i = 0; i < hv.houses.size(); ++i) {
+            const features::HouseLine& h = hv.houses[i];
+            if (h.missing <= 0 || core::houseFunction(h.key) != h.fn) {
+                continue;
+            }
+            ++n;
+            if (n <= 4) {
+                if (!list.empty()) {
+                    list += ", ";
+                }
+                std::string label = houseLabel(h.key);
+                if (label.empty()) {
+                    label = plain(h.name);
+                }
+                list += trf(T_WORK_DEMAND_ITEM, label, num(h.missing));
+            }
+        }
+        if (n > 4) {
+            list += ", ...";
+        }
+    }
+    if (count != 0) {
+        *count = n;
+    }
+    return list;
+}
+
 std::string workContent() {
     const features::BaseSurveyView& v = features::baseSurvey();
     if (!v.known) {
@@ -582,10 +615,16 @@ std::string workContent() {
         addLine(text, trf(T_WORK_HOUSES, num(hv.stationsWithHouse),
                           num(hv.stations)));
     }
+    // Demanda de moradores: the houses whose stations ask for more people.
+    const std::string demand = houseDemandList(hv);
+    if (!demand.empty()) {
+        addLine(text, trf(T_WORK_DEMAND, demand));
+    }
     // Stations that need attention first (a free slot, or stopped).
     int shown = 0;
     const int n = static_cast<int>(v.stations.size());
-    const int stationLines = STATION_LINES - 2;   // room for the two lines above
+    // Room for the lines above.
+    const int stationLines = STATION_LINES - 2 - (demand.empty() ? 0 : 1);
     for (int pass = 0; pass < 2; ++pass) {
         for (int i = 0; i < n && shown < stationLines; ++i) {
             const features::StationLine& s = v.stations[i];
@@ -1115,14 +1154,15 @@ void buildHouses(MyGUI::Widget* page) {
                                  1.0f, 0.055f, onHouseRow);
         g_houRowKey[i].clear();
     }
-    g_houPrev = makeButton(page, SKIN_BUTTON, 0.00f, 0.555f, 0.20f, 0.055f,
+    g_houPrev = makeButton(page, SKIN_BUTTON, 0.00f, 0.493f, 0.20f, 0.055f,
                            onHouseNav);
-    g_houNext = makeButton(page, SKIN_BUTTON, 0.21f, 0.555f, 0.20f, 0.055f,
+    g_houNext = makeButton(page, SKIN_BUTTON, 0.21f, 0.493f, 0.20f, 0.055f,
                            onHouseNav);
-    g_houPageLabel = makeLine(page, 0.44f, 0.562f, 0.56f, 0.05f, false);
-    g_houStations = makeLine(page, 0.0f, 0.618f, 1.0f, 0.05f, false);
-    g_houSel = makeLine(page, 0.0f, 0.670f, 1.0f, 0.05f, false);
-    g_houDesc = makeParagraph(page, 0.0f, 0.722f, 1.0f, 0.095f);
+    g_houPageLabel = makeLine(page, 0.44f, 0.500f, 0.56f, 0.05f, false);
+    g_houStations = makeLine(page, 0.0f, 0.556f, 1.0f, 0.05f, false);
+    g_houSel = makeLine(page, 0.0f, 0.608f, 1.0f, 0.05f, false);
+    // Description of the function, then the demand of the house.
+    g_houDesc = makeParagraph(page, 0.0f, 0.660f, 1.0f, 0.157f);
     for (int k = 0; k < HOUSE_FN_BUTTONS; ++k) {
         const int col = k % 4;
         const int row = k / 4;
@@ -1264,7 +1304,10 @@ void paintColony(const core::GateView& g) {
             ++unanswered;
         }
     }
-    const int waiting = unanswered + lv.needsYou;
+    int housesAsking = 0;
+    const std::string houseDemand =
+        houseDemandList(features::housesView(), &housesAsking);
+    const int waiting = unanswered + lv.needsYou + housesAsking;
     // With nobody marked as resident the mod gives no job to anybody: that
     // is the first thing the player has to know (play session of
     // 2026-12-06: two areas Acting, zero residents, nothing happened).
@@ -1310,6 +1353,9 @@ void paintColony(const core::GateView& g) {
     }
     if (lv.needsYou > 0) {
         addLine(notes, trf(T_COL_LOG_NEEDS, num(lv.needsYou)));
+    }
+    if (housesAsking > 0) {
+        addLine(notes, trf(T_COL_HOUSE_DEMAND, houseDemand));
     }
     for (size_t i = 0; i < lv.notices.size() && i < 2; ++i) {
         addLine(notes, noticeText(lv.notices[i]));
@@ -1449,6 +1495,9 @@ void paintHouses() {
             content = tr(T_HOUSE_MISSING);
         }
         content += trf(T_HOUSE_PEOPLE, num(core::houseResidentCount(h.key)));
+        if (h.missing > 0) {
+            content += trf(T_HOUSE_DEMAND, num(h.missing));
+        }
         setChoice(g_houRow[i], trf(T_HOUSE_ROW, label, plain(h.name), content),
                   idx == selIndex);
         show(g_houRow[i], true);
@@ -1480,6 +1529,23 @@ void paintHouses() {
     }
     setText(g_houSel, trf(T_HOUSE_SEL, label, plain(sel.name)));
     std::string desc = tr(houseFunctionDescText(fn));
+    // Demanda de moradores (glossary): what the stations of the house ask
+    // for, who is missing, and the best free people to move in. Read in the
+    // last round, so only shown while the function is still the one read.
+    if (sel.slots > 0 && sel.fn == fn) {
+        std::string demand = trf(T_HOUSE_SEL_DEMAND, num(sel.slots),
+                                 num(sel.needed), num(sel.workers));
+        if (sel.covered > 0) {
+            demand += trf(T_HOUSE_SEL_COVERED, num(sel.covered));
+        }
+        addLine(desc, demand);
+        if (sel.missing > 0) {
+            addLine(desc, sel.candidates.empty()
+                ? trf(T_HOUSE_SEL_MISSING_NOBODY, num(sel.missing))
+                : trf(T_HOUSE_SEL_MISSING, num(sel.missing),
+                      plain(sel.candidates)));
+        }
+    }
     if (!sel.stationNames.empty()) {
         addLine(desc, trf(T_HOUSE_SEL_STATIONS, plain(sel.stationNames)));
     }

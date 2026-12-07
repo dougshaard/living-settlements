@@ -181,6 +181,29 @@ static void testBuilders() {
     CHECK_EQ(buildersWanted(50), 4);
 }
 
+static void testDemand() {
+    // No station, no demand.
+    CHECK_EQ(peopleNeeded(0, 0), 0);
+    CHECK_EQ(peopleNeeded(-2, 3), 0);
+    // One person holds up to four jobs.
+    CHECK_EQ(peopleNeeded(1, 1), 1);
+    CHECK_EQ(peopleNeeded(4, 1), 1);
+    CHECK_EQ(peopleNeeded(5, 1), 2);
+    CHECK_EQ(peopleNeeded(8, 1), 2);
+    CHECK_EQ(peopleNeeded(12, 1), 3);   // the owner's case: twelve crop plots
+    CHECK_EQ(peopleNeeded(13, 1), 4);
+    // ... but only one slot of the same station: a mine with three slots.
+    CHECK_EQ(peopleNeeded(3, 3), 3);
+    CHECK_EQ(peopleNeeded(4, 3), 3);
+    CHECK_EQ(peopleNeeded(16, 3), 4);
+    // Missing people.
+    CHECK_EQ(peopleMissing(3, 1), 2);
+    CHECK_EQ(peopleMissing(3, 3), 0);
+    CHECK_EQ(peopleMissing(3, 5), 0);
+    CHECK_EQ(peopleMissing(0, 0), 0);
+    CHECK_EQ(peopleMissing(2, -1), 2);
+}
+
 int main() {
     testNumbersOfTheSave();
     testClamp();
@@ -191,6 +214,7 @@ int main() {
     testFloatingPick();
     testSwap();
     testBuilders();
+    testDemand();
     std::cout << "test_housepolicy: " << g_checks << " verificacoes, "
               << g_fails << " falhas\n";
     std::cout << (g_fails == 0 ? "OK" : "FALHOU") << "\n";

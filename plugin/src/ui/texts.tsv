@@ -278,3 +278,11 @@ WHY_HOUSE_NOSKILL	estação da casa onde mora, já tem {0} cargo(s)	station of t
 JOB_BUILDER	construir as obras da base	build the construction sites of the base
 CAR_BACKPACK	 - com mochila	 - with backpack
 CAR_NO_BACKPACK	 - sem mochila	 - no backpack
+HOUSE_DEMAND	; faltam {0}	; {0} missing
+HOUSE_SEL_DEMAND	Demanda de moradores: {0} vaga(s) de estação pedem {1} pessoa(s); {2} morador(es) podem trabalhar.	Resident demand: {0} station slot(s) ask for {1} people; {2} resident(s) can work.
+HOUSE_SEL_MISSING	Faltam {0}. Melhores entre os Livres (arraste em Moradores): {1}	{0} missing. Best among the Free people (drag in Residents): {1}
+HOUSE_SEL_MISSING_NOBODY	Faltam {0}. Não há nenhum Livre para sugerir agora.	{0} missing. There is no Free person to suggest now.
+HOUSE_SEL_COVERED	 Enquanto isso, {0} vaga(s) da casa estão com gente de fora.	 Meanwhile, {0} slot(s) of the house are held by people from outside.
+WORK_DEMAND	Casas pedindo moradores: {0}	Houses asking for residents: {0}
+WORK_DEMAND_ITEM	{0} (faltam {1})	{0} ({1} missing)
+COL_HOUSE_DEMAND	Casas pedindo moradores: {0}. Veja a página Casas.	Houses asking for residents: {0}. See the Houses page.

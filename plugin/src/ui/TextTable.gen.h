@@ -283,6 +283,14 @@ enum TextId {
     T_JOB_BUILDER,
     T_CAR_BACKPACK,
     T_CAR_NO_BACKPACK,
+    T_HOUSE_DEMAND,
+    T_HOUSE_SEL_DEMAND,
+    T_HOUSE_SEL_MISSING,
+    T_HOUSE_SEL_MISSING_NOBODY,
+    T_HOUSE_SEL_COVERED,
+    T_WORK_DEMAND,
+    T_WORK_DEMAND_ITEM,
+    T_COL_HOUSE_DEMAND,
     T_COUNT
 };
 
@@ -563,6 +571,14 @@ static const char* const TEXT_PT[T_COUNT] = {
     /* JOB_BUILDER */ "construir as obras da base",
     /* CAR_BACKPACK */ " - com mochila",
     /* CAR_NO_BACKPACK */ " - sem mochila",
+    /* HOUSE_DEMAND */ "; faltam {0}",
+    /* HOUSE_SEL_DEMAND */ "Demanda de moradores: {0} vaga(s) de esta\303\247\303\243o pedem {1} pessoa(s); {2} morador(es) podem trabalhar.",
+    /* HOUSE_SEL_MISSING */ "Faltam {0}. Melhores entre os Livres (arraste em Moradores): {1}",
+    /* HOUSE_SEL_MISSING_NOBODY */ "Faltam {0}. N\303\243o h\303\241 nenhum Livre para sugerir agora.",
+    /* HOUSE_SEL_COVERED */ " Enquanto isso, {0} vaga(s) da casa est\303\243o com gente de fora.",
+    /* WORK_DEMAND */ "Casas pedindo moradores: {0}",
+    /* WORK_DEMAND_ITEM */ "{0} (faltam {1})",
+    /* COL_HOUSE_DEMAND */ "Casas pedindo moradores: {0}. Veja a p\303\241gina Casas.",
 };
 
 static const char* const TEXT_EN[T_COUNT] = {
@@ -842,6 +858,14 @@ static const char* const TEXT_EN[T_COUNT] = {
     /* JOB_BUILDER */ "build the construction sites of the base",
     /* CAR_BACKPACK */ " - with backpack",
     /* CAR_NO_BACKPACK */ " - no backpack",
+    /* HOUSE_DEMAND */ "; {0} missing",
+    /* HOUSE_SEL_DEMAND */ "Resident demand: {0} station slot(s) ask for {1} people; {2} resident(s) can work.",
+    /* HOUSE_SEL_MISSING */ "{0} missing. Best among the Free people (drag in Residents): {1}",
+    /* HOUSE_SEL_MISSING_NOBODY */ "{0} missing. There is no Free person to suggest now.",
+    /* HOUSE_SEL_COVERED */ " Meanwhile, {0} slot(s) of the house are held by people from outside.",
+    /* WORK_DEMAND */ "Houses asking for residents: {0}",
+    /* WORK_DEMAND_ITEM */ "{0} ({1} missing)",
+    /* COL_HOUSE_DEMAND */ "Houses asking for residents: {0}. See the Houses page.",
 };
 
 static const char* const TEXT_PT_ASCII[T_COUNT] = {
@@ -1121,6 +1145,14 @@ static const char* const TEXT_PT_ASCII[T_COUNT] = {
     /* JOB_BUILDER */ "construir as obras da base",
     /* CAR_BACKPACK */ " - com mochila",
     /* CAR_NO_BACKPACK */ " - sem mochila",
+    /* HOUSE_DEMAND */ "; faltam {0}",
+    /* HOUSE_SEL_DEMAND */ "Demanda de moradores: {0} vaga(s) de estacao pedem {1} pessoa(s); {2} morador(es) podem trabalhar.",
+    /* HOUSE_SEL_MISSING */ "Faltam {0}. Melhores entre os Livres (arraste em Moradores): {1}",
+    /* HOUSE_SEL_MISSING_NOBODY */ "Faltam {0}. Nao ha nenhum Livre para sugerir agora.",
+    /* HOUSE_SEL_COVERED */ " Enquanto isso, {0} vaga(s) da casa estao com gente de fora.",
+    /* WORK_DEMAND */ "Casas pedindo moradores: {0}",
+    /* WORK_DEMAND_ITEM */ "{0} (faltam {1})",
+    /* COL_HOUSE_DEMAND */ "Casas pedindo moradores: {0}. Veja a pagina Casas.",
 };
 
 } // namespace ui

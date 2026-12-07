@@ -43,4 +43,4 @@ de intenções, atribuição, política de estoque e a cerca de escrita.
 `test_requests.cpp` cobre o livro de pedidos (ADR-040) e `test_housepolicy.cpp` cobre as
 regras de "Função do prédio" (`domain/HousePolicy`): o papel que cada função dá, que estação
 ao ar livre vai para que casa, quem pode trabalhar onde, a escolha por habilidade e distância,
-a troca por habilidade e quantos construtores a base quer.
+a troca por habilidade, quantos construtores a base quer e a demanda de moradores de uma casa.
