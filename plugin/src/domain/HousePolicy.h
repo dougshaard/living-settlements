@@ -105,6 +105,35 @@ int classifyWorkerOf(const std::string& workerHome, int workerHomeFn,
 static const double MINER_REACH_FACTOR = 2.5;
 bool withinMinerReach(double dist2FromCentre, double baseRadius);
 
+// What a building of the game with the function "mine" takes out of the
+// world: the numbers of the game's MiningResource (Enums.h:951), which are
+// the value of "world resource mining" in the data of the building. A well
+// (water) and a farm (ground) have the function of a mine too, and are not
+// mines for a Minerador.
+enum WorldResource {
+    WORLD_RES_NONE = 0,
+    WORLD_RES_IRON = 1,
+    WORLD_RES_STONE = 2,
+    WORLD_RES_COPPER = 3,
+    WORLD_RES_CARBON = 4,
+    WORLD_RES_WATER = 5,
+    WORLD_RES_GROUND = 6
+};
+bool isOreResource(int worldResource);
+
+// A Minerador holds ONE mine, the one worked at (owner, 2026-12-06: "quanto
+// mais trabalhador na mesma mina, mais rapido o minerio vem"): the miners
+// fill every slot of the nearest mine before the next one is opened.
+static const int MINER_MAX_JOBS = 1;
+// How many jobs one person of a group (a house, or a profession) may hold.
+int maxJobsFor(int profession);
+// A miner at a mine moves to another one? Only to a mine nearer to the
+// centre of the base, that is working at least as well (tier: 3 produces,
+// 2 starved, 1 full, 0 cannot work) and has a slot nobody holds; or to any
+// mine that works, when the one the miner is at cannot work at all.
+bool minerShouldMove(int fromTier, double fromDist2, int toTier,
+                     double toDist2, int toFreeSlots);
+
 // One person considered for one slot.
 struct PickCandidate {
     int    skill;   // in the stat the station asks for; -1 = not known
@@ -120,7 +149,8 @@ bool betterHousePick(const PickCandidate& a, const PickCandidate& b);
 // Anyone else: the best skill first, then the nearest.
 bool betterFloatingPick(const PickCandidate& a, const PickCandidate& b);
 
-// How many jobs of the house one of its people may hold.
+// How many jobs of the house one of its people may hold (a Refinador: of
+// the trade; a Minerador: MINER_MAX_JOBS -- see maxJobsFor).
 static const int HOUSE_MAX_JOBS_PER_PERSON = 4;
 // "Clearly better": the idle person must beat the holder by this much.
 static const int SWAP_SKILL_MARGIN = 5;

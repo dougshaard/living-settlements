@@ -96,6 +96,28 @@ bool withinMinerReach(double dist2FromCentre, double baseRadius) {
     return dist2FromCentre <= reach * reach;
 }
 
+bool isOreResource(int worldResource) {
+    return worldResource == WORLD_RES_IRON || worldResource == WORLD_RES_STONE
+        || worldResource == WORLD_RES_COPPER
+        || worldResource == WORLD_RES_CARBON;
+}
+
+int maxJobsFor(int profession) {
+    return profession == PROF_MINER ? MINER_MAX_JOBS
+                                    : HOUSE_MAX_JOBS_PER_PERSON;
+}
+
+bool minerShouldMove(int fromTier, double fromDist2, int toTier,
+                     double toDist2, int toFreeSlots) {
+    if (toFreeSlots <= 0 || toTier <= 0) {
+        return false;
+    }
+    if (fromTier <= 0) {
+        return true;    // the mine the miner is at cannot work at all
+    }
+    return toTier >= fromTier && toDist2 < fromDist2;
+}
+
 bool betterHousePick(const PickCandidate& a, const PickCandidate& b) {
     if (a.jobs != b.jobs) {
         return a.jobs < b.jobs;

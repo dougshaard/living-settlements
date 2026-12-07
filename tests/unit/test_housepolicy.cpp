@@ -272,6 +272,36 @@ static void testProfessions() {
     CHECK(!withinMinerReach(251.0 * 251.0, 100.0));
     CHECK(!withinMinerReach(10.0, 0.0));
     CHECK(!withinMinerReach(-1.0, 100.0));
+
+    // What is a mine for a Minerador: ore, never the well nor the farm
+    // (the numbers are the game's MiningResource, Enums.h:951).
+    CHECK(isOreResource(1));    // iron
+    CHECK(isOreResource(2));    // stone
+    CHECK(isOreResource(3));    // copper
+    CHECK(isOreResource(4));    // carbon
+    CHECK(!isOreResource(0));   // none
+    CHECK(!isOreResource(5));   // water: the well
+    CHECK(!isOreResource(6));   // ground: the farm
+    CHECK(!isOreResource(7));
+    CHECK(!isOreResource(-1));
+
+    // One mine per miner; the others share up to four stations.
+    CHECK_EQ(maxJobsFor(PROF_MINER), 1);
+    CHECK_EQ(maxJobsFor(PROF_REFINER), HOUSE_MAX_JOBS_PER_PERSON);
+    CHECK_EQ(maxJobsFor(PROF_NONE), HOUSE_MAX_JOBS_PER_PERSON);
+
+    // The miners get together at the nearest mine.
+    CHECK(minerShouldMove(3, 900.0, 3, 400.0, 1));      // nearer, a slot free
+    CHECK(!minerShouldMove(3, 900.0, 3, 400.0, 0));     // nearer but full
+    CHECK(!minerShouldMove(3, 400.0, 3, 900.0, 2));     // farther
+    CHECK(!minerShouldMove(3, 400.0, 3, 400.0, 2));     // the same distance
+    CHECK(!minerShouldMove(3, 900.0, 1, 400.0, 2));     // nearer but full of ore
+    CHECK(!minerShouldMove(3, 900.0, 0, 400.0, 2));     // nearer but cannot work
+    CHECK(minerShouldMove(1, 900.0, 3, 400.0, 1));      // nearer and better
+    CHECK(minerShouldMove(1, 900.0, 1, 400.0, 1));      // nearer, as good
+    CHECK(!minerShouldMove(0, 900.0, 0, 400.0, 1));     // neither can work
+    CHECK(minerShouldMove(0, 400.0, 3, 900.0, 1));      // out of a dead mine
+    CHECK(!minerShouldMove(0, 400.0, 3, 900.0, 0));     // ... but no slot
 }
 
 int main() {
