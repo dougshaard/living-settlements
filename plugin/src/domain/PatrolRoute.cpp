@@ -38,6 +38,14 @@ struct ByAngle {
     }
 };
 
+void setGoal(SquadState& st, int goal, const RoutePoint& place) {
+    st.goal = goal;
+    st.place = place;
+    st.dwell = 0;
+    st.walked = 0;
+    ++st.serial;
+}
+
 } // namespace
 
 double groundDist2(const RoutePoint& a, const RoutePoint& b) {
@@ -46,18 +54,18 @@ double groundDist2(const RoutePoint& a, const RoutePoint& b) {
     return dx * dx + dz * dz;
 }
 
-bool addPlace(std::vector<RoutePoint>& places, const RoutePoint& spot) {
-    const double merge2 = PATROL_MERGE_M * PATROL_MERGE_M;
+int addPlace(std::vector<RoutePoint>& places, const RoutePoint& spot) {
+    const double merge2 = PATROL_MERGE * PATROL_MERGE;
     for (size_t i = 0; i < places.size(); ++i) {
         if (groundDist2(places[i], spot) <= merge2) {
-            return false;
+            return static_cast<int>(i);
         }
     }
     if (static_cast<int>(places.size()) >= PATROL_MAX_PLACES) {
-        return false;
+        return -1;
     }
     places.push_back(spot);
-    return true;
+    return static_cast<int>(places.size()) - 1;
 }
 
 void orderAsLoop(std::vector<RoutePoint>& places, double cx, double cz) {
@@ -77,56 +85,126 @@ int nearestPlace(const std::vector<RoutePoint>& places, const RoutePoint& p) {
     return best;
 }
 
-int nextPlace(const std::vector<RoutePoint>& places, double cx, double cz,
-              const RoutePoint& from) {
-    if (places.empty()) {
-        return -1;
-    }
-    if (places.size() == 1) {
-        return 0;
-    }
-    // The place `from` stands for is the nearest one; the next is the one
-    // after it in the loop.
-    const int at = nearestPlace(places, from);
-    const double merge2 = PATROL_MERGE_M * PATROL_MERGE_M;
-    if (groundDist2(places[at], from) <= merge2) {
-        return (at + 1) % static_cast<int>(places.size());
-    }
-    // `from` is not one of the places (it left the route): the first place
-    // whose direction comes after the direction of `from`.
-    const double a = angleOf(from, cx, cz);
-    for (size_t i = 0; i < places.size(); ++i) {
-        if (angleOf(places[i], cx, cz) > a) {
-            return static_cast<int>(i);
-        }
-    }
-    return 0;
-}
-
 RoutePoint standPoint(const RoutePoint& place, double cx, double cz,
-                      int visit) {
-    double toCentre = std::atan2(cz - place.z, cx - place.x);
-    if (place.x == cx && place.z == cz) {
-        toCentre = 0.0;
+                      int visit, int ordinal, int guards, double standoff) {
+    if (guards < 1) {
+        guards = 1;
+    }
+    if (ordinal < 0) {
+        ordinal = 0;
+    }
+    if (ordinal >= guards) {
+        ordinal = guards - 1;
+    }
+    // The side: first the one facing the centre of the base, then 120
+    // degrees on at each visit. A place at the very centre has no "facing".
+    const double dx = cx - place.x;
+    const double dz = cz - place.z;
+    double angle = 0.0;
+    if (dx * dx + dz * dz > 1e-9) {
+        angle = std::atan2(dz, dx);
     }
     int side = visit % 3;
     if (side < 0) {
         side += 3;
     }
-    const double a = toCentre + side * (2.0 * PI / 3.0);
-    return RoutePoint(place.x + PATROL_STANDOFF_M * std::cos(a), place.y,
-                      place.z + PATROL_STANDOFF_M * std::sin(a));
+    angle += side * (2.0 * PI / 3.0);
+    // The spot in the formation: rows of PATROL_ROW, centred on the side.
+    const int row = ordinal / PATROL_ROW;
+    const int col = ordinal % PATROL_ROW;
+    int inRow = guards - row * PATROL_ROW;
+    if (inRow > PATROL_ROW) {
+        inRow = PATROL_ROW;
+    }
+    if (inRow < 1) {
+        inRow = 1;
+    }
+    const double lateral = (col - (inRow - 1) / 2.0) * PATROL_SPACING;
+    const double away = standoff + row * PATROL_SPACING;
+    const double ca = std::cos(angle);
+    const double sa = std::sin(angle);
+    return RoutePoint(place.x + ca * away - sa * lateral, place.y,
+                      place.z + sa * away + ca * lateral);
 }
 
-int startPlace(int ordinal, int guards, int places) {
-    if (places <= 0) {
-        return -1;
+bool squadArrived(int present, int arrived) {
+    return present > 0 && arrived * 2 >= present;
+}
+
+double standoffOf(int goal) {
+    return goal == GOAL_ALARM ? PATROL_ALARM_STANDOFF : PATROL_STANDOFF;
+}
+
+int advanceSquad(SquadState& st, const std::vector<RoutePoint>& places,
+                 const std::vector<RoutePoint>& alarms,
+                 const RoutePoint& centre, const RoutePoint& squadAt,
+                 int present, int arrived) {
+    if (present <= 0) {
+        return SQUAD_KEEP;      // nobody to move
     }
-    if (guards <= 0 || ordinal < 0) {
-        return 0;
+    const double merge2 = PATROL_MERGE * PATROL_MERGE;
+
+    // Somebody of the group in trouble comes before everything.
+    if (!alarms.empty()) {
+        if (st.goal == GOAL_ALARM) {
+            // The same trouble (the person moves while fighting): follow it.
+            const int k = nearestPlace(alarms, st.place);
+            if (groundDist2(alarms[k], st.place) <= merge2) {
+                st.place = alarms[k];
+                return SQUAD_KEEP;
+            }
+        }
+        setGoal(st, GOAL_ALARM, alarms[nearestPlace(alarms, squadAt)]);
+        return SQUAD_ALARM;
     }
-    return static_cast<int>(
-        (static_cast<long>(ordinal) * places) / guards) % places;
+
+    // Nobody of the group working anywhere: the centre of the base.
+    if (places.empty()) {
+        if (st.goal == GOAL_HOME) {
+            st.place = centre;
+            return SQUAD_KEEP;
+        }
+        setGoal(st, GOAL_HOME, centre);
+        return SQUAD_HOME;
+    }
+
+    const int n = static_cast<int>(places.size());
+    if (st.goal != GOAL_PLACE) {
+        const int change = st.goal == GOAL_NONE ? SQUAD_START
+                                                : SQUAD_BACK_TO_ROUND;
+        setGoal(st, GOAL_PLACE, places[nearestPlace(places, squadAt)]);
+        return change;
+    }
+
+    // Watching a place, or on the way to it.
+    const int at = nearestPlace(places, st.place);
+    if (groundDist2(places[at], st.place) > merge2) {
+        setGoal(st, GOAL_PLACE, places[at]);    // the nearest one left
+        return SQUAD_PLACE_GONE;
+    }
+    st.place = places[at];
+    int change = SQUAD_KEEP;
+    if (squadArrived(present, arrived)) {
+        st.walked = 0;
+        if (++st.dwell <= PATROL_DWELL_ROUNDS) {
+            return SQUAD_KEEP;
+        }
+        change = n == 1 ? SQUAD_OTHER_SIDE : SQUAD_NEXT_PLACE;
+    } else {
+        if (++st.walked < PATROL_WALK_ROUNDS) {
+            return SQUAD_KEEP;
+        }
+        change = SQUAD_NOT_ARRIVED;
+    }
+    const int next = (at + 1) % n;
+    ++st.visit;
+    if (next == 0 && n % 3 == 0) {
+        // The sides are three: with three or six places every place would
+        // be seen from the same side for ever. One more at each lap.
+        ++st.visit;
+    }
+    setGoal(st, GOAL_PLACE, places[next]);
+    return change;
 }
 
 } // namespace domain

@@ -4,10 +4,25 @@
 // (tests/unit/test_patrolroute.cpp).
 //
 // A patrol watches a group of people who work spread out (the miners at
-// several veins, the people of a house at its stations). The route is the
-// list of PLACES those people work at, in a loop around the centre of the
-// base. A guard walks from place to place and stands NEAR each one for a
-// while, never on top of the worker, at a different side on each visit.
+// their mines, the people of a house at its stations). Since 0.7.1 (owner,
+// 2026-12-06: "se sao grupos de patrulha porque nao agem como grupo?") the
+// guards of one patrol move TOGETHER: the patrol has one goal at a time,
+// every guard has a spot of a small formation next to it, and the whole
+// group goes on to the next place at once.
+//
+//   - the places of the round are the places where people of the group are
+//     working now, in a loop around the centre of the base;
+//   - the group stands NEAR a place, never on top of the worker, side by
+//     side, and changes side at each visit;
+//   - somebody of the group in trouble: the whole group goes there;
+//   - nobody of the group working anywhere: the group goes back to the
+//     centre of the base.
+//
+// DISTANCES are in units of the game. About 10 units are 1 metre: read off
+// the game's own data on 2026-12-06 (radius of the owner's base 1250, the
+// "use range" of a station 18 to 50, buildings 24 to 90 high). The first
+// version (0.7.0) took a unit for a metre: a guard had to stop within 90 cm
+// of a point and almost never "arrived".
 #ifndef LS_DOMAIN_PATROLROUTE_H
 #define LS_DOMAIN_PATROLROUTE_H
 
@@ -23,47 +38,103 @@ struct RoutePoint {
     RoutePoint(double ax, double ay, double az) : x(ax), y(ay), z(az) {}
 };
 
-// Distances, in the game's metres (the scale Logistics already uses).
-static const double PATROL_MERGE_M = 20.0;     // work spots this close are one place
-static const double PATROL_STANDOFF_M = 14.0;  // how far from the place a guard stands
-static const double PATROL_ARRIVE_M = 9.0;     // "arrived" at the standing point
-static const int    PATROL_MAX_PLACES = 16;
-static const int    PATROL_DWELL_ROUNDS = 2;   // rounds watching one place (~20 s)
-static const int    PATROL_REORDER_ROUNDS = 9; // an idle guard that did not
-                                               // get to the place in this
-                                               // long (~90 s) goes on to
-                                               // the next one
+static const double PATROL_UNITS_PER_METRE = 10.0;
+static const double PATROL_MERGE = 300.0;     // work spots this close are one
+                                              // place (30 m)
+static const double PATROL_PRESENT = 400.0;   // a person this close to a
+                                              // place is "there" (40 m)
+static const double PATROL_STANDOFF = 120.0;  // how far from the place the
+                                              // group stands (12 m)
+static const double PATROL_ALARM_STANDOFF = 30.0; // ... from a person in
+                                              // trouble (3 m)
+static const double PATROL_SPACING = 35.0;    // between two guards of the
+                                              // group (3.5 m)
+static const double PATROL_ARRIVE = 60.0;     // "arrived" at the own spot
+                                              // (6 m)
+static const int    PATROL_ROW = 4;           // guards side by side; the
+                                              // others stand behind
+static const int    PATROL_MAX_PLACES = 8;
+static const int    PATROL_DWELL_ROUNDS = 4;  // rounds watching from one side
+                                              // (~40 s)
+static const int    PATROL_WALK_ROUNDS = 12;  // the group did not get to the
+                                              // place in this long (~2 min):
+                                              // on to the next one
+static const int    PATROL_PLACE_KEEP_ROUNDS = 6; // a place stays in the round
+                                              // this long after the last
+                                              // person left it (~1 min)
 
 // Squared distance on the ground.
 double groundDist2(const RoutePoint& a, const RoutePoint& b);
 
-// Adds a work spot to the places of the route, unless a place is already
-// within PATROL_MERGE_M of it or the route is full. True when it was added.
-bool addPlace(std::vector<RoutePoint>& places, const RoutePoint& spot);
+// Adds a work spot to the places of the route. Returns the index of the
+// place it is part of: a place already within PATROL_MERGE of it, or the
+// new one. -1 when the route is full.
+int addPlace(std::vector<RoutePoint>& places, const RoutePoint& spot);
 
 // Puts the places in the order of a loop around the centre (by angle), so a
 // round goes around the base instead of crossing it back and forth.
 void orderAsLoop(std::vector<RoutePoint>& places, double cx, double cz);
 
-// The place a guard goes to after `from` (the place the guard was watching,
-// or where the guard stands): the next one around the loop. With one place
-// it is that place. -1 when there is no place. `places` must be in the
-// order of orderAsLoop for the same centre.
-int nextPlace(const std::vector<RoutePoint>& places, double cx, double cz,
-              const RoutePoint& from);
-
 // The place nearest to a point; -1 when there is none.
 int nearestPlace(const std::vector<RoutePoint>& places, const RoutePoint& p);
 
-// Where the guard stands to watch a place: PATROL_STANDOFF_M away from it,
-// at a side that changes at every visit (three sides, 120 degrees apart, the
-// first one facing the centre of the base). The height is the place's.
+// Where guard `ordinal` (0-based) of a group of `guards` stands to watch a
+// place: the group stands `standoff` away from it, side by side (at most
+// PATROL_ROW in a row, the others behind), PATROL_SPACING apart, at a side
+// that changes at every visit (three sides, 120 degrees apart, the first
+// one facing the centre of the base). The height is the place's.
 RoutePoint standPoint(const RoutePoint& place, double cx, double cz,
-                      int visit);
+                      int visit, int ordinal, int guards, double standoff);
 
-// First place of each guard of a patrol, so that several guards start
-// spread over the loop: guard `ordinal` of `guards`, `places` in the route.
-int startPlace(int ordinal, int guards, int places);
+// ---- the group ----
+enum SquadGoal {
+    GOAL_NONE = 0,
+    GOAL_PLACE = 1,     // watching a place of the round, or walking to it
+    GOAL_ALARM = 2,     // going to somebody of the group in trouble
+    GOAL_HOME = 3       // nobody working anywhere: the centre of the base
+};
+
+struct SquadState {
+    int        goal;    // SquadGoal
+    RoutePoint place;   // the place, the person in trouble, or the centre
+    int        visit;   // visits made: picks the side the group stands at
+    int        dwell;   // rounds already spent watching the place
+    int        walked;  // rounds on the way to it
+    unsigned   serial;  // changes whenever the guards must walk again
+    SquadState() : goal(GOAL_NONE), visit(0), dwell(0), walked(0), serial(0) {}
+};
+
+// What one round changed for the group (why the guards walk again).
+enum SquadChange {
+    SQUAD_KEEP = 0,         // same goal, same spots
+    SQUAD_START = 1,        // first place of the round
+    SQUAD_NEXT_PLACE = 2,   // watched long enough: the next place
+    SQUAD_OTHER_SIDE = 3,   // one place only: the same place, another side
+    SQUAD_NOT_ARRIVED = 4,  // did not get there: on to the next
+    SQUAD_PLACE_GONE = 5,   // nobody works there any more
+    SQUAD_BACK_TO_ROUND = 6,// the trouble is over, or people work again
+    SQUAD_ALARM = 7,        // somebody of the group is in trouble
+    SQUAD_HOME = 8          // nobody of the group is working anywhere
+};
+
+// The group has arrived when at least half of the guards who can be moved
+// now are at their spots.
+bool squadArrived(int present, int arrived);
+
+// One round of the group.
+//   places:  the places of the round now, in the order of orderAsLoop;
+//   alarms:  where people of the group are in trouble;
+//   centre:  of the base;  squadAt: where the group is (its guards' mean);
+//   present: guards who can be moved now (not fighting, not selected);
+//   arrived: of those, the ones at their spot of the current goal.
+// With no guard present nothing changes and no clock runs.
+int advanceSquad(SquadState& st, const std::vector<RoutePoint>& places,
+                 const std::vector<RoutePoint>& alarms,
+                 const RoutePoint& centre, const RoutePoint& squadAt,
+                 int present, int arrived);
+
+// How far from its goal the group stands.
+double standoffOf(int goal);
 
 } // namespace domain
 } // namespace ls

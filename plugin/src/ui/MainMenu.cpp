@@ -719,6 +719,19 @@ std::string patrolGroupLabel(const features::PatrolLine& p) {
     return plain(p.name);
 }
 
+// What a patrol is doing now ("" = nothing to say yet).
+std::string patrolStateText(const features::PatrolLine& p) {
+    switch (p.state) {
+        case features::PATROL_WALKING:
+            return trf(T_PATROL_ST_WALK, num(p.arrived), num(p.present));
+        case features::PATROL_WATCHING:      return tr(T_PATROL_ST_WATCH);
+        case features::PATROL_HELPING:       return tr(T_PATROL_ST_HELP);
+        case features::PATROL_AT_BASE:       return tr(T_PATROL_ST_BASE);
+        case features::PATROL_NO_FREE_GUARD: return tr(T_PATROL_ST_BUSY);
+        default:                             return std::string();
+    }
+}
+
 std::string defenseContent() {
     const features::BaseSurveyView& v = features::baseSurvey();
     if (!v.known) {
@@ -744,6 +757,10 @@ std::string defenseContent() {
                                + trf(T_DEF_PATROL_MEMBERS, num(p.members));
             if (p.alarms > 0) {
                 line += trf(T_DEF_PATROL_ALARM, num(p.alarms));
+            }
+            const std::string doing = patrolStateText(p);
+            if (!doing.empty()) {
+                line += " - " + doing;
             }
             addLine(text, line);
             ++patrolLines;
@@ -1813,7 +1830,24 @@ void paintPatrolBoard() {
     }
     setText(g_resTitle, trf(T_PATROL_TITLE, num(guardsOnPatrol()),
                             num(guards)));
-    setPara(g_resHint, tr(guards == 0 ? T_PATROL_NO_GUARDS : T_PATROL_HINT));
+    std::string hint = tr(guards == 0 ? T_PATROL_NO_GUARDS : T_PATROL_HINT);
+    // What each patrol is doing now, from the last round of Defense.
+    {
+        const features::PatrolsView& pv = features::patrolsView();
+        std::string now;
+        for (size_t i = 0; pv.known && i < pv.lines.size() && i < 4; ++i) {
+            const std::string doing = patrolStateText(pv.lines[i]);
+            if (doing.empty()) {
+                continue;
+            }
+            now += (now.empty() ? "" : "; ") + patrolGroupLabel(pv.lines[i])
+                   + " " + doing;
+        }
+        if (!now.empty()) {
+            addLine(hint, trf(T_PATROL_NOW, now));
+        }
+    }
+    setPara(g_resHint, hint);
     for (int i = 0; i < RESIDENT_ROWS; ++i) {
         g_resRowHand[i] = hand();
         g_resRowName[i].clear();

@@ -1,15 +1,19 @@
 // Living Settlements -- features/Patrols.h
 // PATRULHA (glossary, section 24 of the vision document; owner, 2026-12-06):
-// a Guarda the player put on the round of a group -- the Mineradores, the
-// Refinadores or the people of a house -- walks a loop through the PLACES
-// that group works at and stands near each one for a while. It is not the
-// game's "follow": the guard is never glued to a person.
+// the Guardas the player put on the round of a group -- the Mineradores, the
+// Refinadores or the people of a house -- walk TOGETHER, as one group, a
+// loop through the PLACES where that group is working, and stand near each
+// one for a while, side by side. It is not the game's "follow": nobody is
+// glued to a person.
 //
-//   - places = the buildings the people of the group have jobs at, plus
-//     anyone of the group who is outside the base somewhere else; within
-//     the miner reach of the base (domain::withinMinerReach);
-//   - someone of the group down or fighting: the idle guards of that group
-//     go there first;
+//   - places = the buildings the people of the group have jobs at, while
+//     somebody of the group is there (and for about a minute after), within
+//     the miner reach of the base (domain::withinMinerReach); for a house,
+//     also the house itself;
+//   - nobody of the group working anywhere: the patrol goes back to the
+//     centre of the base;
+//   - someone of the group down or fighting: the whole patrol goes there
+//     first;
 //   - only an IDLE guard is sent anywhere (a guard the player selected, one
 //     who is fighting or one who is doing something else is left alone);
 //   - the walk is the proven one-shot move order
@@ -29,6 +33,16 @@ class GameWorld;
 namespace ls {
 namespace features {
 
+// What a patrol is doing now, for the menu.
+enum PatrolState {
+    PATROL_WAITING = 0,         // no goal yet (first round, or Observando)
+    PATROL_WALKING = 1,         // on the way to a place of the round
+    PATROL_WATCHING = 2,        // standing near a place
+    PATROL_HELPING = 3,         // going to somebody of the group in trouble
+    PATROL_AT_BASE = 4,         // nobody of the group working: at the base
+    PATROL_NO_FREE_GUARD = 5    // every guard is busy, fighting or selected
+};
+
 // One patrolled group, for the menu.
 struct PatrolLine {
     std::string target;     // core::patrolTargetOf...: "prof:1", "house:<key>"
@@ -37,7 +51,11 @@ struct PatrolLine {
     int members;            // people of the group (alive)
     int places;             // places in the round now
     int alarms;             // people of the group down or fighting
-    PatrolLine() : guards(0), members(0), places(0), alarms(0) {}
+    int present;            // guards the mod can move now
+    int arrived;            // of those, the ones at their spot
+    int state;              // PatrolState
+    PatrolLine() : guards(0), members(0), places(0), alarms(0), present(0),
+                   arrived(0), state(PATROL_WAITING) {}
 };
 
 struct PatrolsView {

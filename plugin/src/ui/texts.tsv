@@ -295,14 +295,20 @@ PATROL_COL_BASE	Guarnição	Garrison
 PATROL_COL_MINERS	Mineradores	Miners
 PATROL_COL_REFINERS	Refinadores	Refiners
 PATROL_TITLE	Patrulhas: {0} de {1} guarda(s) em ronda	Patrols: {0} of {1} guard(s) on a round
-PATROL_HINT	Arraste um Guarda para o grupo que ele vigia. Ele faz a ronda pelos lugares onde o grupo trabalha e fica por perto, sem seguir ninguém. Guarnição: fica com as torres. As rondas só andam com a Defesa em Agindo.	Drag a Guard to the group to watch. The guard walks a round through the places where the group works and stays near, without following anyone. Garrison: stays with the turrets. Rounds only move while Defense is Acting.
+PATROL_HINT	Arraste um Guarda para o grupo que ele vigia. Os guardas do mesmo grupo andam juntos: vão aonde o grupo está trabalhando, ficam por perto e seguem para o próximo lugar. Guarnição: torres. Só andam com a Defesa em Agindo.	Drag a Guard to the group to watch. The guards of one group walk together: they go where the group is working, stay near and move on to the next place. Garrison: turrets. They only move while Defense is Acting.
 PATROL_NO_GUARDS	Nenhum Guarda ainda. Em Moradores, arraste alguém para a coluna Guarda; depois volte aqui para escolher a ronda.	No Guard yet. In Residents, drag someone to the Guard column; then come back here to choose the round.
 PATROL_SEL_NONE	Arraste o retrato de um guarda para a coluna do grupo que ele vai vigiar.	Drag the portrait of a guard to the column of the group to watch.
 PATROL_BACK	< Defesa	< Defense
 DEF_PATROLS_BTN	Patrulhas ({0})	Patrols ({0})
 DEF_PATROLS_NONE	Rondas: nenhuma. O botão Patrulhas põe guardas para vigiar quem trabalha.	Rounds: none. The Patrols button puts guards to watch the people who work.
 DEF_PATROLS_WAIT	Rondas: {0} guarda(s) escolhido(s); esperando a próxima rodada.	Rounds: {0} guard(s) chosen; waiting for the next round.
-DEF_PATROL_LINE	Ronda {0}: {1} guarda(s), {2} lugar(es)	Round {0}: {1} guard(s), {2} place(s)
+DEF_PATROL_LINE	Ronda {0}: {1} guarda(s) juntos, {2} lugar(es)	Round {0}: {1} guard(s) together, {2} place(s)
 DEF_PATROL_MEMBERS	, {0} pessoa(s) no grupo	, {0} people in the group
 DEF_PATROL_ALARM	 - {0} em apuros	 - {0} in trouble
+PATROL_ST_WALK	a caminho ({0} de {1} no lugar)	on the way ({0} of {1} in place)
+PATROL_ST_WATCH	vigiando	watching
+PATROL_ST_HELP	socorrendo alguém do grupo	helping someone of the group
+PATROL_ST_BASE	na base (ninguém do grupo trabalhando)	at the base (nobody of the group working)
+PATROL_ST_BUSY	guardas ocupados	guards busy
+PATROL_NOW	Agora: {0}	Now: {0}
 DEF_PATROL_OBSERVING	Defesa em Observando: os guardas não são enviados às rondas.	Defense is Observing: the guards are not sent on the rounds.
