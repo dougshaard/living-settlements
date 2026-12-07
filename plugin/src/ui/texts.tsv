@@ -265,7 +265,7 @@ HOUSE_DESC_WORKSHOP	Oficina: bancadas, fornos, refinarias e pesquisa de dentro, 
 HOUSE_DESC_BUILDERS	Obras: quem mora aqui vira Trabalhador e fica com o cargo de construtor o tempo todo.	Builders: who lives here becomes a Worker and keeps the builder job all the time.
 HOUSE_DESC_WAREHOUSE	Armazém: é o posto dos coletores. Quem mora aqui vira Coletor e espera aqui entre as viagens; o de mochila vai primeiro.	Warehouse: it is the post of the collectors. Who lives here becomes a Collector and waits here between trips; the one with a backpack goes first.
 HOUSE_DESC_HOSPITAL	Hospital: quem mora aqui vira Médico. Nesta versão a casa só dá o papel.	Hospital: who lives here becomes a Medic. In this version the house only gives the role.
-HOUSE_DESC_BARRACKS	Quartel: quem mora aqui vira Guarda. Nesta versão a casa só dá o papel.	Barracks: who lives here becomes a Guard. In this version the house only gives the role.
+HOUSE_DESC_BARRACKS	Quartel: quem mora aqui vira Guarda. Os guardas sem patrulha e sem torre (a Reserva) treinam no equipamento de treino do Quartel e descansam junto dele.	Barracks: who lives here becomes a Guard. The guards with no patrol and no turret (the Reserve) train on the training equipment of the Barracks and rest beside it.
 BOARD_COLS_PREV	< colunas	< columns
 BOARD_COLS_NEXT	colunas >	columns >
 WORK_SITES	Obras: {0}; construtores: {1} (a base quer {2})	Construction sites: {0}; builders: {1} (the base wants {2})
@@ -292,18 +292,18 @@ PROF_MINER	Minerador	Miner
 PROF_REFINER	Refinador	Refiner
 WORK_PROFS	Profissões: {0} minerador(es), {1} refinador(es)	Professions: {0} miner(s), {1} refiner(s)
 WORK_VEINS	Veios na lista do mod: {0} ({1} o jogo não listou agora)	Veins in the mod's list: {0} ({1} the game did not list now)
-PATROL_COL_BASE	Guarnição	Garrison
+PATROL_COL_BASE	Torre / Reserva	Turret / Reserve
 PATROL_COL_MINERS	Mineradores	Miners
 PATROL_COL_REFINERS	Refinadores	Refiners
 PATROL_COL_GROUP1	Patrulha 1	Patrol 1
 PATROL_COL_GROUP2	Patrulha 2	Patrol 2
 PATROL_COL_GROUP3	Patrulha 3	Patrol 3
-PATROL_GROUP_BASE	Base	Base
+PATROL_GROUP_BASE	Reserva	Reserve
 DEF_STANCE	Só os guardas lutam: {0} morador(es) em passivo, {1} livre(s) para lutar	Only the guards fight: {0} resident(s) passive, {1} free to fight
 DEF_STANCE_PENDING	 ({0} ainda por mudar)	 ({0} still to change)
 DEF_STANCE_OBS	Defesa em Observando: {0} morador(es) continuam lutando; o passivo não é mudado	Defense is Observing: {0} resident(s) still fight; passive is not changed
 PATROL_TITLE	Patrulhas: {0} de {1} guarda(s) em ronda	Patrols: {0} of {1} guard(s) on a round
-PATROL_HINT	Arraste um Guarda para uma Patrulha. Os guardas da mesma patrulha andam juntos pela base, sem parar, à procura de inimigos, e atacam quem entrar na base. Guarnição: torres; sem torre, ronda da base. Mineradores, Refinadores e casas: a patrulha anda onde esse grupo trabalha. Só com a Defesa em Agindo.	Drag a Guard to a Patrol. The guards of one patrol walk the base together, without stopping, looking for enemies, and attack whoever enters the base. Garrison: turrets; with no turret, the round of the base. Miners, Refiners and houses: the patrol walks where that group works. Only while Defense is Acting.
+PATROL_HINT	Arraste um Guarda para uma Patrulha. Os guardas da mesma patrulha andam juntos pela base, sem parar, à procura de inimigos, e atacam quem entrar na base. Torre / Reserva: o guarda vai para uma torre; sem torre fica na Reserva, que treina e descansa no Quartel e só sai, em grupo, com inimigo na base ou alguém em apuros. Mineradores, Refinadores e casas: a patrulha anda onde esse grupo trabalha. Só com a Defesa em Agindo.	Drag a Guard to a Patrol. The guards of one patrol walk the base together, without stopping, looking for enemies, and attack whoever enters the base. Turret / Reserve: the guard goes to a turret; with no turret he is in the Reserve, which trains and rests at the Barracks and only goes out, as a group, with an enemy in the base or somebody in trouble. Miners, Refiners and houses: the patrol walks where that group works. Only while Defense is Acting.
 PATROL_NO_GUARDS	Nenhum Guarda ainda. Em Moradores, arraste alguém para a coluna Guarda; depois volte aqui para escolher a ronda.	No Guard yet. In Residents, drag someone to the Guard column; then come back here to choose the round.
 PATROL_SEL_NONE	Arraste o retrato de um guarda para a coluna da patrulha dele.	Drag the portrait of a guard to the column of its patrol.
 PATROL_BACK	< Defesa	< Defense
@@ -321,3 +321,13 @@ PATROL_ST_BASE	na base (ninguém do grupo trabalhando)	at the base (nobody of th
 PATROL_ST_BUSY	guardas ocupados	guards busy
 PATROL_NOW	Agora: {0}	Now: {0}
 DEF_PATROL_OBSERVING	Defesa em Observando: os guardas não são enviados às rondas.	Defense is Observing: the guards are not sent on the rounds.
+DEF_RESERVE_LINE	Reserva: {0} guarda(s) sem patrulha e sem torre	Reserve: {0} guard(s) with no patrol and no turret
+PATROL_ST_RESERVE	treino e descanso no Quartel	training and rest at the Barracks
+DEF_BARRACKS_LINE	Quartel {0}: {1} guarda(s), {2} na Reserva	Barracks {0}: {1} guard(s), {2} in the Reserve
+DEF_BARRACKS_TRAIN	, {0} treinando em {1} equipamento(s)	, {0} training on {1} equipment
+DEF_BARRACKS_BEDS	, {0} cama(s)	, {0} bed(s)
+DEF_BARRACKS_NO_EQUIP	 - sem equipamento de treino (boneco ou torreta de treino)	 - no training equipment (training dummy or training turret)
+DEF_BARRACKS_NONE	Quartel: nenhum. Em Casas, dê a função Quartel a uma casa: é onde os guardas treinam e descansam.	Barracks: none. In Houses, give a house the Barracks function: it is where the guards train and rest.
+DEF_BARRACKS_HOMELESS	{0} guarda(s) sem Quartel: não treinam e não têm onde descansar.	{0} guard(s) with no Barracks: they do not train and have nowhere to rest.
+DEF_TRAIN_TESTING	Treino: a ordem de usar o equipamento ainda está em teste (jeito {0} de 3), um guarda por vez.	Training: the order to use the equipment is still being tested (way {0} of 3), one guard at a time.
+DEF_TRAIN_DEAD	Treino desligado: nenhuma das 3 ordens colocou um guarda no equipamento. Veja o log.	Training is off: none of the 3 orders put a guard on the equipment. See the log.

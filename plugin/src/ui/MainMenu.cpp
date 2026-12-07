@@ -36,6 +36,7 @@
 #include "features/Houses.h"
 #include "features/Logistics.h"
 #include "features/Patrols.h"
+#include "features/Barracks.h"
 #include "features/CombatStance.h"
 #include "features/Staffing.h"
 
@@ -716,7 +717,7 @@ std::string patrolGroupLabel(const features::PatrolLine& p) {
     int prof = 0;
     std::string houseKey;
     if (p.target == "base") {
-        return tr(T_PATROL_GROUP_BASE);     // glossary: Ronda da base
+        return tr(T_PATROL_GROUP_BASE);     // glossary: Reserva
     }
     int number = 0;
     if (core::patrolTargetIsGroup(p.target, number)) {
@@ -747,6 +748,7 @@ std::string patrolStateText(const features::PatrolLine& p) {
         case features::PATROL_ATTACKING:     return tr(T_PATROL_ST_ATTACK);
         case features::PATROL_AT_BASE:       return tr(T_PATROL_ST_BASE);
         case features::PATROL_NO_FREE_GUARD: return tr(T_PATROL_ST_BUSY);
+        case features::PATROL_RESERVE:       return tr(T_PATROL_ST_RESERVE);
         default:                             return std::string();
     }
 }
@@ -774,7 +776,51 @@ std::string defenseContent() {
             ++patrolLines;
         }
     }
-    // The rounds (glossary: Patrulha, Ronda da base).
+    // The Quartel (glossary: Quartel, Contingente, Equipamento de treino).
+    {
+        const features::BarracksView& bv = features::barracksView();
+        if (bv.known && bv.guards > 0) {
+            if (bv.lines.empty()) {
+                addLine(text, tr(T_DEF_BARRACKS_NONE));
+                ++patrolLines;
+            }
+            for (size_t i = 0; i < bv.lines.size() && i < 2; ++i) {
+                const features::BarracksLine& b = bv.lines[i];
+                std::string label = houseLabel(b.key);
+                if (label.empty()) {
+                    label = plain(b.name);
+                }
+                std::string line = trf(T_DEF_BARRACKS_LINE, label,
+                                       num(b.guards), num(b.reserve));
+                if (b.equipment > 0) {
+                    line += trf(T_DEF_BARRACKS_TRAIN, num(b.training),
+                                num(b.equipment));
+                }
+                line += trf(T_DEF_BARRACKS_BEDS, num(b.beds));
+                if (b.equipment == 0) {
+                    line += tr(T_DEF_BARRACKS_NO_EQUIP);
+                }
+                addLine(text, line);
+                ++patrolLines;
+            }
+            if (!bv.lines.empty() && bv.homeless > 0) {
+                addLine(text, trf(T_DEF_BARRACKS_HOMELESS, num(bv.homeless)));
+                ++patrolLines;
+            }
+            bool anyEquipment = false;
+            for (size_t i = 0; i < bv.lines.size() && !anyEquipment; ++i) {
+                anyEquipment = bv.lines[i].equipment > 0;
+            }
+            if (anyEquipment && bv.orderDead) {
+                addLine(text, tr(T_DEF_TRAIN_DEAD));
+                ++patrolLines;
+            } else if (anyEquipment && !bv.orderProven) {
+                addLine(text, trf(T_DEF_TRAIN_TESTING, num(bv.orderWay)));
+                ++patrolLines;
+            }
+        }
+    }
+    // The rounds (glossary: Patrulha) and the Reserva.
     const features::PatrolsView& pv = features::patrolsView();
     const bool anyRound = pv.known && !pv.lines.empty();
     if (!anyRound && guardsOnPatrol() == 0) {
@@ -786,9 +832,12 @@ std::string defenseContent() {
     } else {
         for (size_t i = 0; i < pv.lines.size() && i < 3; ++i) {
             const features::PatrolLine& p = pv.lines[i];
-            std::string line = trf(T_DEF_PATROL_LINE, patrolGroupLabel(p),
-                                   num(p.guards), num(p.places))
-                               + trf(T_DEF_PATROL_MEMBERS, num(p.members));
+            // The Reserva has no round and no group of its own.
+            std::string line = p.target == features::PATROL_RESERVE_TARGET
+                ? trf(T_DEF_RESERVE_LINE, num(p.guards))
+                : trf(T_DEF_PATROL_LINE, patrolGroupLabel(p), num(p.guards),
+                      num(p.places))
+                      + trf(T_DEF_PATROL_MEMBERS, num(p.members));
             if (p.alarms > 0) {
                 line += trf(T_DEF_PATROL_ALARM, num(p.alarms));
             }
