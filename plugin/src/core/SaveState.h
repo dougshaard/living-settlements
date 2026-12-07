@@ -85,6 +85,15 @@ struct PostRecord {
     PostRecord() : x(0), y(0), z(0) {}
 };
 
+// One natural vein of the list the mod keeps (glossary: Lista de veios).
+// key = hand::toString() of the vein.
+struct VeinRecord {
+    std::string key;
+    std::string name;
+    float       x, y, z;
+    VeinRecord() : x(0), y(0), z(0) {}
+};
+
 // One permanent job the mod gave (glossary: Cargo do mod).
 struct JobRecord {
     std::string worker;      // hand::toString() of the person
@@ -233,6 +242,11 @@ void setBaseConfirmed(bool confirmed);
 // at every click gets in the way). Kept in the save.
 bool buildingPanelOnClick();
 void setBuildingPanelOnClick(bool on);
+
+// ---------------- the list of veins ----------------
+// Plain storage; the rules live in domain/VeinList.
+std::vector<VeinRecord> veinRecords();
+void replaceVeinRecords(const std::vector<VeinRecord>& veins);
 
 // ---------------- jobs the mod gave, vetoes ----------------
 // Plain storage; the rules live in core/JobLedger.

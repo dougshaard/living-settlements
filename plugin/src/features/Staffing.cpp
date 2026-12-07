@@ -68,6 +68,7 @@
 #include "core/SaveState.h"   // isResident (ADR-034)
 #include "core/JobLedger.h"   // isVetoed (ADR-036), takeBackJob
 #include "domain/HousePolicy.h"
+#include "domain/VeinList.h"
 #include "features/Construction.h"   // constructionPlansFor
 #include "features/Houses.h"         // houseOfBuilding
 
@@ -108,11 +109,10 @@ static const int      ORG_MAX_CLEAR_PER   = 128; // remocoes por personagem
 static const int      ORG_MAX_AVAIL       = 256; // ociosos coletados por rodada
 static const int      ORG_MAX_STATIONS    = 512; // estacoes candidatas por rodada
 static const int      ORG_MAX_ASSIGN      = 64;  // atribuicoes por rodada
-static const int      ORG_MAX_TAKE_BACK   = 8;   // cargos devolvidos por rodada
-static const size_t   ORG_MAX_KNOWN_VEINS = 64;  // veins remembered
+static const int      ORG_MAX_TAKE_BACK   = 16;  // cargos devolvidos por rodada
 static const unsigned long ORG_SWAP_COOLDOWN = 30; // rodadas entre trocas na
                                                    // mesma estacao (~5 min)
-static const unsigned long ORG_SWAP_PAUSE = 3;     // rounds without any swap
+static const unsigned long ORG_SWAP_PAUSE = 1;     // rounds without any swap
                                                    // after one
 static const unsigned long ORG_VACATED_HOLD = 6;   // rounds a vacated slot is
                                                    // kept for the house (~1 min)
@@ -153,7 +153,159 @@ std::string g_researchLogged;
 // of 2026-12-06: 9 veins listed, later 4, the base unchanged), and a vein
 // that leaves the list must not leave the mod's sight while a miner still
 // has a job at it.
-std::set<std::string> g_knownVeins;
+// Glossary: Lista de veios. Read from the save the first round after a
+// world is loaded; written to it when it changes.
+domain::VeinList g_veins;
+bool g_veinsLoaded = false;
+int  g_veinsNotListed = 0;
+bool g_veinsChecked = false;
+bool g_veinsFullLogged = false;
+// What the log said last about a check of the list.
+std::string g_veinsCheckLogged;
+
+void forgetVeinList() {
+    g_veins.clear();
+    g_veinsLoaded = false;
+    g_veinsNotListed = 0;
+    g_veinsChecked = false;
+    g_veinsFullLogged = false;
+    g_veinsCheckLogged.clear();
+}
+
+void loadVeinList() {
+    if (g_veinsLoaded) {
+        return;
+    }
+    g_veinsLoaded = true;
+    const std::vector<core::VeinRecord> saved = core::veinRecords();
+    std::vector<domain::VeinEntry> es;
+    for (size_t i = 0; i < saved.size(); ++i) {
+        domain::VeinEntry e;
+        e.key = saved[i].key;
+        e.name = saved[i].name;
+        e.x = saved[i].x; e.y = saved[i].y; e.z = saved[i].z;
+        es.push_back(e);
+    }
+    g_veins.load(es);
+    if (!es.empty()) {
+        std::ostringstream s;
+        s << "VEIOS: lista lida do save: " << g_veins.size() << " veio(s).";
+        diag::milestone(s.str());
+    }
+}
+
+void saveVeinListIfChanged() {
+    if (!g_veins.takeChanged()) {
+        return;
+    }
+    const std::vector<domain::VeinEntry>& es = g_veins.entries();
+    std::vector<core::VeinRecord> out;
+    for (size_t i = 0; i < es.size(); ++i) {
+        core::VeinRecord r;
+        r.key = es[i].key;
+        r.name = es[i].name;
+        r.x = static_cast<float>(es[i].x);
+        r.y = static_cast<float>(es[i].y);
+        r.z = static_cast<float>(es[i].z);
+        out.push_back(r);
+    }
+    core::replaceVeinRecords(out);
+}
+
+// The veins the game lists around the base now go into the list. Returns
+// them (the caller frees nothing: the lektor is freed here).
+void listVeinsNow(GameWorld* world, const Ogre::Vector3& center, float reach,
+                  std::vector<Building*>& listed, bool& cut) {
+    lektor<RootObject*> veins;
+    world->getObjectsWithinSphere(veins, center, reach, BUILDING,
+                                  LS_M0_MAX_RESULTS, 0);
+    cut = static_cast<int>(veins.size()) >= LS_M0_MAX_RESULTS;
+    for (uint32_t i = 0; i < veins.size(); ++i) {
+        RootObject* o = veins[i];
+        if (o == 0) {
+            continue;
+        }
+        Building* b = static_cast<Building*>(o);
+        if (b->getSpecialFunction() != BF_MINE_NATURAL) {
+            continue;
+        }
+        listed.push_back(b);
+        const Ogre::Vector3 p = b->getPosition();
+        const bool wasFull = g_veins.full();
+        g_veins.noteListed(b->getHandle().toString(), b->getName(),
+                           p.x, p.y, p.z, g_round);
+        if (wasFull && !g_veins.has(b->getHandle().toString())
+            && !g_veinsFullLogged) {
+            g_veinsFullLogged = true;
+            std::ostringstream s;
+            s << "VEIOS: a lista esta cheia (" << g_veins.size()
+              << "); veios novos nao entram.";
+            diag::milestone(s.str());
+        }
+    }
+    if (veins.stuff != 0) {
+        free(veins.stuff);
+        veins.stuff = 0;
+        veins.count = 0;
+        veins.maxSize = 0;
+    }
+    g_veinsNotListed = g_veins.notListedAt(g_round);
+}
+
+// The periodic check (glossary: Lista de veios): every vein of the list is
+// looked for by its identity; the ones not found three checks in a row
+// leave the list. A check that finds NONE of them does not count: the
+// place the veins are in may not be loaded now (the reference character is
+// far from the base), and that is not the veins being gone.
+void checkVeinList() {
+    const std::vector<domain::VeinEntry> es = g_veins.entries();   // a copy
+    std::vector<bool> ok(es.size(), false);
+    int found = 0;
+    for (size_t i = 0; i < es.size(); ++i) {
+        hand vh;
+        vh.fromString(es[i].key);
+        Building* b = vh.getBuilding();
+        ok[i] = b != 0 && b->getSpecialFunction() == BF_MINE_NATURAL;
+        if (ok[i]) {
+            ++found;
+        }
+    }
+    const bool counts = found > 0 || es.empty();
+    if (counts) {
+        for (size_t i = 0; i < es.size(); ++i) {
+            g_veins.noteChecked(es[i].key, ok[i]);
+        }
+    }
+    std::vector<domain::VeinEntry> lost;
+    g_veins.endCheck(g_round, lost);
+    g_veinsChecked = true;
+    g_veinsNotListed = g_veins.notListedAt(g_round);
+    // The log tells a check when what it found changed, or a vein left.
+    std::ostringstream s;
+    s << "VEIOS: lista conferida -- " << es.size() << " veio(s) na lista, "
+      << found << " achado(s) agora, " << g_veinsNotListed
+      << " que o jogo nao listou nesta rodada";
+    if (!counts) {
+        s << "; NENHUM achado: a conferencia nao conta (o lugar pode nao "
+          << "estar carregado agora)";
+    }
+    const std::string summary = s.str();
+    if (!lost.empty()) {
+        s << "; " << lost.size() << " saiu(ram) da lista (nao achado(s) em "
+          << domain::VEIN_MAX_MISSES << " conferencias seguidas): ";
+        for (size_t i = 0; i < lost.size() && i < 4; ++i) {
+            s << (i > 0 ? ", " : "") << "\"" << lost[i].name << "\" ("
+              << static_cast<int>(lost[i].x) << ", "
+              << static_cast<int>(lost[i].z) << ")";
+        }
+    }
+    if (lost.empty() && summary == g_veinsCheckLogged) {
+        return;
+    }
+    g_veinsCheckLogged = summary;
+    s << ". Conferencia a cada " << domain::VEIN_CHECK_EVERY << " rodadas.";
+    diag::milestone(s.str());
+}
 // Rounds in a row with nothing in the game's research queue.
 unsigned long g_researchIdle = 0;
 // Research bench -> round in which somebody was taken off another station
@@ -475,7 +627,7 @@ void clearAllJobs(PlayerInterface* pl, core::CoordMode mode,
     g_vacatedFor.clear();
     g_lastSwapRound = 0;
     g_veinsLogged.clear();
-    g_knownVeins.clear();
+    forgetVeinList();
     g_minesLogged.clear();
     g_researchLogged.clear();
     g_researchIdle = 0;
@@ -823,6 +975,7 @@ void staffingTick(GameWorld* world) {
     // after a while -- so the town of a vein is not asked here: every vein
     // within reach that the scan of the base did not already list.
     {
+        loadVeinList();
         bool anyMiner = false;
         for (size_t w = 0; w < workers.size() && !anyMiner; ++w) {
             anyMiner = workers[w].prof == domain::PROF_MINER;
@@ -848,31 +1001,27 @@ void staffingTick(GameWorld* world) {
             int notOre = 0;
             int remembered = 0;     // of the seen: not in the game's list now
             std::string names;
-            lektor<RootObject*> veins;
-            world->getObjectsWithinSphere(veins, center, reach, BUILDING,
-                                          LS_M0_MAX_RESULTS, 0);
-            const bool cut = static_cast<int>(veins.size()) >= LS_M0_MAX_RESULTS;
             // The veins to look at: the ones the game lists around the
-            // base now, the ones it listed in an earlier round, and the
-            // ones somebody has a job of the mod at.
+            // base now, the other ones of the list the mod keeps
+            // (glossary: Lista de veios), and the ones somebody has a job
+            // of the mod at.
             std::vector<Building*> look;
-            for (uint32_t i = 0; i < veins.size(); ++i) {
-                RootObject* o = veins[i];
-                if (o == 0) {
-                    continue;
-                }
-                Building* b = static_cast<Building*>(o);
-                if (b->getSpecialFunction() != BF_MINE_NATURAL) {
-                    continue;
-                }
-                look.push_back(b);
-                if (g_knownVeins.size() < ORG_MAX_KNOWN_VEINS) {
-                    g_knownVeins.insert(b->getHandle().toString());
-                }
+            bool cut = false;
+            listVeinsNow(world, center, reach, look, cut);
+            if (g_veins.checkDue(g_round)) {
+                checkVeinList();
             }
+            saveVeinListIfChanged();
             const size_t listedNow = look.size();
             {
-                std::set<std::string> more = g_knownVeins;
+                std::set<std::string> more;
+                {
+                    const std::vector<domain::VeinEntry>& es =
+                        g_veins.entries();
+                    for (size_t e = 0; e < es.size(); ++e) {
+                        more.insert(es[e].key);
+                    }
+                }
                 const std::vector<core::JobRecord> jobs = core::jobRecords();
                 for (size_t j = 0; j < jobs.size(); ++j) {
                     if (jobs[j].area == core::AREA_WORK
@@ -956,12 +1105,6 @@ void staffingTick(GameWorld* world) {
                     names += cd.name;
                 }
             }
-            if (veins.stuff != 0) {
-                free(veins.stuff);
-                veins.stuff = 0;
-                veins.count = 0;
-                veins.maxSize = 0;
-            }
             std::ostringstream s;
             s << "MINERADORES: veios naturais ao redor da base, ate "
               << static_cast<int>(reach) << " unidades do centro (raio da "
@@ -974,13 +1117,24 @@ void staffingTick(GameWorld* world) {
             s << "; sem vaga de operador=" << noUse << ", sem tarefa="
               << noTask << ", incompleto(s)=" << unfinished
               << ", nao e minerio=" << notOre
-              << "; " << remembered << " deles o jogo nao listou agora (o "
-                 "mod lembra de onde ja viu veio ou ja deu cargo)"
+              << "; " << remembered << " deles o jogo nao listou agora "
+                 "(estao na lista de veios do mod, com " << g_veins.size()
+              << " veio(s))"
               << (cut ? "; LEITURA CORTADA pelo limite de predios" : "");
             if (s.str() != g_veinsLogged) {
                 g_veinsLogged = s.str();
                 diag::milestone(g_veinsLogged);
             }
+        } else if (g_veins.checkDue(g_round)) {
+            // No miner: the list is still kept (owner, 2026-12-07: "confira
+            // de tempos em tempos"), at the pace of the periodic check.
+            const float reach =
+                radius * static_cast<float>(domain::MINER_REACH_FACTOR);
+            std::vector<Building*> listed;
+            bool cut = false;
+            listVeinsNow(world, center, reach, listed, cut);
+            checkVeinList();
+            saveVeinListIfChanged();
         }
     }
 
@@ -1819,11 +1973,19 @@ void resetStaffingAssignments() {
     g_vacatedFor.clear();
     g_lastSwapRound = 0;
     g_veinsLogged.clear();
-    g_knownVeins.clear();
+    forgetVeinList();
     g_minesLogged.clear();
     g_researchLogged.clear();
     g_researchIdle = 0;
     g_researchPulled.clear();
+}
+
+VeinListView veinListView() {
+    VeinListView v;
+    v.total = static_cast<int>(g_veins.size());
+    v.notListed = g_veinsNotListed;
+    v.checked = g_veinsChecked;
+    return v;
 }
 
 } // namespace features

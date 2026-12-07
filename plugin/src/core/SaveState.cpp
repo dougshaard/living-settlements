@@ -37,12 +37,15 @@ static const char* SAVE_SID       = "LS_STATE";
 static const char* SAVE_NAME      = "LivingSettlements state";
 // 1 = residents only (step 0.4); 2 = + areas, base, language (step 0.5);
 // 3 = + roles, posts, jobs of the mod, vetoes, counters.
+// (0.7.4 added the list of veins under keys of its own: a save without
+// them reads as an empty list, so the number did not change.)
 static const int   SAVE_SCHEMA    = 3;
 static const int   MAX_RESIDENTS  = 256;
 static const int   MAX_POSTS      = 32;
 static const int   MAX_HOUSES     = 64;
 static const int   MAX_JOBS       = 512;
 static const int   MAX_VETOES     = 256;
+static const int   MAX_VEINS      = 96;
 
 void (*g_saveOrig)(FactionManager* thisptr, GameDataContainer* container) = 0;
 void (*g_loadOrig)(GameWorld* thisptr) = 0;
@@ -75,6 +78,7 @@ struct ModState {
     std::vector<HouseRecord> houses;
     std::vector<JobRecord>   jobs;
     std::vector<VetoRecord>  vetoes;
+    std::vector<VeinRecord>  veins;
     int  area[AREA_COUNT];              // AreaState
     int  counters[COUNTER_COUNT];
     bool confirmed;                     // base confirmed in the menu
@@ -122,6 +126,7 @@ void resetState(ModState& st) {
     st.houses.clear();
     st.jobs.clear();
     st.vetoes.clear();
+    st.veins.clear();
     for (int i = 0; i < AREA_COUNT; ++i) {
         st.area[i] = AREA_OBSERVING;    // ADR-028
     }
@@ -293,6 +298,15 @@ void writeRecord(GameData* d, const ModState& st, int language) {
         putInt(d, keyOf("veto_", i, "_t"), v.task);
         putInt(d, keyOf("veto_", i, "_k"), v.kind);
     }
+    const int ne = static_cast<int>(st.veins.size());
+    putInt(d, "vein_count", ne);
+    for (int i = 0; i < ne; ++i) {
+        std::ostringstream pos;
+        pos << st.veins[i].x << " " << st.veins[i].y << " " << st.veins[i].z;
+        putStr(d, keyOf("vein_", i, "_key"), st.veins[i].key);
+        putStr(d, keyOf("vein_", i, "_name"), st.veins[i].name);
+        putStr(d, keyOf("vein_", i, "_pos"), pos.str());
+    }
 }
 
 // ---- reading one record (load hook) ----
@@ -419,6 +433,18 @@ void readRecord(GameData* d, ModState& st, int& schema, int& declared,
         v.task = getInt(d, keyOf("veto_", i, "_t"), 0);
         v.kind = getInt(d, keyOf("veto_", i, "_k"), 0);
         st.vetoes.push_back(v);
+    }
+    const int ne = capped(getInt(d, "vein_count", 0), MAX_VEINS);
+    for (int i = 0; i < ne; ++i) {
+        VeinRecord e;
+        e.key = getStr(d, keyOf("vein_", i, "_key"));
+        if (e.key.empty()) {
+            continue;
+        }
+        e.name = getStr(d, keyOf("vein_", i, "_name"));
+        std::istringstream pos(getStr(d, keyOf("vein_", i, "_pos")));
+        pos >> e.x >> e.y >> e.z;
+        st.veins.push_back(e);
     }
 }
 
@@ -1435,6 +1461,28 @@ void setBuildingPanelOnClick(bool on) {
             : "ESTADO: janela do predio ao clicar DESLIGADA (vale depois de "
               "salvar)");
     }
+}
+
+// ---------------- the list of veins ----------------
+
+std::vector<VeinRecord> veinRecords() {
+    if (!g_csReady) {
+        return std::vector<VeinRecord>();
+    }
+    Lock l;
+    return g_state.veins;
+}
+
+void replaceVeinRecords(const std::vector<VeinRecord>& veins) {
+    if (!g_csReady) {
+        return;
+    }
+    Lock l;
+    g_state.veins = veins;
+    if (static_cast<int>(g_state.veins.size()) > MAX_VEINS) {
+        g_state.veins.resize(MAX_VEINS);
+    }
+    ++g_revision;
 }
 
 // ---------------- jobs the mod gave, vetoes ----------------

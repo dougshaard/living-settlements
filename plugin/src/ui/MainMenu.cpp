@@ -37,6 +37,7 @@
 #include "features/Logistics.h"
 #include "features/Patrols.h"
 #include "features/CombatStance.h"
+#include "features/Staffing.h"
 
 #include <kenshi/Enums.h>            // JOB_MEDIC, USE_TURRET
 #include <kenshi/util/hand.h>
@@ -649,6 +650,13 @@ std::string workContent() {
     const bool profLine = miners + refiners > 0;
     if (profLine) {
         addLine(text, trf(T_WORK_PROFS, num(miners), num(refiners)));
+    }
+    {
+        // Glossary: Lista de veios.
+        const features::VeinListView vv = features::veinListView();
+        if (vv.total > 0) {
+            addLine(text, trf(T_WORK_VEINS, num(vv.total), num(vv.notListed)));
+        }
     }
     // Stations that need attention first (a free slot, or stopped).
     int shown = 0;

@@ -291,6 +291,7 @@ COL_HOUSE_DEMAND	Casas pedindo moradores: {0}. Veja a página Casas.	Houses aski
 PROF_MINER	Minerador	Miner
 PROF_REFINER	Refinador	Refiner
 WORK_PROFS	Profissões: {0} minerador(es), {1} refinador(es)	Professions: {0} miner(s), {1} refiner(s)
+WORK_VEINS	Veios na lista do mod: {0} ({1} o jogo não listou agora)	Veins in the mod's list: {0} ({1} the game did not list now)
 PATROL_COL_BASE	Guarnição	Garrison
 PATROL_COL_MINERS	Mineradores	Miners
 PATROL_COL_REFINERS	Refinadores	Refiners
